@@ -126,6 +126,13 @@ jobs:
       - name: Verify protoc is usable
         shell: bash
         run: protoc --version
+      # libduckdb-sys 的 bundled 构建只声明 `-std=c++11`，而 MSVC 会跳过这个开关，
+      # 于是 DuckDB 自带的 fmt 缺少 inline variable 支持。cc 会先应用 CXXFLAGS，
+      # 这里补上 C++17；clang/GCC 不需要。
+      - name: Select MSVC C++17
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo 'CXXFLAGS=/std:c++17' >> "$GITHUB_ENV"
       - name: Build application package and drivers
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist
