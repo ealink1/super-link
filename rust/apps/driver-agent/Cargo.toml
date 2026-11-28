@@ -49,4 +49,6 @@ name = "superlink-driver-agent"
 path = "src/main.rs"
 
 [target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.dependencies]
-duckdb = { version = "=1.4.4", features = ["bundled"] }
+# 1.4.4 自带的 fmt 6.1.2 用了 `stdext::checked_array_iterator`，而 VS 18 的 STL
+# 已移除该扩展；1.4.5 把它们换回普通指针。
+duckdb = { version = "=1.4.5", features = ["bundled"] }

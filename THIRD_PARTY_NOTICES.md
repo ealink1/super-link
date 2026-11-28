@@ -1817,7 +1817,7 @@ Source: https://github.com/mmastrac/rust-ctor
 
 This crate archive contains no root license text; use its declared SPDX license and upstream repository.
 
-## duckdb 1.4.4
+## duckdb 1.4.5
 
 License: MIT.
 Source: https://github.com/duckdb/duckdb-rs
@@ -2329,13 +2329,6 @@ Source: https://github.com/webdesus/fs_extra
 
 Original text: [LICENSE](#license-30158cc81738e8c8)
 
-## fuchsia-cprng 0.1.1
-
-License: see license file.
-Source: https://fuchsia.googlesource.com/fuchsia/+/master/garnet/public/rust/fuchsia-cprng
-
-Original text: [LICENSE](#license-93471b2ddf30a6cb)
-
 ## funty 2.0.0
 
 License: MIT.
@@ -2454,15 +2447,6 @@ Source: https://github.com/rust-lang/futures-rs
 Original text: [LICENSE-APACHE](#license-ca1991cda75e24b3)
 
 Original text: [LICENSE-MIT](#license-b420d8add23b5cf7)
-
-## gcc 0.3.55
-
-License: MIT/Apache-2.0.
-Source: https://github.com/alexcrichton/gcc-rs
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-MIT](#license-84e1bbfebd74e419)
 
 ## generic-array 0.14.7
 
@@ -3379,7 +3363,7 @@ Original text: [LICENSE-APACHE](#license-95bd3988beee069f)
 
 Original text: [LICENSE-MIT](#license-c96302294382bf16)
 
-## libduckdb-sys 1.4.4
+## libduckdb-sys 1.4.5
 
 License: MIT.
 Source: https://github.com/duckdb/duckdb-rs
@@ -4968,24 +4952,6 @@ Original text: [LICENSE-APACHE](#license-6508cf9942b42595)
 
 Original text: [LICENSE-MIT](#license-cc367a7134c2b07d)
 
-## rand 0.3.23
-
-License: MIT/Apache-2.0.
-Source: https://github.com/rust-lang-nursery/rand
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-MIT](#license-14435fbcd271e278)
-
-## rand 0.4.6
-
-License: MIT/Apache-2.0.
-Source: https://github.com/rust-lang-nursery/rand
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-MIT](#license-14435fbcd271e278)
-
 ## rand 0.8.8
 
 License: MIT OR Apache-2.0.
@@ -5040,28 +5006,6 @@ Original text: [COPYRIGHT](#license-c9027c55c9307b0c)
 Original text: [LICENSE-APACHE](#license-60fd4b5e1281706d)
 
 Original text: [LICENSE-MIT](#license-704f0e5f1c848609)
-
-## rand_core 0.3.2
-
-License: MIT/Apache-2.0.
-Source: https://github.com/rust-random/rand
-
-Original text: [COPYRIGHT](#license-2411d70acb18e15a)
-
-Original text: [LICENSE-APACHE](#license-2f7ce0f0ada1987b)
-
-Original text: [LICENSE-MIT](#license-cc367a7134c2b07d)
-
-## rand_core 0.4.3
-
-License: MIT/Apache-2.0.
-Source: https://github.com/rust-random/rand
-
-Original text: [COPYRIGHT](#license-2411d70acb18e15a)
-
-Original text: [LICENSE-APACHE](#license-2f7ce0f0ada1987b)
-
-Original text: [LICENSE-MIT](#license-cc367a7134c2b07d)
 
 ## rand_core 0.6.4
 
@@ -5145,13 +5089,6 @@ Source: https://github.com/rayon-rs/rayon
 Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
 
 Original text: [LICENSE-MIT](#license-9e0027807b0c548a)
-
-## rdrand 0.4.0
-
-License: ISC.
-Source: https://github.com/nagisa/rust_rdrand/
-
-Original text: [LICENSE](#license-bd2d2de374f33cd8)
 
 ## reborrow 0.5.5
 
@@ -5365,15 +5302,6 @@ Source: https://github.com/warp-tech/russh
 
 This crate archive contains no root license text; use its declared SPDX license and upstream repository.
 
-## rust-crypto 0.2.36
-
-License: MIT/Apache-2.0.
-Source: https://github.com/DaGenix/rust-crypto/
-
-Original text: [LICENSE-APACHE](#license-59013a5c8d3a19c2)
-
-Original text: [LICENSE-MIT](#license-a0cb39ec2d883c6d)
-
 ## rust-embed 8.13.0
 
 License: MIT.
@@ -5428,15 +5356,6 @@ Source: https://github.com/rust-lang/rustc-hash
 Original text: [LICENSE-APACHE](#license-95bd3988beee069f)
 
 Original text: [LICENSE-MIT](#license-30fefc3a7d6a0041)
-
-## rustc-serialize 0.3.25
-
-License: MIT/Apache-2.0.
-Source: https://github.com/rust-lang/rustc-serialize
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-MIT](#license-14435fbcd271e278)
 
 ## rustc_version 0.4.1
 
@@ -6602,15 +6521,6 @@ Source: https://github.com/image-rs/image-tiff
 
 Original text: [LICENSE](#license-8aaaf39c2b504caa)
 
-## time 0.1.45
-
-License: MIT/Apache-2.0.
-Source: https://github.com/time-rs/time
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-MIT](#license-14435fbcd271e278)
-
 ## time 0.3.45
 
 License: MIT OR Apache-2.0.
@@ -7315,17 +7225,6 @@ License: MIT.
 Source: https://github.com/seanmonstar/want
 
 Original text: [LICENSE](#license-f7dfffe03f9faba8)
-
-## wasi 0.10.0+wasi-snapshot-preview1
-
-License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
-Source: https://github.com/bytecodealliance/wasi
-
-Original text: [LICENSE-APACHE](#license-769f80b5bcb42ed0)
-
-Original text: [LICENSE-Apache-2.0_WITH_LLVM-exception](#license-23823edf263108ef)
-
-Original text: [LICENSE-MIT](#license-30fefc3a7d6a0041)
 
 ## wasi 0.11.1+wasi-snapshot-preview1
 
@@ -19001,40 +18900,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<a id="license-93471b2ddf30a6cb"></a>
-
-## License text 93471b2ddf30a6cb
-
-```text
-Copyright 2019 The Fuchsia Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
 <a id="license-72641d65642c759f"></a>
 
 ## License text 72641d65642c759f
@@ -29184,25 +29049,6 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-<a id="license-bd2d2de374f33cd8"></a>
-
-## License text bd2d2de374f33cd8
-
-```text
-Copyright © 2014, Simonas Kazlauskas
-
-Permission to use, copy, modify, and/or distribute this software for any purpose with or without
-fee is hereby granted, provided that the above copyright notice and this permission notice appear
-in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
-SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
-AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
-NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-```
-
 <a id="license-64707037595e912a"></a>
 
 ## License text 64707037595e912a
@@ -29997,39 +29843,6 @@ SOFTWARE.
 
 ```text
 Copyright (c) 2020 InfluxData
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-<a id="license-a0cb39ec2d883c6d"></a>
-
-## License text a0cb39ec2d883c6d
-
-```text
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
