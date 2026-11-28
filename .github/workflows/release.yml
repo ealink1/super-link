@@ -113,6 +113,19 @@ jobs:
             rust/target
           key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: release-${{ matrix.goos }}-${{ matrix.goarch }}-
+      # `pulsar` 驱动在构建时用 prost-build 编译 .proto，需要 protoc。
+      - name: Install protoc (macOS)
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+      - name: Install protoc (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install protoc --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify protoc is usable
+        shell: bash
+        run: protoc --version
       - name: Build application package and drivers
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist
