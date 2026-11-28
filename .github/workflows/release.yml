@@ -128,7 +128,8 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'protoc'
           Invoke-WebRequest -Uri $url -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath $dir -Force
-          Add-Content -Path $env:GITHUB_PATH -Value $dir
+          # 官方压缩包把可执行文件放在 bin/ 下，只加根目录找不到 protoc。
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dir 'bin')
       - name: Verify protoc is usable
         shell: bash
         run: protoc --version
