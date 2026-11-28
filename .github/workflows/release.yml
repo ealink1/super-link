@@ -114,6 +114,7 @@ jobs:
           key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: release-${{ matrix.goos }}-${{ matrix.goarch }}-
       # `pulsar` 驱动在构建时用 prost-build 编译 .proto，需要 protoc。
+      # Windows 不用 choco：社区源经常 503，直接从官方 release 解压。
       - name: Install protoc (macOS)
         if: runner.os == 'macOS'
         run: brew install protobuf
@@ -121,8 +122,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install protoc --no-progress -y
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = '35.1'
+          $url = "https://github.com/protocolbuffers/protobuf/releases/download/v$version/protoc-$version-win64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP 'protoc.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'protoc'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Add-Content -Path $env:GITHUB_PATH -Value $dir
       - name: Verify protoc is usable
         shell: bash
         run: protoc --version
