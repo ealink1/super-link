@@ -309,3 +309,43 @@
 -ring = "0.16.9"
 +ring = "0.17"
  lazy_static = "1.4.0"
+--- a/rust/vendor/opengauss-protocol/Cargo.toml
++++ b/rust/vendor/opengauss-protocol/Cargo.toml
+@@ -52,6 +52,3 @@
+ version = "0.17"
+ 
+-[dependencies.rust-crypto]
+-version = "0.2.36"
+-
+ [dependencies.sha2]
+--- a/rust/vendor/opengauss-protocol/src/authentication/sha256.rs
++++ b/rust/vendor/opengauss-protocol/src/authentication/sha256.rs
+@@ -1,8 +1,7 @@
+ //! Sha256-based authentication support.
+ use crate::message::backend::AuthenticationSha256PasswordBody;
+-use crypto::digest::Digest as sha256Digest;
+-use crypto::sha2::Sha256;
+ use lazy_static::lazy_static;
+ use ring::hmac::Tag;
+ use ring::hmac::{self};
+ use ring::pbkdf2::{self, PBKDF2_HMAC_SHA1};
++use sha2::{Digest as sha256Digest, Sha256};
+@@ -67,9 +66,9 @@
+     let client_key = get_key_from_hmac(&salted_password, "Client Key".as_bytes());
+     let client_key_byte = client_key.as_ref();
+     let mut hasher = Sha256::new();
+-    hasher.input(client_key_byte);
++    hasher.update(client_key_byte);
+     let mut stored_key: [u8; 32] = [0; 32];
+-    hasher.result(&mut stored_key);
++    stored_key.copy_from_slice(&hasher.finalize());
+ 
+     let tokenbyte = to_hex_byte(&body.token());
+ 
+--- a/rust/vendor/opengauss-protocol/Cargo.toml.orig
++++ b/rust/vendor/opengauss-protocol/Cargo.toml.orig
+@@ -21,5 +21,4 @@
+ stringprep = "0.1"
+ ring = "0.17"
+-rust-crypto = "0.2.36"
+ lazy_static = "1.4.0"

@@ -159,3 +159,6 @@ Shift+Y 只操作横向列；兼容平台已转换为 X 的 Shift 滚轮与触�
 ### 2026-11-29 openGauss 分支的 ring 版本
 
 发布矩阵加入 Windows ARM64 后，`rust/vendor/opengauss-protocol` 依赖的 `ring 0.16` 无法完成构建：该版本的 BoringSSL 缺少 `__int128`，在 MSVC ARM64 上退化为未定义的 `BN_ULLONG`。保留的上游分叉只用到 `ring` 的 `hmac` 与 `pbkdf2`，两版 API 兼容，因此把依赖要求改为 `0.17`，让整个工作区统一到已在依赖图中的 `ring 0.17.14`；`hmac`/`pbkdf2` 的已知答案测试保持通过，源码未改。依赖变更记录在 `docs/rust-upstream-adaptations.patch` 与 `docs/upstream-import.json`。
+同一分叉的 `rust-crypto 0.2.36` 在 ARM64 上要求 MSVC 的 `ml.exe`（x86 汇编器），
+它只用于一次 SHA256 计算；分叉本身已依赖纯 Rust 的 `sha2 0.9`，因此改用
+`sha2::Sha256` 的 `update`/`finalize`，并移除 `rust-crypto`。

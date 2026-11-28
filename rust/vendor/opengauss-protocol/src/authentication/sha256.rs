@@ -1,11 +1,10 @@
 //! Sha256-based authentication support.
 use crate::message::backend::AuthenticationSha256PasswordBody;
-use crypto::digest::Digest as sha256Digest;
-use crypto::sha2::Sha256;
 use lazy_static::lazy_static;
 use ring::hmac::Tag;
 use ring::hmac::{self};
 use ring::pbkdf2::{self, PBKDF2_HMAC_SHA1};
+use sha2::{Digest as sha256Digest, Sha256};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -65,9 +64,9 @@ pub fn rfc5802_algorithm(password: &[u8], body: AuthenticationSha256PasswordBody
     let client_key = get_key_from_hmac(&salted_password, "Client Key".as_bytes());
     let client_key_byte = client_key.as_ref();
     let mut hasher = Sha256::new();
-    hasher.input(client_key_byte);
+    hasher.update(client_key_byte);
     let mut stored_key: [u8; 32] = [0; 32];
-    hasher.result(&mut stored_key);
+    stored_key.copy_from_slice(&hasher.finalize());
 
     let tokenbyte = to_hex_byte(&body.token());
 

@@ -163,7 +163,7 @@
     },
     {
       "target": "rust/vendor/opengauss-protocol/Cargo.toml",
-      "imported_sha256": "fa027bd23172abb0f169c397a5dc7942da0f53417e1323e12217dd7c96a6159f",
+      "imported_sha256": "88a13bb36d8fdda6fc2ffaaef977a60e93414d8083bca6a93dd0779e52da52af",
       "repository": "https://gitee.com/opengauss/openGauss-connector-rust",
       "crate": "opengauss-protocol@0.1.0",
       "source": "Cargo.toml",
@@ -171,7 +171,7 @@
     },
     {
       "target": "rust/vendor/opengauss-protocol/Cargo.toml.orig",
-      "imported_sha256": "dbe9c261d43a3f6a5dfa64cbb3eac9971786a632f3292921a0a4984b3ba90e35",
+      "imported_sha256": "7566402943b8ef0f24c8b54ae018fb295e1bd44e9cfdfa25bec6a7da32a251bb",
       "repository": "https://gitee.com/opengauss/openGauss-connector-rust",
       "crate": "opengauss-protocol@0.1.0",
       "source": "Cargo.toml.orig",
@@ -219,7 +219,7 @@
     },
     {
       "target": "rust/vendor/opengauss-protocol/src/authentication/sha256.rs",
-      "imported_sha256": "7d1a5c3a93f9dbad391e39debf26efde92d93042f8b926fb3cc123d928aa7169",
+      "imported_sha256": "5b3ff47fbbd3f031399460821aba78b19ea682181675649f6c05814caa406b57",
       "repository": "https://gitee.com/opengauss/openGauss-connector-rust",
       "crate": "opengauss-protocol@0.1.0",
       "source": "src/authentication/sha256.rs",
