@@ -293,3 +293,19 @@
 +    if parameter!=literals.len(){return Err(Error::QueryFailed("positional parameter count mismatch".into()));}
 +    Ok(result)
 +}
+--- a/rust/vendor/opengauss-protocol/Cargo.toml
++++ b/rust/vendor/opengauss-protocol/Cargo.toml
+@@ -48,4 +48,6 @@
+ [dependencies.ring]
+-version = "0.16.9"
++# ring 0.16 没有 Windows ARM64 的 MSVC 实现（缺 __int128），0.17 已支持；
++# 本 crate 只用到 hmac/pbkdf2，两版 API 兼容。
++version = "0.17"
+ 
+--- a/rust/vendor/opengauss-protocol/Cargo.toml.orig
++++ b/rust/vendor/opengauss-protocol/Cargo.toml.orig
+@@ -21,4 +21,4 @@
+ stringprep = "0.1"
+-ring = "0.16.9"
++ring = "0.17"
+ lazy_static = "1.4.0"

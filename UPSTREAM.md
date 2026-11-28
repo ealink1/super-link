@@ -155,3 +155,7 @@ Shift+Y 只操作横向列；兼容平台已转换为 X 的 Shift 滚轮与触�
 ### 2026-11-28 发布签名工具改为 Rust 实现
 
 `main` 分支的发布链路由 Go 的 `cmd/release-sign` 签出更新清单。本分支禁止 Go 源码与 Go 构建依赖，因此在 `superlink-tools` 中新增 `sign` 子命令等价实现：读取 `tools/build.py` 产出的 `assets-*.json`，用 `Manifest::to_signed_bytes()`（两空格缩进 JSON 加结尾换行）编码，以 Ed25519 签名并写出 `manifest.json` 与 `manifest.json.sig`。编码与 Go 工具逐字节一致，`sign::tests::matches_the_published_wire_format` 用固定密钥与固定清单的已知答案锁住这一格式，既有签名清单继续可验。签名前先核对每个文件的体积与 SHA256、下载地址版本，并与 `SUPERLINK_RELEASE_PUBLIC_KEY` 核对私钥推导出的公钥，签名后再用公钥自验一遍才落盘。同时补齐 `tools/verify_release.py`、`tools/release_notes.py`、`tools/publish_release.py` 与 `.github/workflows/release.yml`，把发布校验、说明渲染与草稿发布接到 Rust 产物上；受 GPUI 依赖配置限制，发布矩阵暂时只覆盖 macOS 与 Windows 各两种架构。
+
+### 2026-11-29 openGauss 分支的 ring 版本
+
+发布矩阵加入 Windows ARM64 后，`rust/vendor/opengauss-protocol` 依赖的 `ring 0.16` 无法完成构建：该版本的 BoringSSL 缺少 `__int128`，在 MSVC ARM64 上退化为未定义的 `BN_ULLONG`。保留的上游分叉只用到 `ring` 的 `hmac` 与 `pbkdf2`，两版 API 兼容，因此把依赖要求改为 `0.17`，让整个工作区统一到已在依赖图中的 `ring 0.17.14`；`hmac`/`pbkdf2` 的已知答案测试保持通过，源码未改。依赖变更记录在 `docs/rust-upstream-adaptations.patch` 与 `docs/upstream-import.json`。

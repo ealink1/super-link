@@ -163,7 +163,7 @@
     },
     {
       "target": "rust/vendor/opengauss-protocol/Cargo.toml",
-      "imported_sha256": "fb3bcb74f5f265e7e1d2ee0306998d1a3caca76283321ef96b980a698e895b00",
+      "imported_sha256": "fa027bd23172abb0f169c397a5dc7942da0f53417e1323e12217dd7c96a6159f",
       "repository": "https://gitee.com/opengauss/openGauss-connector-rust",
       "crate": "opengauss-protocol@0.1.0",
       "source": "Cargo.toml",
@@ -171,7 +171,7 @@
     },
     {
       "target": "rust/vendor/opengauss-protocol/Cargo.toml.orig",
-      "imported_sha256": "a2e60ad53fe36cb0b116623df44ce7011badc511e52d2f122f8e876394b903dc",
+      "imported_sha256": "dbe9c261d43a3f6a5dfa64cbb3eac9971786a632f3292921a0a4984b3ba90e35",
       "repository": "https://gitee.com/opengauss/openGauss-connector-rust",
       "crate": "opengauss-protocol@0.1.0",
       "source": "Cargo.toml.orig",
