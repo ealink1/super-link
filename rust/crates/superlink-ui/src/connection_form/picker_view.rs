@@ -57,6 +57,10 @@ impl ConnectionForm {
             .id("picker-grid")
             .flex()
             .flex_wrap()
+            // 网格撑满剩余高度；默认 align-content 是 stretch，会把每行平均拉开，
+            // 卡片看起来像被拉伸。行高交给卡片自己决定，行从上往下排。
+            .content_start()
+            .items_start()
             .gap_2()
             .flex_1()
             .min_w(px(0.0))
@@ -68,6 +72,7 @@ impl ConnectionForm {
                 div()
                     .id(SharedString::from(format!("picker-card-{key}")))
                     .w(px(206.0))
+                    .h(px(56.0))
                     .flex_shrink_0()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
