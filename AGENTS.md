@@ -14,5 +14,6 @@
 - Never persist plaintext credentials or log passwords, DSNs, tokens, or query results.
 - Keep UI updates on the GPUI thread. Do not perform I/O in rendering or event callbacks.
 - Verify changes with meaningful tests, static checks, and native builds; report unverified environments honestly.
+- 开发版与已安装版必须能同时运行：`tools/dev_run.py` 默认使用独立的 `bin/dev/data` 工作区，不得改回复用 `~/Library/Application Support/SuperLink` 等安装版目录。工作区进程锁按数据目录加锁，共用目录会让两者互相顶掉；确需读写同一份数据时由用户显式加 `--shared-data`。
 - Do not commit or push unless the user requests it.
 - Git 提交描述使用中文，保留 `fix:`、`feat:` 等类型前缀，例如：`fix: 将 macOS 工作区选中样式改为绿色下划线`。
