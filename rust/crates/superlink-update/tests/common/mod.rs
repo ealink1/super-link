@@ -145,15 +145,16 @@ pub fn package_marker(version: &str, platform: Platform, executable: &str, helpe
 }
 
 /// Creates a portable package layout with the marker at its root.
+/// Windows and Linux releases put the entry points at the root, not under `bin/`.
 pub fn create_package(root: &Path, version: &str, platform: Platform) {
     write_file(
-        &root.join("bin/superlink"),
+        &root.join("superlink"),
         format!("superlink {version}").as_bytes(),
     );
-    write_file(&root.join("bin/update-helper"), b"helper");
+    write_file(&root.join("update-helper"), b"helper");
     write_file(
         &root.join("superlink.package.json"),
-        package_marker(version, platform, "bin/superlink", "bin/update-helper").as_bytes(),
+        package_marker(version, platform, "superlink", "update-helper").as_bytes(),
     );
 }
 

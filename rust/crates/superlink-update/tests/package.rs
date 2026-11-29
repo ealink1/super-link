@@ -20,7 +20,7 @@ fn read_package_accepts_a_root_marker() {
     let package = read_package(&root).expect("package");
 
     assert_eq!(package.version, "0.2.0");
-    assert_eq!(package.executable, "bin/superlink");
+    assert_eq!(package.executable, "superlink");
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn read_package_rejects_another_bundle_identifier() {
     let temp = TempDir::new();
     let root = temp.join("SuperLink");
     create_package(&root, "0.2.0", platform());
-    let marker = common::package_marker("0.2.0", platform(), "bin/superlink", "bin/update-helper")
+    let marker = common::package_marker("0.2.0", platform(), "superlink", "update-helper")
         .replace("io.github.ealink1.superlink", "io.example.other");
     common::write_file(&root.join("superlink.package.json"), marker.as_bytes());
 
@@ -65,7 +65,7 @@ fn read_package_rejects_a_missing_entry_point() {
     let temp = TempDir::new();
     let root = temp.join("SuperLink");
     create_package(&root, "0.2.0", platform());
-    fs::remove_file(root.join("bin/update-helper")).expect("remove helper");
+    fs::remove_file(root.join("update-helper")).expect("remove helper");
 
     let error = read_package(&root).expect_err("missing helper");
 
@@ -116,7 +116,7 @@ fn read_package_rejects_a_symlinked_entry_point() {
     let temp = TempDir::new();
     let root = temp.join("SuperLink");
     create_package(&root, "0.2.0", platform());
-    let helper = root.join("bin/update-helper");
+    let helper = root.join("update-helper");
     fs::remove_file(&helper).expect("remove helper");
     std::os::unix::fs::symlink("/bin/sh", &helper).expect("symlink helper");
 
@@ -172,7 +172,7 @@ fn running_root_uses_the_current_platform() {
     } else {
         let root = temp.join("SuperLink");
         create_package(&root, "0.2.0", host);
-        (root.clone(), root.join("bin/superlink"))
+        (root.clone(), root.join("superlink"))
     };
 
     let resolved = running_root(&executable).expect("running root");

@@ -43,11 +43,7 @@ fn zip_package(root: &Path, prefix: &str, archive: &Path) {
     writer
         .add_directory(format!("{prefix}/"), options)
         .expect("directory");
-    for relative in [
-        "superlink.package.json",
-        "bin/superlink",
-        "bin/update-helper",
-    ] {
+    for relative in ["superlink.package.json", "superlink", "update-helper"] {
         writer
             .start_file(format!("{prefix}/{relative}"), options)
             .expect("start file");
@@ -73,12 +69,12 @@ fn apply_staged_replaces_the_application() {
     assert!(!report.rolled_back);
     assert_eq!(report.version, "0.2.0");
     assert!(
-        fs::read_to_string(target.join("bin/superlink"))
+        fs::read_to_string(target.join("superlink"))
             .expect("new binary")
             .contains("0.2.0")
     );
     assert!(
-        fs::read_to_string(request.backup.join("bin/superlink"))
+        fs::read_to_string(request.backup.join("superlink"))
             .expect("old binary")
             .contains("0.1.0")
     );
@@ -103,7 +99,7 @@ fn apply_staged_refuses_an_existing_backup() {
         report.message
     );
     assert!(
-        fs::read_to_string(target.join("bin/superlink"))
+        fs::read_to_string(target.join("superlink"))
             .expect("original binary")
             .contains("0.1.0")
     );
@@ -158,13 +154,13 @@ fn apply_staged_rolls_back_when_the_new_build_fails() {
         report.message
     );
     assert!(
-        fs::read_to_string(target.join("bin/superlink"))
+        fs::read_to_string(target.join("superlink"))
             .expect("restored binary")
             .contains("0.1.0")
     );
     assert!(!request.backup.exists());
     let failed = PathBuf::from(format!("{}.failed", stage.display()));
-    assert!(failed.join("bin/superlink").exists());
+    assert!(failed.join("superlink").exists());
 }
 
 #[test]
@@ -187,7 +183,7 @@ fn apply_staged_restores_local_state_after_a_failed_launch() {
     assert!(report.rolled_back, "{}", report.message);
     assert_eq!(fs::read(&state).expect("state"), b"old-state");
     assert!(
-        fs::read_to_string(target.join("bin/superlink"))
+        fs::read_to_string(target.join("superlink"))
             .expect("restored binary")
             .contains("0.1.0")
     );
@@ -220,7 +216,7 @@ fn prepare_update_stages_a_downloaded_archive() {
 
     assert!(report.success, "{}", report.message);
     assert!(
-        fs::read_to_string(target.join("bin/superlink"))
+        fs::read_to_string(target.join("superlink"))
             .expect("updated binary")
             .contains("0.2.0")
     );
