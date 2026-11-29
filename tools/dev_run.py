@@ -56,8 +56,10 @@ def release_children(children):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--no-build', action='store_true')
-    parser.add_argument('--isolated-data', action='store_true',
-                        help='use bin/dev/data instead of the shared application workspace')
+    # 工作区进程锁是按数据目录加的，共用目录时开发版和已安装版只能开一个。
+    # 默认隔离，让两者可以同时运行；确需读写同一份数据时才显式共用。
+    parser.add_argument('--shared-data', action='store_true',
+                        help='use the installed application workspace instead of bin/dev/data')
     args = parser.parse_args()
     if not args.no_build:
         subprocess.run(['cargo', 'build', '--locked', '--manifest-path', str(ROOT / 'rust/Cargo.toml'),
@@ -119,7 +121,7 @@ def main():
     if executable != source:
         shutil.copy2(source, executable)
     environment = os.environ.copy()
-    if args.isolated_data:
+    if not args.shared_data:
         environment['SUPERLINK_DATA_ROOT'] = str(DEV / 'data')
     environment['SUPERLINK_DRIVERS_DIR'] = str(ROOT / 'bin/drivers')
     with (DEV / 'superlink.log').open('ab') as log:
@@ -132,7 +134,10 @@ def main():
     except subprocess.TimeoutExpired:
         pass
     else:
-        raise RuntimeError('开发版未能启动，请检查 bin/dev/superlink.log；共用工作区前须退出原版应用')
+        raise RuntimeError(
+            f'开发版未能启动，请检查 {DEV / "superlink.log"}；'
+            '若提示工作区已被占用，说明另一个开发版仍在运行'
+        )
     pid_file.write_text(str(process.pid))
     workspace = environment.get('SUPERLINK_DATA_ROOT', '系统默认 SuperLink 工作区')
     print(f'SuperLink development PID {process.pid}; workspace {workspace}')

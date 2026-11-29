@@ -28,14 +28,14 @@ Go 版历史文档仅用于追溯，不描述当前运行时。
 cargo test --manifest-path rust/Cargo.toml --workspace
 python3 tools/build.py --skip-app              # SQLite agent
 python3 tools/build.py --all-drivers --skip-app # 全部 37 个代理入口
-python3 tools/dev_run.py                       # 共用本地工作区，构建并重启
-python3 tools/dev_run.py --isolated-data       # 可选：使用 bin/dev/data 独立测试
+python3 tools/dev_run.py                       # 使用 bin/dev/data，可与已安装版同时运行
+python3 tools/dev_run.py --shared-data         # 可选：读写已安装版的工作区
 ```
 
-默认工作区为 `~/Library/Application Support/SuperLink`（可用
-`SUPERLINK_DATA_ROOT` 指定其他目录）。已有 `state.sqlite` 时直接共用原版数据库
-及同目录的加密凭据；没有时使用 `state.db`。同一工作区一次只能由一个应用打开，
-切换版本前请保存编辑并正常退出当前应用。
+开发版默认使用 `bin/dev/data`，与已安装版互不影响，两者可以同时打开。工作区的
+进程锁按数据目录加锁，因此想让开发版复用安装版的数据库（`~/Library/Application
+Support/SuperLink`，或 `SUPERLINK_DATA_ROOT` 指定的目录）时必须加
+`--shared-data`，并且同一目录一次只能由一个应用打开。
 
 ## 状态
 
