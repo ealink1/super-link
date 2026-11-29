@@ -454,6 +454,8 @@ impl SuperLinkApp {
             .child(line)
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.notice = None;
+                // 设置中心是覆盖层，优先级高于工作区内容；不关掉会让人以为标签没生效。
+                this.settings_open = false;
                 this.workspace = workspace;
                 cx.notify();
             }))
