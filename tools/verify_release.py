@@ -49,9 +49,14 @@ def verify_artifact_file(dist, record, version, goos, arch, names):
 
 def verify_installer(dist, version, goos, arch):
     """The double-click installer must be present and match its platform."""
-    kind = 'macos' if goos == 'darwin' else 'windows'
-    suffix = 'dmg' if goos == 'darwin' else 'setup.exe'
-    name = f'SuperLink-{version}-{kind}-{arch}.{suffix}'
+    wanted = 'dmg' if goos == 'darwin' else 'setup'
+    records = read_json(dist / f'downloads-{goos}-{arch}.json')
+    match = next((r for r in records if r['format'] == wanted), None)
+    if match is None:
+        raise ValueError(f'missing {wanted} installer for {goos}/{arch}')
+    name = match['filename']
+    if f'-{version}-' not in name:
+        raise ValueError(f'installer name does not carry the version: {name}')
     path = dist / name
     if not path.is_file() or path.is_symlink():
         raise ValueError(f'missing installer: {name}')
@@ -60,9 +65,7 @@ def verify_installer(dist, version, goos, arch):
         raise ValueError(f'installer is not an executable: {name}')
     if goos == 'darwin' and path.stat().st_size < 1 << 20:
         raise ValueError(f'installer is implausibly small: {name}')
-    records = read_json(dist / f'downloads-{goos}-{arch}.json')
-    match = next((r for r in records if r['filename'] == name), None)
-    if match is None or match['sha256'] != digest(path):
+    if match['sha256'] != digest(path):
         raise ValueError(f'installer metadata mismatch: {name}')
 
 
