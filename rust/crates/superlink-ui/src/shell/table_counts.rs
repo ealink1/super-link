@@ -26,7 +26,7 @@ impl SuperLinkApp {
         }
         self.table_stats(conn, database, table)
             .and_then(|stats| stats.rows)
-            .map(|count| format!("≈{count}行"))
+            .map(|count| format!("{count}行"))
     }
 
     pub(super) fn table_stats(
