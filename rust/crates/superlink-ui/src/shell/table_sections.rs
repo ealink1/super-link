@@ -56,7 +56,7 @@ impl SuperLinkApp {
         list.into_any_element()
     }
 
-    fn open_table_section(
+    pub(super) fn open_table_section(
         &mut self,
         conn: usize,
         database: String,

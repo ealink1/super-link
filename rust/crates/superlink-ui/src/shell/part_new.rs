@@ -150,6 +150,7 @@ impl SuperLinkApp {
             object_preview: None,
             last_object_scope: None,
             sql_tab_menu: None,
+            table_menu: None,
             tab_overflow_position: None,
             workbench: None,
             parked_workbenches: Vec::new(),

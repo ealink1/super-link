@@ -296,6 +296,8 @@ impl SuperLinkApp {
         let name = entry.name.clone();
         let open_name = entry.name.clone();
         let open_db = database.to_owned();
+        let menu_name = entry.name.clone();
+        let menu_db = database.to_owned();
         let stats = self.table_stats(conn, database, &name);
         let striped = row % 2 == 1;
         let values = [
@@ -373,6 +375,20 @@ impl SuperLinkApp {
                     if event.click_count() == 2 {
                         this.open_workbench(conn, open_db.clone(), open_name.clone(), cx);
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.show_table_menu(
+                        conn,
+                        menu_db.clone(),
+                        menu_name.clone(),
+                        event.position,
+                        window,
+                        cx,
+                    );
                 }),
             )
             .into_any_element()

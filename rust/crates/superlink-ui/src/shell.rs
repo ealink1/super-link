@@ -15,6 +15,7 @@ mod sql_workspace;
 mod tab_menu;
 mod tab_overflow;
 mod table_counts;
+mod table_menu;
 mod table_sections;
 mod tree_style;
 mod workbench_controls;
@@ -167,6 +168,7 @@ pub struct SuperLinkApp {
     object_preview: Option<(usize, String)>,
     last_object_scope: Option<(usize, String)>,
     sql_tab_menu: Option<tab_menu::TabMenu>,
+    table_menu: Option<table_menu::TableMenu>,
     tab_overflow_position: Option<gpui::Point<gpui::Pixels>>,
     workbench: Option<crate::workbench::Workbench>,
     parked_workbenches: Vec<crate::workbench::Workbench>,
@@ -383,6 +385,7 @@ impl Render for SuperLinkApp {
                 None
             })
             .children(self.sql_tab_menu_panel(cx))
+            .children(self.table_menu_panel(cx))
             .children(self.tab_overflow_panel(cx))
             .children(
                 (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),

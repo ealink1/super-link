@@ -27,6 +27,8 @@ impl SuperLinkApp {
         let open_name = entry.name.clone();
         let open_database = database.clone();
         let query_database = database.clone();
+        let menu_database = database.clone();
+        let menu_name = entry.name.clone();
         let mut block = div()
             .flex()
             .flex_col()
@@ -124,6 +126,20 @@ impl SuperLinkApp {
                                 cx.notify();
                             },
                         ))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.show_table_menu(
+                                    index,
+                                    menu_database.clone(),
+                                    menu_name.clone(),
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
                         .child(icons::icon(
                             if is_view {
                                 "superlink/view.svg"
