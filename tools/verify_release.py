@@ -47,6 +47,25 @@ def verify_artifact_file(dist, record, version, goos, arch, names):
         raise ValueError('artifact checksum/size mismatch: ' + name)
 
 
+def verify_installer(dist, version, goos, arch):
+    """The double-click installer must be present and match its platform."""
+    kind = 'macos' if goos == 'darwin' else 'windows'
+    suffix = 'dmg' if goos == 'darwin' else 'setup.exe'
+    name = f'SuperLink-{version}-{kind}-{arch}.{suffix}'
+    path = dist / name
+    if not path.is_file() or path.is_symlink():
+        raise ValueError(f'missing installer: {name}')
+    head = path.open('rb').read(8)
+    if goos == 'windows' and head[:2] != b'MZ':
+        raise ValueError(f'installer is not an executable: {name}')
+    if goos == 'darwin' and path.stat().st_size < 1 << 20:
+        raise ValueError(f'installer is implausibly small: {name}')
+    records = read_json(dist / f'downloads-{goos}-{arch}.json')
+    match = next((r for r in records if r['filename'] == name), None)
+    if match is None or match['sha256'] != digest(path):
+        raise ValueError(f'installer metadata mismatch: {name}')
+
+
 def verify_zip(path, version, goos, arch):
     prefix = 'SuperLink.app/' if goos == 'darwin' else 'SuperLink/'
     resources = prefix + 'Contents/Resources/' if goos == 'darwin' else prefix
@@ -129,6 +148,7 @@ def verify(dist, version, platforms=None, public_key=None):
         if len(apps) != 1 or apps[0]['id'] != 'superlink':
             raise ValueError(f'exactly one application package is required: {goos}/{arch}')
         verify_zip(dist / apps[0]['filename'], version, goos, arch)
+        verify_installer(dist, version, goos, arch)
     # 驱动可以整体不发（仅应用发布），但不能只在部分受支持平台上出现，
     # 否则客户端会在缺失平台上找不到更新。
     for driver in sorted(declared):

@@ -140,6 +140,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo 'CXXFLAGS=/std:c++17' >> "$GITHUB_ENV"
+      # Inno Setup 生成 Windows 安装程序；macOS runner 自带 hdiutil。
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $compiler)) {
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is unavailable' }
       - name: Build application package and drivers
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist

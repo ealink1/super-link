@@ -25,6 +25,7 @@ from release_platforms import (
 from verify_release import verify
 
 METADATA = ['assets-{}-{}.json', 'build-info-{}-{}.json']
+INSTALLER_FORMATS = {'dmg', 'setup'}
 SIGNED = ['manifest.json', 'manifest.json.sig']
 NOTES = 'RELEASE_NOTES.md'
 SUMS = 'SHA256SUMS.txt'
@@ -96,6 +97,13 @@ def classify(dist, version):
                 driver_files.add(record['filename'])
             else:
                 app_files.add(record['filename'])
+        # DMG / setup.exe 是双击安装包，不进签名清单，只作为额外下载项上传。
+        downloads = dist / f'downloads-{goos}-{arch}.json'
+        if downloads.is_file():
+            app_files.add(downloads.name)
+            for record in json.loads(downloads.read_text()):
+                if record['format'] in INSTALLER_FORMATS:
+                    app_files.add(record['filename'])
     app_files.add(NOTES)
     signed = [name for name in SIGNED if (dist / name).exists()]
     if signed and len(signed) != len(SIGNED):

@@ -414,3 +414,31 @@ Fyne 版 `settings_page.go` 的设置中心是「左侧 5 项导航 + 右侧内�
   单测覆盖往返匹配、超限/缺失拒绝、子进程先退出、超时回收，共 5 项。
 - 移除 AI 助手：按用户要求永久删除 `chat_panel.rs` 与 `superlink-app::chat`、
   顶栏入口及 `insight.svg` / `new-chat.svg` 资产；约束写入 `AGENTS.md`。
+
+## 升级兼容与安装包（2026-11-29）
+
+**升级失败根因**：0.1.x（Fyne）更新助手用 `--request REQUEST` 启动**新包里的**
+helper，而 Rust helper 只接受三个位置参数，于是启动即退出、替换从未发生。
+复现：`update-helper --request X` → `usage: update-helper REQUEST PARENT_PID DATA_ROOT`。
+
+修复：
+- helper 同时接受 `--request REQUEST`（Fyne）与 `REQUEST PARENT_PID DATA_ROOT`；
+  Fyne 的 request 已携带 parentPid / dataRoot / healthFile / report，无需额外参数。
+- 应用接受 Fyne 传递的 `--data-root`。
+- request 路径与 canonical workspace 比较前先规范化，修掉 `/tmp` 符号链接误判。
+- `backup_state` / `restore_state` 在 state 数据库不存在时跳过（Fyne 用
+  `state.sqlite`，新装 Rust 用 `state.db`）。
+- 启动前清理同名残留 backup，失败回滚后可直接重试。
+
+端到端验证（真实进程，Fyne 调用方式）：
+- 新版本写握手 → 替换成功，旧版进入 `App.backup-tok`，报告 success。
+- 新版本立即退出、不写握手 → 自动回滚，`rolledBack: true`，旧版恢复。
+
+**安装包**：Rust 分支此前只发 ZIP（便携/更新包），没有 DMG 与 setup.exe，
+所以解压后双击是「就地运行」而非「安装」。已移植 `tools/package_installers.py`
+与 `packaging/windows.iss`：
+- macOS `hdiutil` 生成 DMG（含 Applications 链接与安装说明），`hdiutil verify`
+  与 `codesign --verify --deep --strict` 通过（本地 0.2.2 arm64 实测）。
+- Windows Inno Setup 生成 `-setup.exe`，CI 中按需 `choco install innosetup`。
+- ZIP 仍作为应用内更新载体；`verify_release` 校验安装包存在、magic 与
+  `downloads-*.json` 摘要一致；发布说明新增「安装包」列。

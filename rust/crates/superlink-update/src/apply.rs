@@ -249,6 +249,11 @@ fn rollback(request: &ApplyRequest, mut messages: Vec<String>, report: &mut Appl
 }
 
 fn backup_state(state: &StateRestore) -> Result<()> {
+    // A Fyne workspace may name the store `state.sqlite`, a fresh Rust one
+    // `state.db`; a request that points at an absent file has nothing to save.
+    if !state.source.is_file() {
+        return Ok(());
+    }
     if let Some(parent) = state.backup.parent() {
         fs::create_dir_all(parent)
             .map_err(UpdateError::io(format!("create {}", parent.display())))?;
@@ -257,6 +262,10 @@ fn backup_state(state: &StateRestore) -> Result<()> {
 }
 
 fn restore_state(state: &StateRestore) -> Result<()> {
+    // Nothing was backed up when the source never existed, so nothing to restore.
+    if !state.backup.is_file() {
+        return Ok(());
+    }
     let parent = state
         .source
         .parent()

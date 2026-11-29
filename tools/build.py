@@ -191,6 +191,10 @@ def main():
         artifacts.append({'id':'superlink','kind':'app','os':goos,'arch':arch,'filename':filename,
                           'url':release_url+filename,'size':output.stat().st_size,
                           'sha256':hashlib.sha256(output.read_bytes()).hexdigest()})
+        # The ZIP stays the in-app update carrier; DMG / setup.exe are the
+        # double-click installers users expect from the Fyne builds.
+        from package_installers import package as make_installers
+        make_installers(dist, binary, version, goos, arch)
     (dist/f'build-info-{goos}-{arch}.json').write_text(json.dumps({'version': version, 'os': goos, 'arch': arch, 'releasePublicKey': public_key, 'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()}, indent=2)+'\n')
     (dist/f'assets-{goos}-{arch}.json').write_text(json.dumps(artifacts,indent=2)+'\n')
     print(f'Built {len(chosen)} driver(s). Artifacts: {dist}',flush=True)

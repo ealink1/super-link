@@ -4,26 +4,121 @@ use std::{
 };
 use superlink_update::{ApplyRequest, UpdateError};
 
-fn run() -> Result<(), String> {
-    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if args.len() != 3 {
-        return Err("usage: update-helper REQUEST PARENT_PID DATA_ROOT".into());
+/// How an older (Fyne) build launches its helper. The request file already
+/// carries `parentPid`, `dataRoot`, `healthFile` and `report`, so no extra
+/// arguments are needed; accepting it lets 0.1.x installs upgrade in place.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoRequest {
+    target: PathBuf,
+    stage: PathBuf,
+    backup: PathBuf,
+    token: String,
+    version: String,
+    parent_pid: i64,
+    data_root: PathBuf,
+    health_file: PathBuf,
+    report: PathBuf,
+    #[serde(default)]
+    state_backup: Option<PathBuf>,
+}
+
+/// Both invocation styles, normalised to the one this helper implements.
+struct Invocation {
+    path: PathBuf,
+    request: ApplyRequest,
+    pid: usize,
+    root: PathBuf,
+    health: PathBuf,
+    report: PathBuf,
+}
+
+fn invocation(args: &[std::ffi::OsString]) -> Result<Invocation, String> {
+    match args {
+        // Current: update-helper REQUEST PARENT_PID DATA_ROOT
+        [path, pid, root] if !path.to_string_lossy().starts_with("--") => {
+            let path = PathBuf::from(path);
+            let request: ApplyRequest = read_request(&path)?;
+            let pid = pid
+                .to_str()
+                .ok_or("父进程编号无效")?
+                .parse::<usize>()
+                .map_err(|_| "父进程编号无效".to_string())?;
+            let root = std::fs::canonicalize(PathBuf::from(root)).map_err(|e| e.to_string())?;
+            let health = root
+                .join("updates")
+                .join(format!("health-{}.json", request.token));
+            let report = root.join("updates/last-update.json");
+            Ok(Invocation {
+                path,
+                request,
+                pid,
+                root,
+                health,
+                report,
+            })
+        }
+        // Fyne 0.1.x: update-helper --request REQUEST
+        [flag, path] if flag == "--request" => {
+            let path = PathBuf::from(path);
+            let raw = read_raw(&path)?;
+            let go: GoRequest = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+            let request = ApplyRequest {
+                target: go.target,
+                stage: go.stage,
+                backup: go.backup,
+                token: go.token,
+                version: go.version,
+                state: go
+                    .state_backup
+                    .map(|backup| superlink_update::StateRestore {
+                        source: go.data_root.join("state.sqlite"),
+                        backup,
+                    }),
+            };
+            let pid = usize::try_from(go.parent_pid).map_err(|_| "父进程编号无效".to_string())?;
+            let root = std::fs::canonicalize(&go.data_root).map_err(|e| e.to_string())?;
+            Ok(Invocation {
+                path,
+                request,
+                pid,
+                root,
+                health: go.health_file,
+                report: go.report,
+            })
+        }
+        _ => Err("usage: update-helper --request REQUEST | REQUEST PARENT_PID DATA_ROOT".into()),
     }
-    let path = PathBuf::from(&args[0]);
-    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 64 << 10 {
+}
+
+fn read_raw(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|e| format!("读取更新请求 {} 失败：{e}", path.display()))?;
+    if metadata.len() > 64 << 10 {
         return Err("更新请求超过大小限制".into());
     }
-    let mut request: ApplyRequest =
-        serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+    std::fs::read(path).map_err(|e| format!("读取更新请求 {} 失败：{e}", path.display()))
+}
+
+fn read_request(path: &std::path::Path) -> Result<ApplyRequest, String> {
+    serde_json::from_slice(&read_raw(path)?).map_err(|e| e.to_string())
+}
+
+fn run() -> Result<(), String> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let Invocation {
+        path,
+        mut request,
+        pid,
+        root,
+        health: health_file,
+        report: report_path,
+    } = invocation(&args)?;
     superlink_update::validate_request(&request).map_err(|e| e.to_string())?;
-    let pid = args[1]
-        .to_str()
-        .ok_or("父进程编号无效")?
-        .parse::<usize>()
-        .map_err(|_| "父进程编号无效")?;
-    let root = std::fs::canonicalize(PathBuf::from(&args[2])).map_err(|e| e.to_string())?;
-    if !path.starts_with(root.join("updates")) {
+    // `root` is canonical while the request path may still traverse a symlink
+    // (e.g. /tmp on macOS), so compare canonical forms.
+    let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if !canonical.starts_with(root.join("updates")) {
         return Err("更新请求不在当前工作区".into());
     }
     let mut system = sysinfo::System::new();
@@ -50,7 +145,7 @@ fn run() -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(200));
     }
     let state = superlink_infra::state::workspace_path(&root);
-    if state.is_file() {
+    if state.is_file() && request.state.is_none() {
         let connection = rusqlite::Connection::open(&state).map_err(|e| e.to_string())?;
         let busy: i64 = connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
@@ -64,10 +159,8 @@ fn run() -> Result<(), String> {
             .join(format!("state-{}.db", request.token));
         request = request.with_state(&state, backup);
     }
-    let health_file = root
-        .join("updates")
-        .join(format!("health-{}.json", request.token));
     let _ = std::fs::remove_file(&health_file);
+    let _ = std::fs::remove_file(&request.backup);
     let report = superlink_update::apply_staged_with(&request, |request| {
         let package = superlink_update::read_package(&request.target)?;
         let executable = request.target.join(package.executable);
@@ -91,9 +184,7 @@ fn run() -> Result<(), String> {
         let _ = std::fs::remove_file(&health_file);
         Ok(())
     });
-    report
-        .write(&root.join("updates/last-update.json"))
-        .map_err(|e| e.to_string())?;
+    report.write(&report_path).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(path);
     if !report.success {
         return Err(report.message);
@@ -104,5 +195,88 @@ fn main() {
     if let Err(error) = run() {
         eprintln!("SuperLink 更新未完成：{error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &std::path::Path, name: &str, raw: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&path, raw).unwrap();
+        path
+    }
+
+    /// A 0.1.x install launches the helper from the *staged* package, so the
+    /// new helper must understand the old `--request` contract or the upgrade
+    /// silently stops after the app has already quit.
+    #[test]
+    fn accepts_the_fyne_request_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        std::fs::create_dir_all(root.join("updates")).unwrap();
+        let path = write(
+            &root.join("updates"),
+            "request.json",
+            &format!(
+                r#"{{"target":"{}","stage":"{}","backup":"{}","parentPid":42,"version":"0.2.1",
+                    "dataRoot":"{}","healthFile":"{}","token":"tok","report":"{}",
+                    "stateBackup":"{}"}}"#,
+                dir.path().join("App").display(),
+                dir.path().join(".superlink-stage-tok").display(),
+                dir.path().join("App.backup-tok").display(),
+                root.display(),
+                root.join("updates/health-tok.json").display(),
+                root.join("updates/last-update.json").display(),
+                root.join("updates/state-tok.sqlite").display(),
+            ),
+        );
+        let invocation = invocation(&["--request".into(), path.clone().into_os_string()])
+            .expect("fyne invocation accepted");
+        assert_eq!(invocation.pid, 42);
+        assert_eq!(invocation.request.token, "tok");
+        assert_eq!(invocation.request.version, "0.2.1");
+        assert!(invocation.request.state.is_some());
+        assert_eq!(invocation.health, root.join("updates/health-tok.json"));
+        assert_eq!(invocation.report, root.join("updates/last-update.json"));
+    }
+
+    #[test]
+    fn keeps_the_positional_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        std::fs::create_dir_all(root.join("updates")).unwrap();
+        let path = write(
+            &root.join("updates"),
+            "request.json",
+            &format!(
+                r#"{{"target":"{}","stage":"{}","backup":"{}","token":"tok","version":"0.2.1","state":null}}"#,
+                dir.path().join("App").display(),
+                dir.path().join(".superlink-stage-tok").display(),
+                dir.path().join("App.backup-tok").display(),
+            ),
+        );
+        let invocation = invocation(&[
+            path.clone().into_os_string(),
+            "7".into(),
+            root.clone().into_os_string(),
+        ])
+        .expect("positional invocation accepted");
+        assert_eq!(invocation.pid, 7);
+        assert_eq!(invocation.request.token, "tok");
+        let canonical = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(
+            invocation.report,
+            canonical.join("updates/last-update.json")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_argument_shapes() {
+        assert!(invocation(&[]).is_err());
+        assert!(invocation(&["--request".into()]).is_err());
+        assert!(invocation(&["--bogus".into(), "x".into()]).is_err());
     }
 }

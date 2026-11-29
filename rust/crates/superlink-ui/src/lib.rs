@@ -20,6 +20,6 @@ pub mod workbench;
 
 pub use note_page::NotePage;
 pub use query_page::QueryPage;
-pub use shell::{HealthHandshake, SuperLinkApp, run};
+pub use shell::{HealthHandshake, SuperLinkApp, arg_value, run};
 pub use terminal_page::TerminalPage;
 pub use theme::Theme;

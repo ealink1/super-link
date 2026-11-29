@@ -44,6 +44,7 @@ def changes(revision, previous=None):
 
 
 def download_rows(dist):
+    """ZIP plus the optional DMG / setup.exe for each platform."""
     rows = []
     for goos, arch in RELEASE_PLATFORMS:
         assets_path = dist / f'assets-{goos}-{arch}.json'
@@ -53,7 +54,15 @@ def download_rows(dist):
         app = next((a for a in assets if a['kind'] == 'app'), None)
         if app is None:
             continue
-        rows.append((goos, arch, app))
+        installer = None
+        downloads_path = dist / f'downloads-{goos}-{arch}.json'
+        if downloads_path.is_file():
+            wanted = 'dmg' if goos == 'darwin' else 'setup'
+            installer = next(
+                (r for r in json.loads(downloads_path.read_text()) if r['format'] == wanted),
+                None,
+            )
+        rows.append((goos, arch, app, installer))
     return rows
 
 
@@ -65,15 +74,21 @@ def render(version, dist, groups, previous=None, signed=False):
         '',
         '## 📦 下载',
         '',
-        '| 系统 | CPU | 便携版 / 更新包 |',
-        '|---|---|---|',
+        '| 系统 | CPU | 安装包 | 便携版 / 更新包 |',
+        '|---|---|---|---|',
     ]
-    for goos, arch, app in download_rows(dist):
+    for goos, arch, app, installer in download_rows(dist):
         cpu = 'Intel / AMD（x64）' if arch == 'amd64' else 'ARM64'
         if goos == 'darwin' and arch == 'arm64':
             cpu = 'ARM64（Apple Silicon）'
+        label = 'DMG' if goos == 'darwin' else '安装程序'
+        install_cell = (
+            f'[{label} · {installer["size"] / 1048576:.1f} MB]({installer["url"]})'
+            if installer
+            else '—'
+        )
         text.append(
-            f'| {LABELS[goos]} | {cpu} | '
+            f'| {LABELS[goos]} | {cpu} | {install_cell} | '
             f'[ZIP · {app["size"] / 1048576:.1f} MB]({app["url"]}) |'
         )
     text += ['', '## 📝 更新内容', '']
@@ -85,8 +100,9 @@ def render(version, dist, groups, previous=None, signed=False):
     text += [
         '## 🚀 安装说明',
         '',
-        '- **macOS**：解压 ZIP 后将 SuperLink.app 拖入 Applications。未配置开发者签名及 Apple 公证时，首次打开可能需要在系统设置中允许。',
-        '- **Windows**：解压 ZIP 后运行 `SuperLink/superlink.exe`。未配置代码签名时，系统可能显示发布者未知。',
+        '- **macOS**：打开 DMG 后将 SuperLink.app 拖入 Applications。未配置开发者签名及 Apple 公证时，首次打开可能需要在系统设置中允许。',
+        '- **Windows**：运行安装程序或解压 ZIP 后执行 `SuperLink/superlink.exe`。未配置代码签名时，系统可能显示发布者未知。',
+        '- **应用内更新**：使用 ZIP 更新包，安装包本身不参与自动更新。',
         '- **SQLite**：基础包已包含离线驱动。其他数据库驱动在驱动管理中按需安装。',
         '',
         '## 🔐 校验与更新',

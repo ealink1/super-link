@@ -55,7 +55,7 @@ use crate::note_page::NotePage;
 use crate::query_page::QueryPage;
 use crate::shell_workspace::ShellWorkspace;
 use crate::theme::{Theme, ThemeMode};
-pub use health::HealthHandshake;
+pub use health::{HealthHandshake, arg_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Workspace {
