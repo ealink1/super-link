@@ -363,7 +363,12 @@ fn artifact_lookup_is_platform_aware() {
         .expect("artifact");
     assert_eq!(found.filename, "SuperLink.zip");
 
-    let missing = manifest.artifact(ArtifactKind::App, "superlink", Os::Linux, platform().arch);
+    let missing = manifest.artifact(
+        ArtifactKind::App,
+        "superlink",
+        other_platform().os,
+        other_platform().arch,
+    );
     assert!(matches!(
         missing,
         Err(UpdateError::NoPlatformArtifact { .. })
