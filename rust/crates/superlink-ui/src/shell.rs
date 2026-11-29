@@ -10,6 +10,7 @@ mod part_table_block;
 mod part_toggle_table;
 mod part_workbench_panel;
 mod query_tabs;
+mod settings_view;
 mod sql_workspace;
 mod tab_menu;
 mod tab_overflow;
@@ -134,6 +135,8 @@ pub struct SuperLinkApp {
     settings: Arc<SettingsService>,
     mode: ThemeMode,
     settings_open: bool,
+    /// 设置中心当前分区；默认停在「关于与更新」，与 Fyne 版一致。
+    settings_section: settings_view::Section,
     sql_search: Entity<SqlEditor>,
     /// 对象页表头搜索框，只过滤当前对象的表列表。
     object_search: Entity<SqlEditor>,
