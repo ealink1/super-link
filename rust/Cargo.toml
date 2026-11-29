@@ -47,6 +47,9 @@ strip = true
 dameng = { path = "vendor/dameng" }
 tokio-opengauss = { path = "vendor/tokio-opengauss" }
 opengauss-protocol = { path = "vendor/opengauss-protocol" }
+# 0.2.3 在 linux/android 上也引用 `libc::ENOATTR`，而该常量只存在于 BSD 系；
+# 修补后改用 `ENODATA`，否则 Linux 的 clippy/test 无法编译。
+xattr = { path = "vendor/xattr" }
 
 # Keep driver integrity checks responsive in native development builds too.
 [profile.dev.package.sha2]

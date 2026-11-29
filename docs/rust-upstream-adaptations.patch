@@ -349,3 +349,71 @@
  ring = "0.17"
 -rust-crypto = "0.2.36"
  lazy_static = "1.4.0"
+--- a/rust/vendor/xattr/src/sys/mod.rs
++++ b/rust/vendor/xattr/src/sys/mod.rs
+@@ -1,3 +1,12 @@
++/// The "no such attribute" errno. Linux reports `ENODATA`; BSD and macOS
++/// report `ENOATTR`, and only the latter exists in `libc` on those targets.
++/// Upstream 0.2.3 used `libc::ENOATTR` unconditionally, which does not
++/// compile on linux/android.
++#[cfg(any(target_os = "linux", target_os = "android"))]
++const ENOATTR_VALUE: ::libc::c_int = ::libc::ENODATA;
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
++const ENOATTR_VALUE: ::libc::c_int = ::libc::ENOATTR;
++
+ macro_rules! platforms {
+     ($($($platform:expr);* => $module:ident),*) => {
+         $(
+@@ -9,7 +18,7 @@
+             pub use self::$module::*;
+ 
+             #[cfg(any($(target_os = $platform),*))]
+-            pub const ENOATTR: ::libc::c_int = ::libc::ENOATTR;
++            pub const ENOATTR: ::libc::c_int = ENOATTR_VALUE;
+         )*
+ 
+         #[cfg(all(feature = "unsupported", not(any($($(target_os = $platform),*),*))))]
+--- a/rust/vendor/xattr/src/sys/linux_macos/macos.rs
++++ b/rust/vendor/xattr/src/sys/linux_macos/macos.rs
+@@ -1,4 +1,4 @@
+-use libc::{c_char, c_int, c_void, size_t, ssize_t, uint32_t};
++use libc::{c_char, c_int, c_void, size_t, ssize_t};
+ 
+ const XATTR_NOFOLLOW: c_int = 0x0001;
+ 
+@@ -23,7 +23,7 @@
+             name: *const c_char,
+             value: *const c_void,
+             size: size_t,
+-            position: uint32_t,
++            position: u32,
+             options: c_int,
+         ) -> ssize_t;
+     }
+@@ -43,7 +43,7 @@
+             name: *const c_char,
+             value: *mut c_void,
+             size: size_t,
+-            position: uint32_t,
++            position: u32,
+             options: c_int,
+         ) -> ssize_t;
+     }
+@@ -79,7 +79,7 @@
+             name: *const c_char,
+             value: *const c_void,
+             size: size_t,
+-            position: uint32_t,
++            position: u32,
+             options: c_int,
+         ) -> ssize_t;
+     }
+@@ -99,7 +99,7 @@
+             name: *const c_char,
+             value: *mut c_void,
+             size: size_t,
+-            position: uint32_t,
++            position: u32,
+             options: c_int,
+         ) -> ssize_t;
+     }

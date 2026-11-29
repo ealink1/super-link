@@ -627,6 +627,126 @@
       "crate": "dameng@0.1.0",
       "adaptation": "SuperLink authored bounded UTF-8 positional binding parser",
       "imported_sha256": "cc1e2900cdcc13fb61a606d0059afb334a66ed734c522e9959bb7fbe555720ab"
+    },
+    {
+      "target": "rust/vendor/xattr/Cargo.toml",
+      "imported_sha256": "1ae7bc15ba446183c3eb5a8a368c02be8cd82dcb56e4f3026c86331f36a3e398",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "Cargo.toml",
+      "source_sha256": "1ae7bc15ba446183c3eb5a8a368c02be8cd82dcb56e4f3026c86331f36a3e398"
+    },
+    {
+      "target": "rust/vendor/xattr/Cargo.toml.orig",
+      "imported_sha256": "ac1b83cf471b723d94444be7bb09d2cfab18a7cdd6ec722c1afe355c80dd3aaf",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "Cargo.toml.orig",
+      "source_sha256": "ac1b83cf471b723d94444be7bb09d2cfab18a7cdd6ec722c1afe355c80dd3aaf"
+    },
+    {
+      "target": "rust/vendor/xattr/LICENSE-APACHE",
+      "imported_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "LICENSE-APACHE",
+      "source_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "target": "rust/vendor/xattr/LICENSE-MIT",
+      "imported_sha256": "8b427f5bc501764575e52ba4f9d95673cf8f6d80a86d0d06599852e1a9a20a36",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "LICENSE-MIT",
+      "source_sha256": "8b427f5bc501764575e52ba4f9d95673cf8f6d80a86d0d06599852e1a9a20a36"
+    },
+    {
+      "target": "rust/vendor/xattr/README.md",
+      "imported_sha256": "f0e781fef97ed5c8bafeeec00cdeb9c7ed68a0bf7bfe3d44d60b92c9c591b32b",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "README.md",
+      "source_sha256": "f0e781fef97ed5c8bafeeec00cdeb9c7ed68a0bf7bfe3d44d60b92c9c591b32b"
+    },
+    {
+      "target": "rust/vendor/xattr/src/error.rs",
+      "imported_sha256": "a212b93e6538a5e6d2abfb1803bc4fbf25220285fe700abd785e0f67cc8eaf09",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/error.rs",
+      "source_sha256": "a212b93e6538a5e6d2abfb1803bc4fbf25220285fe700abd785e0f67cc8eaf09"
+    },
+    {
+      "target": "rust/vendor/xattr/src/lib.rs",
+      "imported_sha256": "7b26c557c6bd4866394a5c06911e4ec66d924fb64a8ead43452a527768c88e51",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/lib.rs",
+      "source_sha256": "7b26c557c6bd4866394a5c06911e4ec66d924fb64a8ead43452a527768c88e51"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/bsd.rs",
+      "imported_sha256": "14f159b84cc0a48c89fbdaa5eee6a4fe0893812ca10ad0f48d59b87f9ac8e47a",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/bsd.rs",
+      "source_sha256": "14f159b84cc0a48c89fbdaa5eee6a4fe0893812ca10ad0f48d59b87f9ac8e47a"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/linux_macos/linux.rs",
+      "imported_sha256": "688c65425e23446e036ecfe38116f7a2ac7298b164346cbc63f719b431148aa6",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/linux_macos/linux.rs",
+      "source_sha256": "688c65425e23446e036ecfe38116f7a2ac7298b164346cbc63f719b431148aa6"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/linux_macos/macos.rs",
+      "imported_sha256": "8c242c84744c9cc43cea073d22b2f01b9cddff6284d60c7770bdeb356e80579b",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/linux_macos/macos.rs",
+      "source_sha256": "18c88ce4e105b7f95c5a2dc968cd0acf046d2956f0c5f5b5a671fa8ddf462ad8"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/linux_macos/mod.rs",
+      "imported_sha256": "25e6b8908b20ad3449deff196a93719e3741ae7f7341c047b77e01e240d74acb",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/linux_macos/mod.rs",
+      "source_sha256": "25e6b8908b20ad3449deff196a93719e3741ae7f7341c047b77e01e240d74acb"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/mod.rs",
+      "imported_sha256": "22322b23a8feeb51f59aa01569ec483f015349aade954df3e768111014146bab",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/mod.rs",
+      "source_sha256": "20d97a0f285e1dda8044daa6b608133cbd2be81307be0075ffdf6d7973e3b21b"
+    },
+    {
+      "target": "rust/vendor/xattr/src/sys/unsupported.rs",
+      "imported_sha256": "cb0d5eea04ed27e9205457eeba2db895ac3e44b55763021017c55347a2621047",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/sys/unsupported.rs",
+      "source_sha256": "cb0d5eea04ed27e9205457eeba2db895ac3e44b55763021017c55347a2621047"
+    },
+    {
+      "target": "rust/vendor/xattr/src/util.rs",
+      "imported_sha256": "896ef84ce36c43d756e8bc5fd92e7315059fcb04e029db9b6c0408ac13d37751",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "src/util.rs",
+      "source_sha256": "896ef84ce36c43d756e8bc5fd92e7315059fcb04e029db9b6c0408ac13d37751"
+    },
+    {
+      "target": "rust/vendor/xattr/tests/main.rs",
+      "imported_sha256": "4e337fc85831629e5e9a9aabbda850beca4de435b89a3cf89b34f23231f7ee86",
+      "repository": "Stebalien/xattr",
+      "crate": "xattr@0.2.3",
+      "source": "tests/main.rs",
+      "source_sha256": "4e337fc85831629e5e9a9aabbda850beca4de435b89a3cf89b34f23231f7ee86"
     }
   ]
 }

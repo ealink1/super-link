@@ -44,6 +44,12 @@ Original source remains available through Git history and the `main` branch.
   placeholder substitution in the OPE fallback. The crate archive omits its license text; the original
   `LICENSE.txt` is retained from https://github.com/rarnu/rust-dameng.
 - `superlink-tools` replaces the previous Go icon and catalog ZIP generators.
+- `rust/vendor/xattr` preserves the MIT/Apache-2.0 xattr 0.2.3 crate that GPUI's
+  HTTP client pulls in. Reviewed changes redeclare the "no attribute" errno per
+  platform (`ENODATA` on linux/android, `ENOATTR` on BSD/macOS) because upstream
+  referenced `libc::ENOATTR` unconditionally and does not compile on Linux, and
+  replace the deprecated `libc::uint32_t` alias with `u32`.
+
 
 `docs/upstream-import.json` records source/current hashes for retained resources,
 licenses and Rust forks. `docs/rust-upstream-adaptations.patch` records the Rust
