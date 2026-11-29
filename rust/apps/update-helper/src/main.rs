@@ -49,7 +49,7 @@ fn run() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let state = root.join("state.db");
+    let state = superlink_infra::state::workspace_path(&root);
     if state.is_file() {
         let connection = rusqlite::Connection::open(&state).map_err(|e| e.to_string())?;
         let busy: i64 = connection
@@ -64,21 +64,31 @@ fn run() -> Result<(), String> {
             .join(format!("state-{}.db", request.token));
         request = request.with_state(&state, backup);
     }
+    let health_file = root
+        .join("updates")
+        .join(format!("health-{}.json", request.token));
+    let _ = std::fs::remove_file(&health_file);
     let report = superlink_update::apply_staged_with(&request, |request| {
         let package = superlink_update::read_package(&request.target)?;
         let executable = request.target.join(package.executable);
         let mut child = std::process::Command::new(executable)
+            .arg("--health-file")
+            .arg(&health_file)
+            .arg("--health-token")
+            .arg(&request.token)
             .spawn()
             .map_err(|e| UpdateError::Request(format!("启动更新应用失败：{e}")))?;
-        // Catch immediate launch failures while retaining the previous bundle for rollback.
-        std::thread::sleep(Duration::from_secs(3));
-        if child
-            .try_wait()
-            .map_err(|e| UpdateError::Request(e.to_string()))?
-            .is_some()
-        {
-            return Err(UpdateError::Request("新版本启动后提前退出".into()));
-        }
+        // Wait for the new build's handshake rather than a fixed delay: a version
+        // that dies after the swap, before its window is up, must roll back.
+        superlink_update::health::await_handshake(
+            &mut child,
+            &health_file,
+            &request.token,
+            &request.version,
+            Duration::from_secs(60),
+        )
+        .map_err(UpdateError::Request)?;
+        let _ = std::fs::remove_file(&health_file);
         Ok(())
     });
     report

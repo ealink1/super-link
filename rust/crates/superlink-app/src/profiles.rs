@@ -71,9 +71,6 @@ pub struct ProfileService {
 }
 
 impl ProfileService {
-    pub fn chat_service(&self) -> crate::chat::ChatService {
-        crate::chat::ChatService::new(self.store.clone(), self.vault.clone())
-    }
     pub fn new(store: Arc<Store>, vault: Arc<LocalVault>) -> Self {
         Self {
             store,

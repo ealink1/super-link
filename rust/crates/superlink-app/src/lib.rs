@@ -4,7 +4,6 @@
 //! credential separation, revision checks and bounded input.
 
 pub mod catalog;
-pub mod chat;
 pub mod data_changes;
 pub mod documents;
 pub mod drafts;

@@ -8,6 +8,7 @@ name = "update-helper"
 path = "src/main.rs"
 [dependencies]
 superlink-update = { path = "../../crates/superlink-update" }
+superlink-infra = { path = "../../crates/superlink-infra" }
 serde_json.workspace = true
 rusqlite.workspace = true
 sysinfo = "=0.31.4"

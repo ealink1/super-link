@@ -572,9 +572,4 @@ impl SuperLinkApp {
         .detach();
         cx.notify();
     }
-
-    pub(super) fn open_assistant(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.chat_open = !self.chat_open;
-        cx.notify();
-    }
 }

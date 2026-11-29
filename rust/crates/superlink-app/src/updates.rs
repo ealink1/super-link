@@ -174,6 +174,13 @@ pub fn current_version() -> &'static str {
     option_env!("SUPERLINK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
+pub use superlink_update::Health;
+
+/// Writes the first-launch handshake the update helper waited for.
+pub fn mark_healthy(path: &std::path::Path, token: &str) -> Result<(), String> {
+    superlink_update::health::write(path, &Health::current(token, current_version()))
+}
+
 /// Size of the current platform's app artifact, used by the confirm card.
 pub fn artifact_size(release: &Release) -> Result<u64, String> {
     let platform = Platform::current().ok_or("当前平台没有更新包")?;

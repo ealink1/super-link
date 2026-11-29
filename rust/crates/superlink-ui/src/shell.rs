@@ -44,6 +44,7 @@ mod desktop;
 mod driver_ui;
 mod files;
 mod group_actions;
+mod health;
 mod metadata;
 mod object_actions;
 mod object_queries;
@@ -54,6 +55,7 @@ use crate::note_page::NotePage;
 use crate::query_page::QueryPage;
 use crate::shell_workspace::ShellWorkspace;
 use crate::theme::{Theme, ThemeMode};
+pub use health::HealthHandshake;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Workspace {
@@ -122,8 +124,6 @@ pub struct SuperLinkApp {
     connection_delete_confirm: bool,
     sidebar_width: f32,
     sidebar_drag: Option<(gpui::Pixels, f32)>,
-    chat_panel: Entity<crate::chat_panel::ChatPanel>,
-    chat_open: bool,
     quitting: bool,
     service: Arc<ProfileService>,
     query_page: Entity<QueryPage>,
@@ -313,12 +313,6 @@ impl Render for SuperLinkApp {
                         Self::cycle_theme,
                     ))
                     .child(self.utility_button(
-                        "ai-entry",
-                        "superlink/insight.svg",
-                        cx,
-                        Self::open_assistant,
-                    ))
-                    .child(self.utility_button(
                         "open-settings",
                         "superlink/settings.svg",
                         cx,
@@ -355,8 +349,7 @@ impl Render for SuperLinkApp {
                                 Workspace::Sql => div().into_any_element(),
                             })
                             .into_any_element()
-                    })
-                    .children(self.chat_open.then(|| self.chat_panel.clone())),
+                    }),
             )
             .children(if self.workspace == Workspace::Sql {
                 Some(
@@ -409,6 +402,7 @@ pub fn run(
     notebook: Arc<NotebookService>,
     hosts: Arc<HostService>,
     settings: Arc<SettingsService>,
+    health: Option<HealthHandshake>,
 ) {
     let application = Application::new().with_assets(icons::Assets::discover());
     application.on_reopen(|cx| {
@@ -451,6 +445,19 @@ pub fn run(
             )
             .expect("failed to open the SuperLink window");
         desktop::register(handle, cx);
+        // 更新助手在替换安装包后会等待这个握手文件；窗口首帧绘制后再写，
+        // 与 Fyne 版 `<-window.Ready()` 的时机一致。
+        if let Some(health) = health {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| {
+                    window.on_next_frame(move |_, _| {
+                        if let Err(error) = health.write() {
+                            eprintln!("update health: {error}");
+                        }
+                    });
+                });
+            });
+        }
         // 窗口显示后再做一次静默检查：没有新版本时不弹出任何界面。
         cx.defer(move |cx| {
             let _ = handle.update(cx, |this, _, cx| this.check_updates_on_startup(cx));

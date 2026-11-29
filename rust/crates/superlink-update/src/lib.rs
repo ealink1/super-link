@@ -26,6 +26,7 @@ mod archive;
 mod copy;
 mod download;
 mod error;
+pub mod health;
 mod manifest;
 mod package;
 mod paths;
@@ -42,6 +43,7 @@ pub use apply::{
 pub use archive::{Limits, safe_archive_path, stage_archive, stage_archive_with};
 pub use download::receive_artifact;
 pub use error::{Result, UpdateError};
+pub use health::Health;
 pub use manifest::{
     APP_ARTIFACT_ID, Artifact, ArtifactKind, Channel, DRIVER_PROTOCOL, Manifest, SCHEMA_VERSION,
 };

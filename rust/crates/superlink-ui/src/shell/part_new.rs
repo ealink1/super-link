@@ -81,9 +81,6 @@ impl SuperLinkApp {
         }
         let note_page = cx.new(|cx| NotePage::new(notebook, theme, cx));
         let terminal_page = cx.new(|cx| ShellWorkspace::new(hosts, settings.clone(), theme, cx));
-        let chat_panel = cx.new(|cx| {
-            crate::chat_panel::ChatPanel::new(Arc::new(service.chat_service()), theme, cx)
-        });
         let root = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, app| {
             let quitting = root.update(app, |this, _| this.quitting).unwrap_or(true);
@@ -110,8 +107,6 @@ impl SuperLinkApp {
                 .unwrap_or(264.)
                 .clamp(200., 480.) as f32,
             sidebar_drag: None,
-            chat_panel,
-            chat_open: false,
             quitting: false,
             service,
             query_page,
@@ -229,8 +224,6 @@ impl SuperLinkApp {
         self.terminal_page
             .update(cx, |page, cx| page.set_theme(theme, cx));
         self.note_page
-            .update(cx, |page, cx| page.set_theme(theme, cx));
-        self.chat_panel
             .update(cx, |page, cx| page.set_theme(theme, cx));
         for bench in self.workbench.iter().chain(self.parked_workbenches.iter()) {
             if let Some(editor) = &bench.designer {

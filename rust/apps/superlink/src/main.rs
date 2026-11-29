@@ -8,6 +8,12 @@ use superlink_app::{
 use superlink_infra::{LocalVault, Store};
 
 fn main() {
+    // 更新助手替换安装包后会用这两个参数启动新版本，并等待握手文件。
+    let health = arg_value("--health-file")
+        .zip(arg_value("--health-token"))
+        .and_then(|(file, token)| {
+            superlink_ui::HealthHandshake::new(Some(file.into()), Some(token))
+        });
     // 原生驱动通过 rustls 建立 TLS，需要先选定加密 provider。
     superlink_app::install_crypto_provider();
     let root = data_root();
@@ -46,7 +52,25 @@ fn main() {
     let notebook = Arc::new(NotebookService::new(store, vault));
     superlink_ui::run(
         service, queries, drafts, history, saved, structure, groups, notebook, hosts, settings,
+        health,
     );
+}
+
+/// Reads `--flag value` or `--flag=value`; unknown flags are ignored.
+fn arg_value(flag: &str) -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if let Some(value) = arg
+            .strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            return Some(value.to_string());
+        }
+        if arg == flag {
+            return args.next();
+        }
+    }
+    None
 }
 
 /// Agent binaries live beside the application in release builds and in the

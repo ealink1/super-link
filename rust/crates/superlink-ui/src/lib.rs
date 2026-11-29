@@ -1,7 +1,6 @@
 //! Native GPUI shell. Owns rendering and input only; all I/O goes through
 //! application services.
 
-mod chat_panel;
 mod connection_form;
 pub mod editor;
 pub mod icons;
@@ -21,6 +20,6 @@ pub mod workbench;
 
 pub use note_page::NotePage;
 pub use query_page::QueryPage;
-pub use shell::{SuperLinkApp, run};
+pub use shell::{HealthHandshake, SuperLinkApp, run};
 pub use terminal_page::TerminalPage;
 pub use theme::Theme;

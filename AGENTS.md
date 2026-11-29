@@ -3,6 +3,7 @@
 - Product names, release titles and application download filenames use the exact brand `SuperLink`. Preserve upstream attribution and existing immutable release records.
 
 - Implement the accepted full feature and visual parity design in `docs/plans/2026-10-01-superlink-parity-design.md`; this supersedes the original Alpha scope. JVM management remains excluded.
+- Do not implement AI assistant / chat features (AI 助手、对话面板、模型/API Key 配置等)：用户已明确要求永久移除且以后不得再加入。任何新增功能也不要引入同类 AI 对话入口。
 - Do not use a browser for testing unless the user explicitly requests browser tests.
 - 每次修改完成并通过相关验证后，自动重新构建并重启项目，运行最新代码，无需用户再次要求重启。该自动构建只作用仓库内的开发产物与本地进程。
 - 不得自行覆盖或替换用户机器上已安装的版本包（如 `/Applications/SuperLink.app`）：不自动执行 `ditto`/`cp` 安装到 `/Applications`、不自动改版本号安装、不自动杀掉已安装应用进程做替换。安装或升级只能由用户自己确认，或由用户主动在应用内点击「检测更新」触发。

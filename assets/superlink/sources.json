@@ -323,18 +323,6 @@
       "sha256": "501ac150b8dbd9a0cb956a871a173ab0de40ddb74299692b02a48a76f06453c6"
     },
     {
-      "file": "assets/superlink/insight.svg",
-      "source": "frontend/src/components/icons/gnIcons.tsx",
-      "symbol": "GnInsightIcon",
-      "sha256": "d42331a66b2578764a64aa0d9b6d33a477a800fea48e1cbf6fd58d6fe7ac3980"
-    },
-    {
-      "file": "assets/superlink/new-chat.svg",
-      "source": "frontend/src/components/icons/gnIcons.tsx",
-      "symbol": "GnNewChatIcon",
-      "sha256": "fbf83a49b99c0ee40d709e20a9973ce49c80ff45aec453be35cbb96995d85998"
-    },
-    {
       "file": "assets/superlink/popout.svg",
       "source": "frontend/src/components/icons/gnIcons.tsx",
       "symbol": "GnPopoutIcon",

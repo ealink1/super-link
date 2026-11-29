@@ -404,3 +404,13 @@ Fyne 版 `settings_page.go` 的设置中心是「左侧 5 项导航 + 右侧内�
 
 原生实测：五个分区均可点击切换，默认停在「关于与更新」；诊断异步读取后回填
 「数据目录 / 驱动目录 / 可用 agent / 应用版本」等行。
+
+## 更新健康握手与移除 AI 助手（2026-11-29）
+
+- 健康握手：新增 `superlink-update::health`（`Health` 记录 token/version/pid，
+  原子写入，2048 字节上限拒绝超大文件）。`update-helper` 替换安装包后向新版本
+  传 `--health-file` / `--health-token`，轮询等到握手文件、子进程提前退出或以
+  60 秒超时判失败并回滚；应用在窗口首帧后写入握手。
+  单测覆盖往返匹配、超限/缺失拒绝、子进程先退出、超时回收，共 5 项。
+- 移除 AI 助手：按用户要求永久删除 `chat_panel.rs` 与 `superlink-app::chat`、
+  顶栏入口及 `insight.svg` / `new-chat.svg` 资产；约束写入 `AGENTS.md`。
