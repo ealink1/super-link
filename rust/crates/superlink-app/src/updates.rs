@@ -167,10 +167,26 @@ fn check_repo(api: &str, fallback: &str, cancel: &QueryCancel) -> Result<Option<
 }
 
 pub fn is_newer(release: &Release) -> bool {
-    superlink_update::is_newer(
-        &release.manifest.version,
-        option_env!("SUPERLINK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
-    )
+    superlink_update::is_newer(&release.manifest.version, current_version())
+}
+
+pub fn current_version() -> &'static str {
+    option_env!("SUPERLINK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// Size of the current platform's app artifact, used by the confirm card.
+pub fn artifact_size(release: &Release) -> Result<u64, String> {
+    let platform = Platform::current().ok_or("当前平台没有更新包")?;
+    release
+        .manifest
+        .artifact(
+            ArtifactKind::App,
+            APP_ARTIFACT_ID,
+            platform.os,
+            platform.arch,
+        )
+        .map(|artifact| artifact.size)
+        .map_err(|e| e.to_string())
 }
 
 /// Runs only after the user chooses download/install. No application is replaced here.
@@ -178,6 +194,16 @@ pub fn download(
     release: &Release,
     directory: &Path,
     cancel: &QueryCancel,
+) -> Result<PathBuf, String> {
+    download_reported(release, directory, cancel, |_, _| {})
+}
+
+/// Like [`download`], reporting bytes received and the artifact's total size.
+pub fn download_reported(
+    release: &Release,
+    directory: &Path,
+    cancel: &QueryCancel,
+    mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
     let platform = Platform::current().ok_or("当前平台没有更新包")?;
     let artifact = release
@@ -189,12 +215,23 @@ pub fn download(
             platform.arch,
         )
         .map_err(|e| e.to_string())?;
-    download_artifact(artifact, directory, cancel)
+    let total = artifact.size;
+    download_with_progress(artifact, directory, cancel, |size| progress(size, total))
 }
 pub fn download_artifact(
     artifact: &superlink_update::Artifact,
     directory: &Path,
     cancel: &QueryCancel,
+) -> Result<PathBuf, String> {
+    download_with_progress(artifact, directory, cancel, |_| {})
+}
+
+/// Same as [`download_artifact`], reporting bytes written after each chunk.
+pub fn download_with_progress(
+    artifact: &superlink_update::Artifact,
+    directory: &Path,
+    cancel: &QueryCancel,
+    mut progress: impl FnMut(u64),
 ) -> Result<PathBuf, String> {
     artifact.validate().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
@@ -226,6 +263,7 @@ pub fn download_artifact(
             }
             digest.update(&chunk);
             file.write_all(&chunk).map_err(|e| e.to_string())?;
+            progress(size);
         }
         if size != artifact.size
             || hex::encode(digest.finalize()) != artifact.sha256.to_ascii_lowercase()

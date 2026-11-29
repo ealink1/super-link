@@ -388,6 +388,9 @@ impl Render for SuperLinkApp {
             })
             .children(self.sql_tab_menu_panel(cx))
             .children(self.tab_overflow_panel(cx))
+            .children(
+                (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),
+            )
     }
 }
 
@@ -445,6 +448,10 @@ pub fn run(
             )
             .expect("failed to open the SuperLink window");
         desktop::register(handle, cx);
+        // 窗口显示后再做一次静默检查：没有新版本时不弹出任何界面。
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |this, _, cx| this.check_updates_on_startup(cx));
+        });
         cx.activate(true);
     });
 }

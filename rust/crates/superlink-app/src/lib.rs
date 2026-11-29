@@ -25,6 +25,7 @@ pub mod shell_hosts;
 pub mod structure;
 pub mod table_design;
 pub mod transfer;
+pub mod update_report;
 pub mod updates;
 
 pub use drafts::DraftService;
