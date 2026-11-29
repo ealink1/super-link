@@ -130,11 +130,7 @@ def find_draft(repo, tag):
     raise ValueError(f'draft release not found for {repo} {tag}')
 
 
-def verify_uploaded(directory, names, repo, release):
-    expected = {
-        name: ((directory / name).stat().st_size, 'sha256:' + digest(directory / name))
-        for name in names
-    }
+def uploaded_assets(repo, release):
     pages = json.loads(
         gh(
             'api', '--paginate', '--slurp',
@@ -147,6 +143,15 @@ def verify_uploaded(directory, names, repo, release):
             if asset['name'] in actual:
                 raise ValueError('duplicate uploaded asset: ' + asset['name'])
             actual[asset['name']] = (asset['size'], asset.get('digest'))
+    return actual
+
+
+def verify_uploaded(directory, names, repo, release):
+    expected = {
+        name: ((directory / name).stat().st_size, 'sha256:' + digest(directory / name))
+        for name in names
+    }
+    actual = uploaded_assets(repo, release)
     if actual != expected:
         raise ValueError(
             f'{repo} uploaded assets mismatch; '
@@ -185,8 +190,23 @@ def stage(dist, repo, names, root):
     return sorted(staging.iterdir())
 
 
+def needs_upload(local, uploaded):
+    """返回内容与已上传资产不一致、或尚未上传的文件名。
+
+    两次构建的产物并不逐字节相同（ZIP 内嵌 mtime、DMG 的 UDIF 元数据、
+    ad-hoc 签名都随时间变化），所以只按文件名判重会把上次运行留下的旧产物
+    当成已上传，随后的校验必然失败。
+    """
+    return sorted(
+        name for name, value in local.items()
+        if uploaded.get(name) != value
+    )
+
+
 def create_draft(repo, tag, source, files, notes, title):
-    """建草稿并上传；重跑时沿用已存在的草稿，只补缺失的资产。"""
+    """建草稿并上传；重跑时沿用已存在的草稿，只补缺失或内容不符的资产。"""
+    local = {path.name: (path.stat().st_size, 'sha256:' + digest(path)) for path in files}
+    by_name = {path.name: path for path in files}
     try:
         info = find_draft(repo, tag)
     except ValueError:
@@ -199,19 +219,14 @@ def create_draft(repo, tag, source, files, notes, title):
         gh(*options, *(str(path) for path in files), repo=repo)
         info = find_draft(repo, tag)
     else:
-        uploaded = {
-            asset['name']
-            for page in json.loads(
-                gh(
-                    'api', '--paginate', '--slurp',
-                    f'repos/{repo}/releases/{info["id"]}/assets?per_page=100', repo=repo,
-                )
-            )
-            for asset in page
-        }
-        pending = [str(path) for path in files if path.name not in uploaded]
+        uploaded = uploaded_assets(repo, info)
+        # 只动本次要发布的同名资产；草稿里的其他资产不属于这次运行。
+        pending = needs_upload(local, uploaded)
+        for name in pending:
+            if name in uploaded:
+                gh('release', 'delete-asset', tag, name, '--yes', repo=repo)
         if pending:
-            gh('release', 'upload', tag, '--repo', repo, *pending, repo=repo)
+            gh('release', 'upload', tag, '--repo', repo, *(str(by_name[name]) for name in pending), repo=repo)
     info = find_draft(repo, tag)
     if info['target_commitish'] != source:
         raise ValueError(f'{repo} draft target commit mismatch')
