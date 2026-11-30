@@ -88,8 +88,9 @@ impl SuperLinkApp {
         } else {
             return;
         }
-        if section == TableSection::Columns {
+        if matches!(section, TableSection::Columns | TableSection::Indexes) {
             self.ensure_field_designer(cx);
+            self.sync_designer_section(section, cx);
         }
         if section == TableSection::Triggers {
             self.fetch_table_triggers(cx);
@@ -104,13 +105,26 @@ impl SuperLinkApp {
             }
             b.section = section;
         }
-        if section == TableSection::Columns {
+        if matches!(section, TableSection::Columns | TableSection::Indexes) {
             self.ensure_field_designer(cx);
+            self.sync_designer_section(section, cx);
         }
         if section == TableSection::Triggers {
             self.fetch_table_triggers(cx);
         }
         cx.notify();
+    }
+
+    /// 结构设计器同时承载字段与索引页，切换分区时同步给设计器。
+    fn sync_designer_section(&mut self, section: TableSection, cx: &mut Context<Self>) {
+        let Some(editor) = self
+            .workbench
+            .as_ref()
+            .and_then(|bench| bench.designer.clone())
+        else {
+            return;
+        };
+        editor.update(cx, |designer, cx| designer.set_section(section, cx));
     }
 
     pub(super) fn refresh_workbench(&mut self, cx: &mut Context<Self>) {

@@ -57,21 +57,6 @@ impl SuperLinkApp {
                     }
                 }
             }
-            if let Some(edit) = self.structure_edit.as_mut() {
-                if let Some(index) = self
-                    .profiles
-                    .get(edit.conn)
-                    .and_then(|old| matching_profile(&profiles, old))
-                {
-                    edit.conn = index;
-                } else {
-                    edit.stale = true;
-                    edit.busy = false;
-                    edit.preview = None;
-                    edit.error =
-                        Some("连接配置已变化，请关闭面板后重新预览；之前执行结果需刷新确认".into());
-                }
-            }
             self.selected = selected
                 .and_then(|id| profiles.iter().position(|p| p.id == id))
                 .unwrap_or(0);

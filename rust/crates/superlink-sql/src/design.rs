@@ -6,10 +6,106 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::design_index;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignSnapshot {
     pub columns: Vec<ColumnDefinition>,
+    pub indexes: Vec<DesignIndex>,
     pub comment: String,
+}
+
+/// 一条索引草稿；`original` 是基线索引名，None 表示新建。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignIndex {
+    #[serde(default)]
+    pub original: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub columns: Vec<DesignColumn>,
+    #[serde(rename = "indexType", default)]
+    pub index_type: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// 索引里的一个字段，`descending` 决定 ASC/DESC。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignColumn {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+impl DesignColumn {
+    /// 解析「列名 [ASC|DESC]」，多列用逗号分隔。
+    pub fn parse_list(text: &str) -> Vec<Self> {
+        text.split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .take(32)
+            .map(|part| {
+                let mut words = part.split_whitespace();
+                let name = words
+                    .next()
+                    .unwrap_or_default()
+                    .trim_matches('`')
+                    .to_string();
+                let descending = words
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("DESC"));
+                Self { name, descending }
+            })
+            .collect()
+    }
+    pub fn render(&self) -> String {
+        if self.descending {
+            format!("{} DESC", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// 逗号分隔的索引字段文本（UI 展示用）。
+pub fn render_columns(columns: &[DesignColumn]) -> String {
+    columns
+        .iter()
+        .map(DesignColumn::render)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl DesignIndex {
+    pub fn unique(&self) -> bool {
+        self.index_type.eq_ignore_ascii_case("UNIQUE")
+    }
+    pub fn from_metadata(
+        name: String,
+        columns: Vec<String>,
+        index_type: String,
+        method: String,
+        comment: Option<String>,
+    ) -> Self {
+        Self {
+            original: None,
+            name,
+            columns: columns
+                .into_iter()
+                .map(|name| DesignColumn {
+                    name,
+                    descending: false,
+                })
+                .collect(),
+            index_type,
+            method,
+            comment: comment.unwrap_or_default(),
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignField {
@@ -19,6 +115,7 @@ pub struct DesignField {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignDraft {
     pub fields: Vec<DesignField>,
+    pub indexes: Vec<DesignIndex>,
     pub comment: String,
 }
 impl From<&DesignSnapshot> for DesignDraft {
@@ -30,6 +127,14 @@ impl From<&DesignSnapshot> for DesignDraft {
                 .map(|column| DesignField {
                     original: Some(column.name.clone()),
                     column: column.clone(),
+                })
+                .collect(),
+            indexes: snapshot
+                .indexes
+                .iter()
+                .map(|index| DesignIndex {
+                    original: Some(index.name.clone()),
+                    ..index.clone()
                 })
                 .collect(),
             comment: snapshot.comment.clone(),
@@ -44,11 +149,19 @@ pub fn design_sql(
     draft: &DesignDraft,
 ) -> SqlResult<Vec<String>> {
     validate(draft, before)?;
-    let statements = if structure_dialect(kind) == "mysql" {
+    let mut statements = if structure_dialect(kind) == "mysql" {
         mysql_sql(kind, object, before, draft)?
     } else {
         portable_sql(kind, object, before, draft)?
     };
+    let columns = draft
+        .fields
+        .iter()
+        .map(|field| field.column.name.clone())
+        .collect::<Vec<_>>();
+    let diff = design_index::index_diff(kind, object, &before.indexes, &draft.indexes, &columns)?;
+    statements.extend(diff.drops);
+    statements.extend(diff.creates);
     if statements.join("\n").len() > 1 << 20 {
         return Err(SqlError::new("结构变更 SQL 超过 1 MiB"));
     }

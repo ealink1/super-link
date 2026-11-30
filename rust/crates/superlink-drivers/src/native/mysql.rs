@@ -15,7 +15,9 @@ use mysql::{ClientIdentity, Opts, OptsBuilder, Row, SslOpts, Value as MyValue};
 use serde_json::{Value, json};
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
-use super::structure::{ColumnEntry, ForeignKeyEntry, IndexEntry, TableEntry, TableStructure};
+use super::structure::{
+    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
+};
 
 use crate::session::DriverError;
 
@@ -363,10 +365,11 @@ impl NativeMysql {
     }
 
     fn indexes(&mut self, database: &str, table: &str) -> Result<Vec<IndexEntry>, DriverError> {
-        let rows: Vec<(String, i64, Option<String>)> = self
+        type IndexRow = (String, i64, Option<String>, String, Option<String>);
+        let rows: Vec<IndexRow> = self
             .conn
             .exec(
-                "SELECT index_name, non_unique, column_name
+                "SELECT index_name, non_unique, column_name, index_type, COALESCE(index_comment,'')
                  FROM information_schema.statistics
                  WHERE table_schema = ? AND table_name = ?
                  ORDER BY index_name, seq_in_index LIMIT 65536",
@@ -374,8 +377,18 @@ impl NativeMysql {
             )
             .map_err(|err| DriverError::Native(format!("读取索引失败：{err}")))?;
         let mut list: Vec<IndexEntry> = Vec::new();
-        for (name, non_unique, column) in rows {
+        for (name, non_unique, column, index_type, comment) in rows {
             let unique = non_unique == 0;
+            let method = index_type.to_uppercase();
+            let kind = if unique {
+                IndexKind::Unique
+            } else {
+                match method.as_str() {
+                    "FULLTEXT" => IndexKind::FullText,
+                    "SPATIAL" => IndexKind::Spatial,
+                    _ => IndexKind::Normal,
+                }
+            };
             match list.iter_mut().find(|entry| entry.name == name) {
                 Some(entry) => {
                     if let Some(column) = column {
@@ -386,6 +399,15 @@ impl NativeMysql {
                     columns: column.into_iter().collect(),
                     name,
                     unique,
+                    kind,
+                    // MySQL 的 index_type 是 BTREE/HASH/FULLTEXT/SPATIAL，类型已单独表达，
+                    // 方法列只保留 BTREE/HASH。
+                    method: if matches!(method.as_str(), "BTREE" | "HASH") {
+                        method
+                    } else {
+                        String::new()
+                    },
+                    comment: comment.filter(|c| !c.is_empty()),
                 }),
             }
         }

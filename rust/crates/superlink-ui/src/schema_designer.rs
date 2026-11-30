@@ -8,10 +8,11 @@ use superlink_app::{ProfileService, QueryCancel, QueryService};
 use superlink_domain::Profile;
 use superlink_sql::{
     ColumnDefinition,
-    design::{DesignDraft, DesignField, DesignSnapshot},
+    design::{DesignColumn, DesignDraft, DesignField, DesignIndex, DesignSnapshot},
 };
 mod actions;
 mod grid;
+mod indexes;
 mod io;
 mod view;
 
@@ -21,6 +22,17 @@ pub enum DesignEvent {
     Saved(String),
     SelectSection(crate::workbench::TableSection),
 }
+/// 索引网格的一行；索引名和字段可直接编辑，类型和方法用下拉选择。
+pub struct IndexRow {
+    id: String,
+    original: Option<String>,
+    name: Entity<SqlEditor>,
+    columns: Entity<SqlEditor>,
+    comment: Entity<SqlEditor>,
+    index_type: String,
+    method: String,
+}
+
 pub struct FieldRow {
     id: String,
     original: Option<String>,
@@ -58,6 +70,10 @@ pub struct SchemaDesigner {
     copy_new: bool,
     type_picker: Option<String>,
     type_anchor: gpui::Point<gpui::Pixels>,
+    indexes: Vec<IndexRow>,
+    index_section: bool,
+    /// 索引下拉：行 id + 字段名 + 锚点。
+    index_picker: Option<(String, IndexPicker, gpui::Point<gpui::Pixels>)>,
     field_page: usize,
     dragging: Option<String>,
     dirty: bool,
@@ -69,6 +85,13 @@ pub struct SchemaDesigner {
     operation: Option<QueryCancel>,
     note: Option<SharedString>,
 }
+/// 索引行的两个下拉：索引类型 / 索引方法。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum IndexPicker {
+    Type,
+    Method,
+}
+
 impl EventEmitter<DesignEvent> for SchemaDesigner {}
 impl SchemaDesigner {
     pub fn new(
@@ -121,6 +144,9 @@ impl SchemaDesigner {
             copy_new: false,
             type_picker: None,
             type_anchor: gpui::point(px(0.), px(0.)),
+            indexes: Vec::new(),
+            index_section: false,
+            index_picker: None,
             field_page: 0,
             dragging: None,
             dirty: false,
@@ -255,7 +281,31 @@ impl SchemaDesigner {
                     }
                 })
                 .collect(),
+            indexes: self
+                .indexes
+                .iter()
+                .map(|row| DesignIndex {
+                    original: row.original.clone(),
+                    name: row.name.read(cx).text().trim().to_string(),
+                    columns: DesignColumn::parse_list(row.columns.read(cx).text()),
+                    index_type: row.index_type.clone(),
+                    method: row.method.clone(),
+                    comment: row.comment.read(cx).text().trim().to_string(),
+                })
+                .collect(),
             comment: self.table_comment.read(cx).text().into(),
+        }
+    }
+    fn index_row(index: DesignIndex, cx: &mut Context<Self>) -> IndexRow {
+        let columns = superlink_sql::design::render_columns(&index.columns);
+        IndexRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            original: index.original,
+            name: Self::input(&index.name, "索引名", cx),
+            columns: Self::input(&columns, "字段，逗号分隔", cx),
+            comment: Self::input(&index.comment, "注释", cx),
+            index_type: index.index_type,
+            method: index.method,
         }
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -264,6 +314,11 @@ impl SchemaDesigner {
         self.discard_confirm = false;
         self.note = None;
         cx.emit(DesignEvent::Changed);
+        cx.notify();
+    }
+    pub fn set_section(&mut self, section: crate::workbench::TableSection, cx: &mut Context<Self>) {
+        self.index_section = section == crate::workbench::TableSection::Indexes;
+        self.index_picker = None;
         cx.notify();
     }
     fn editable(&self) -> bool {
@@ -276,6 +331,11 @@ impl SchemaDesigner {
                 editor.update(cx, |e, cx| {
                     e.set_enabled(enabled && row.base.writable(), cx)
                 });
+            }
+        }
+        for row in &self.indexes {
+            for editor in [&row.name, &row.columns, &row.comment] {
+                editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
             }
         }
         self.table_comment

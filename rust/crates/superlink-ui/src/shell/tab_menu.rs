@@ -143,12 +143,7 @@ impl SuperLinkApp {
                             .designer
                             .as_ref()
                             .is_some_and(|d| d.read(cx).is_dirty() || d.read(cx).is_busy()))
-            })
-            || (self
-                .structure_edit
-                .as_ref()
-                .is_some_and(|edit| edit.busy || !edit.pending.is_empty())
-                && selected.iter().any(|tab| matches!(tab, TabId::Table(_))));
+            });
         if blocked {
             self.error = Some("待关闭标签有暂存变更或正在执行操作，请完成或撤销后再关闭".into());
             return;

@@ -3,9 +3,7 @@ mod object_preview;
 mod object_tree;
 mod part_groups_panel;
 mod part_new;
-mod part_refresh_structure;
 mod part_sidebar;
-mod part_structure_panel;
 mod part_table_block;
 mod part_toggle_table;
 mod part_workbench_panel;
@@ -34,7 +32,7 @@ use gpui::{
 };
 use superlink_app::{
     Credentials, DraftService, HistoryService, HostService, NotebookService, ProfileService,
-    QueryService, SavedQueryService, SettingsService, StructureService,
+    QueryService, SavedQueryService, SettingsService,
 };
 use superlink_domain::Profile;
 use superlink_drivers::TableStats;
@@ -90,32 +88,6 @@ impl Workspace {
     }
 }
 
-/// 表结构编辑面板的临时状态。
-struct StructureEdit {
-    stale: bool,
-    busy: bool,
-    conn: usize,
-    database: String,
-    table: String,
-    columns: Vec<superlink_drivers::ColumnEntry>,
-    indexes: Vec<superlink_drivers::IndexEntry>,
-    name: Entity<SqlEditor>,
-    data_type: Entity<SqlEditor>,
-    index_name: Entity<SqlEditor>,
-    index_columns: Entity<SqlEditor>,
-    index_unique: bool,
-    nullable: bool,
-    /// 变更集：预览并确认后一次性提交。
-    pending: Vec<superlink_sql::StructureChange>,
-    preview: Option<String>,
-    confirmed: bool,
-    pending_delete: Option<String>,
-    rename_from: Option<String>,
-    rename_editor: Option<Entity<SqlEditor>>,
-    error: Option<SharedString>,
-    statements: Vec<String>,
-}
-
 pub struct SuperLinkApp {
     drivers: driver_ui::DriverUi,
     updates: update_ui::UpdateUi,
@@ -151,7 +123,6 @@ pub struct SuperLinkApp {
     table_counts: HashMap<(usize, String, String), TableStats>,
     table_structures: HashMap<(usize, String, String), superlink_drivers::TableStructure>,
     column_errors: HashMap<(usize, String, String), SharedString>,
-    structure: Arc<StructureService>,
     groups: Arc<superlink_app::GroupService>,
     groups_open: bool,
     group_busy: bool,
@@ -164,7 +135,6 @@ pub struct SuperLinkApp {
     /// 侧栏：搜索框是否展开、当前对象类型过滤。
     search_open: bool,
     filter_kind: String,
-    structure_edit: Option<StructureEdit>,
     object_preview: Option<(usize, String)>,
     last_object_scope: Option<(usize, String)>,
     sql_tab_menu: Option<tab_menu::TabMenu>,
@@ -400,7 +370,6 @@ pub fn run(
     drafts: Arc<DraftService>,
     history: Arc<HistoryService>,
     saved: Arc<SavedQueryService>,
-    structure: Arc<StructureService>,
     groups: Arc<superlink_app::GroupService>,
     notebook: Arc<NotebookService>,
     hosts: Arc<HostService>,
@@ -433,15 +402,14 @@ pub fn run(
                     let queries = queries.clone();
                     let drafts = drafts.clone();
                     let history = history.clone();
-                    let structure = structure.clone();
                     let groups = groups.clone();
                     let notebook = notebook.clone();
                     let hosts = hosts.clone();
                     let settings = settings.clone();
                     cx.new(|cx| {
                         SuperLinkApp::new(
-                            service, queries, drafts, history, saved, structure, groups, notebook,
-                            hosts, settings, window, cx,
+                            service, queries, drafts, history, saved, groups, notebook, hosts,
+                            settings, window, cx,
                         )
                     })
                 },

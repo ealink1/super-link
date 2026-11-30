@@ -19,6 +19,7 @@ pub mod completion_context;
 pub mod create_table;
 pub mod database;
 pub mod design;
+mod design_index;
 pub mod error;
 pub mod identifier;
 pub mod lexer;

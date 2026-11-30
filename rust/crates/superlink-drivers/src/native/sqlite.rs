@@ -219,11 +219,7 @@ impl NativeSqlite {
                 .map_err(|err| DriverError::Native(format!("读取索引列失败：{err}")))?
                 .filter_map(|value| value.ok().flatten())
                 .collect();
-            list.push(IndexEntry {
-                name,
-                columns,
-                unique,
-            });
+            list.push(IndexEntry::new(name, columns, unique));
         }
         Ok(list)
     }

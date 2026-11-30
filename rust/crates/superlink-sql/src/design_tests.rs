@@ -22,6 +22,7 @@ fn snapshot() -> DesignSnapshot {
                 ..Default::default()
             },
         ],
+        indexes: Vec::new(),
         comment: "原表备注".into(),
     }
 }

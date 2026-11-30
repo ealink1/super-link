@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use superlink_domain::Profile;
 use superlink_drivers::{
-    ColumnEntry, DriverSession, ForeignKeyEntry, IndexEntry, TableEntry, TableStructure,
+    ColumnEntry, DriverSession, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
 };
 
 impl QueryService {
@@ -109,10 +109,24 @@ impl QueryService {
                 entries.sort_by_key(|i| i.get("seqInIndex").and_then(Value::as_i64).unwrap_or(0));
                 for item in entries {
                     let name = text(item, "name");
-                    let index = grouped.entry(name.clone()).or_insert_with(|| IndexEntry {
-                        name,
-                        columns: Vec::new(),
-                        unique: item.get("nonUnique").and_then(Value::as_i64) == Some(0),
+                    let unique = item.get("nonUnique").and_then(Value::as_i64) == Some(0);
+                    let index = grouped.entry(name.clone()).or_insert_with(|| {
+                        let mut index = IndexEntry::new(name, Vec::new(), unique);
+                        if let Some(kind) = item
+                            .get("indexType")
+                            .and_then(Value::as_str)
+                            .and_then(IndexKind::parse)
+                        {
+                            index.kind = kind;
+                            index.unique = matches!(kind, IndexKind::Unique);
+                        }
+                        index.method = text(item, "method");
+                        index.comment = item
+                            .get("comment")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        index
                     });
                     index.columns.push(text(item, "columnName"));
                 }

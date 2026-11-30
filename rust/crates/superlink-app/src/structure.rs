@@ -517,11 +517,11 @@ mod tests {
                 default_value: None,
                 comment: None,
             }],
-            &[superlink_drivers::IndexEntry {
-                name: "combined".into(),
-                columns: vec!["b".into(), "a".into()],
-                unique: true,
-            }],
+            &[superlink_drivers::IndexEntry::new(
+                "combined".into(),
+                vec!["b".into(), "a".into()],
+                true,
+            )],
         );
         assert_eq!(info.indexes.len(), 2);
         assert_eq!(info.indexes[1].column_name, "a");

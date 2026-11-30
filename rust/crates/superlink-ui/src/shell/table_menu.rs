@@ -177,15 +177,6 @@ impl SuperLinkApp {
         if !self.park_workbench(cx) {
             return;
         }
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| !e.pending.is_empty())
-        {
-            self.error = Some("请先完成结构变更".into());
-            return;
-        }
-        self.structure_edit = None;
         self.workspace = Workspace::Sql;
         self.query_page.update(cx, |page, cx| page.add_tab(cx));
     }

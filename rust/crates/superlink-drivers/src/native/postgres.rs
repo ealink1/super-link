@@ -18,7 +18,9 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use serde_json::{Value, json};
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
-use super::structure::{ColumnEntry, ForeignKeyEntry, IndexEntry, TableEntry, TableStructure};
+use super::structure::{
+    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
+};
 
 use crate::session::DriverError;
 
@@ -210,16 +212,24 @@ fn split_table(table: &str) -> (String, String) {
     }
 }
 
-/// (索引名, 是否唯一, 列名) 按索引名合并，保持列顺序。
-fn group_indexes(rows: Vec<(String, bool, String)>) -> Vec<IndexEntry> {
+/// (索引名, 是否唯一, 列名, 访问方法, 注释) 按索引名合并，保持列顺序。
+type IndexRow = (String, bool, String, String, Option<String>);
+fn group_indexes(rows: Vec<IndexRow>) -> Vec<IndexEntry> {
     let mut list: Vec<IndexEntry> = Vec::new();
-    for (name, unique, column) in rows {
+    for (name, unique, column, method, comment) in rows {
         match list.iter_mut().find(|entry| entry.name == name) {
             Some(entry) => entry.columns.push(column),
             None => list.push(IndexEntry {
                 columns: vec![column],
                 name,
                 unique,
+                kind: if unique {
+                    IndexKind::Unique
+                } else {
+                    IndexKind::Normal
+                },
+                method,
+                comment,
             }),
         }
     }
@@ -347,11 +357,14 @@ impl NativePostgres {
         let rows = self
             .client
             .query(
-                "SELECT i.relname, ix.indisunique, a.attname
+                "SELECT i.relname, ix.indisunique, a.attname, am.amname,
+                        (SELECT d.description FROM pg_description d
+                         WHERE d.objoid = i.oid AND d.objsubid = 0)
                  FROM pg_class t
                  JOIN pg_namespace n ON n.oid = t.relnamespace
                  JOIN pg_index ix ON ix.indrelid = t.oid
                  JOIN pg_class i ON i.oid = ix.indexrelid
+                 JOIN pg_am am ON am.oid = i.relam
                  JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
                  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
                  WHERE n.nspname = $1 AND t.relname = $2
@@ -366,6 +379,8 @@ impl NativePostgres {
                         row.get::<_, String>(0),
                         row.get::<_, bool>(1),
                         row.get::<_, String>(2),
+                        row.get::<_, String>(3).to_uppercase(),
+                        row.get::<_, Option<String>>(4),
                     )
                 })
                 .collect(),

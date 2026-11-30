@@ -330,12 +330,7 @@ impl SuperLinkApp {
         .detach();
     }
     fn delete_connection(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty())
-            || self
-                .structure_edit
-                .as_ref()
-                .is_some_and(|e| !e.pending.is_empty())
-        {
+        if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty()) {
             self.error = Some("请先提交或撤销当前变更，再删除连接".into());
             cx.notify();
             return;
@@ -374,7 +369,6 @@ impl SuperLinkApp {
                         this.workbench = None;
                         this.table_tab_order
                             .retain(|id| this.parked_workbenches.iter().any(|b| &b.id == id));
-                        this.structure_edit = None;
                         this.selected = 0;
                         this.connection_actions = None;
                         this.connection_delete_confirm = false;

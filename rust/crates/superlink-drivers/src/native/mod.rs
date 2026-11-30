@@ -27,5 +27,5 @@ pub use mysql::NativeMysql;
 pub use postgres::NativePostgres;
 pub use sqlite::NativeSqlite;
 pub use structure::{
-    ColumnEntry, ForeignKeyEntry, IndexEntry, TableEntry, TableStats, TableStructure,
+    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStats, TableStructure,
 };

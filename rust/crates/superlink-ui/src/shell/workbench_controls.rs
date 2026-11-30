@@ -72,16 +72,7 @@ impl SuperLinkApp {
         bar.child(self.edit_button(
             "wb-edit-structure",
             "设计",
-            |this, cx| {
-                if let Some(b) = this.workbench.as_ref()
-                    && b.section == crate::workbench::TableSection::Indexes
-                    && b.tab == WorkbenchTab::Structure
-                {
-                    this.open_structure_editor(b.conn, b.database.clone(), b.table.clone(), cx);
-                } else {
-                    this.open_field_designer(cx);
-                }
-            },
+            |this, cx| this.open_field_designer(cx),
             cx,
         ))
         .into_any_element()

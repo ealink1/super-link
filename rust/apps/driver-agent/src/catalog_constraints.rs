@@ -91,11 +91,8 @@ impl Sql {
             if let Some(index) = grouped.iter_mut().find(|i| i.name == name) {
                 index.columns.push(column);
             } else {
-                grouped.push(IndexEntry {
-                    name,
-                    columns: vec![column],
-                    unique: row.get(1).is_some_and(|v| v == 1 || v == true || v == "1"),
-                });
+                let unique = row.get(1).is_some_and(|v| v == 1 || v == true || v == "1");
+                grouped.push(IndexEntry::new(name, vec![column], unique));
             }
         }
         let mut fks: Vec<ForeignKeyEntry> = vec![];

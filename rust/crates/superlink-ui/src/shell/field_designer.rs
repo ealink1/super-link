@@ -5,21 +5,11 @@ use crate::{
 };
 impl SuperLinkApp {
     pub(super) fn open_field_designer(&mut self, cx: &mut Context<Self>) {
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| e.busy || !e.pending.is_empty())
-        {
-            self.error = Some("请先完成结构变更".into());
-            cx.notify();
-            return;
-        }
         if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty()) {
             self.error = Some("请先提交或撤销数据编辑，再修改表结构".into());
             cx.notify();
             return;
         }
-        self.structure_edit = None;
         if let Some(b) = self.workbench.as_mut() {
             b.tab = WorkbenchTab::Structure;
             b.section = TableSection::Columns;
@@ -101,7 +91,11 @@ impl SuperLinkApp {
         if let Some(b) = self.workbench.as_mut()
             && b.id == id
         {
-            b.designer = Some(editor);
+            b.designer = Some(editor.clone());
+        }
+        let section = self.workbench.as_ref().map(|b| b.section);
+        if let Some(section) = section {
+            editor.update(cx, |designer, cx| designer.set_section(section, cx));
         }
     }
 }

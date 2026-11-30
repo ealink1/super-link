@@ -140,14 +140,6 @@ impl SuperLinkApp {
             cx.notify();
             return;
         }
-        if let Some(edit) = self.structure_edit.as_mut()
-            && !edit.pending.is_empty()
-        {
-            edit.error = Some("请先提交或撤销结构变更，再退出".into());
-            cx.activate(true);
-            cx.notify();
-            return;
-        }
         self.quitting = true;
         let mut cancels = self.query_page.update(cx, |page, cx| page.prepare_quit(cx));
         cancels.extend(

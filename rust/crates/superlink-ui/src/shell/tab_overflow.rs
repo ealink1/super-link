@@ -39,9 +39,7 @@ impl SuperLinkApp {
             return None;
         }
         let theme = self.theme;
-        let query_visible = self.object_preview.is_none()
-            && self.workbench.is_none()
-            && self.structure_edit.is_none();
+        let query_visible = self.object_preview.is_none() && self.workbench.is_none();
         let mut entries: Vec<_> = self
             .query_page
             .read(cx)

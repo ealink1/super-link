@@ -69,9 +69,10 @@ impl SchemaDesigner {
                         if self.dirty { " *" } else { "" }
                     ))
                     .child(div().text_color(theme.muted).child(format!(
-                        "{} · {} 个字段",
+                        "{} · {} 个字段 · {} 个索引",
                         self.database,
-                        self.rows.len()
+                        self.rows.len(),
+                        self.indexes.len()
                     ))),
             )
             .child(
@@ -338,7 +339,11 @@ impl SchemaDesigner {
                     .child("正在处理结构…"),
             );
         }
-        panel = panel.child(self.grid(cx));
+        panel = panel.child(if self.index_section {
+            self.index_grid(cx)
+        } else {
+            self.grid(cx)
+        });
         if let Some(plan) = &self.plan {
             panel = panel.child(
                 div()
@@ -386,6 +391,9 @@ impl SchemaDesigner {
                     ),
             );
         }
-        panel.child(self.picker(cx)).into_any_element()
+        panel
+            .child(self.picker(cx))
+            .child(self.index_picker_panel(cx))
+            .into_any_element()
     }
 }

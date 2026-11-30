@@ -177,3 +177,10 @@ impl SuperLinkApp {
         tree.into_any_element()
     }
 }
+
+impl SuperLinkApp {
+    /// 侧栏对象类型过滤（表/视图等）。
+    pub(super) fn matches_filter(&self, entry: &superlink_drivers::TableEntry) -> bool {
+        self.filter_kind.is_empty() || entry.kind == self.filter_kind
+    }
+}

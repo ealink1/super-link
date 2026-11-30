@@ -76,16 +76,23 @@ impl SchemaDesigner {
         }
     }
     fn install(&mut self, snapshot: DesignSnapshot, cx: &mut Context<Self>) {
-        self.rows = DesignDraft::from(&snapshot)
+        let draft = DesignDraft::from(&snapshot);
+        self.rows = draft
             .fields
             .into_iter()
             .map(|field| Self::row(field, cx))
+            .collect();
+        self.indexes = draft
+            .indexes
+            .into_iter()
+            .map(|index| Self::index_row(index, cx))
             .collect();
         self.table_comment
             .update(cx, |e, cx| e.set_text(snapshot.comment.clone(), cx));
         self.baseline = Some(snapshot);
         self.selected.clear();
         self.field_page = 0;
+        self.index_picker = None;
         self.plan = None;
         self.dirty = false;
         self.discard_confirm = false;

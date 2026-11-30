@@ -85,70 +85,6 @@ impl SuperLinkApp {
         .detach();
     }
 
-    pub(super) fn open_structure_editor(
-        &mut self,
-        conn: usize,
-        database: String,
-        table: String,
-        cx: &mut Context<Self>,
-    ) {
-        if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty())
-            || self
-                .structure_edit
-                .as_ref()
-                .is_some_and(|e| !e.pending.is_empty())
-        {
-            self.error = Some("请先提交或撤销当前变更".into());
-            cx.notify();
-            return;
-        }
-        let name = cx.new(SqlEditor::new);
-        let data_type = cx.new(SqlEditor::new);
-        let index_name = cx.new(SqlEditor::new);
-        let index_columns = cx.new(SqlEditor::new);
-        name.update(cx, |editor, cx| editor.set_placeholder("列名", cx));
-        index_name.update(cx, |editor, cx| editor.set_placeholder("索引名", cx));
-        index_columns.update(cx, |editor, cx| editor.set_placeholder("列，逗号分隔", cx));
-        data_type.update(cx, |editor, cx| editor.set_placeholder("类型，如 TEXT", cx));
-        index_name.update(cx, |editor, cx| {
-            editor.set_text(String::new(), cx);
-            editor.set_placeholder("索引名", cx)
-        });
-        index_columns.update(cx, |editor, cx| {
-            editor.set_text(String::new(), cx);
-            editor.set_placeholder("列，逗号分隔", cx)
-        });
-        let (columns, indexes) = self
-            .table_structures
-            .get(&(conn, database.clone(), table.clone()))
-            .map(|structure| (structure.columns.clone(), structure.indexes.clone()))
-            .unwrap_or_default();
-        self.structure_edit = Some(StructureEdit {
-            stale: false,
-            busy: false,
-            conn,
-            database,
-            table,
-            columns,
-            indexes,
-            name,
-            data_type,
-            index_name,
-            index_columns,
-            index_unique: false,
-            nullable: true,
-            pending: Vec::new(),
-            preview: None,
-            confirmed: false,
-            pending_delete: None,
-            rename_from: None,
-            rename_editor: None,
-            error: None,
-            statements: Vec::new(),
-        });
-        cx.notify();
-    }
-
     pub(super) fn open_groups(&mut self, cx: &mut Context<Self>) {
         self.declared_groups = self.groups.declared();
         self.group_note = None;
@@ -238,15 +174,6 @@ impl SuperLinkApp {
         );
     }
 
-    pub(super) fn close_structure_editor(&mut self, cx: &mut Context<Self>) {
-        if self.structure_edit.as_ref().is_some_and(|edit| edit.busy) {
-            return;
-        }
-        self.structure_edit = None;
-        cx.notify();
-    }
-
-    /// 双击对象树中的表：打开工作台（数据页）。
     pub(super) fn open_workbench(
         &mut self,
         conn: usize,
@@ -265,16 +192,6 @@ impl SuperLinkApp {
         metadata_only: bool,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| e.busy || !e.pending.is_empty())
-        {
-            self.error = Some("请先完成或撤销结构变更".into());
-            cx.notify();
-            return;
-        }
-        self.structure_edit = None;
         if self.open_protocol_object(conn, &database, &table, cx) {
             return;
         }
@@ -314,21 +231,11 @@ impl SuperLinkApp {
                 self.fetch_workbench_data(cx);
             }
             self.workspace = Workspace::Sql;
-            self.structure_edit = None;
             cx.notify();
             return;
         }
         if self.table_tab_order.len() >= 16 {
             self.error = Some("最多保留 16 个表标签，请先关闭不需要的标签".into());
-            cx.notify();
-            return;
-        }
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| !e.pending.is_empty())
-        {
-            self.error = Some("请先完成结构变更".into());
             cx.notify();
             return;
         }
@@ -338,7 +245,6 @@ impl SuperLinkApp {
             .get(&(conn, database.clone(), table.clone()))
             .map(|structure| (structure.columns.clone(), structure.indexes.clone()))
             .unwrap_or_default();
-        self.structure_edit = None;
         self.wb_column.update(cx, |editor, cx| {
             editor.set_text(String::new(), cx);
             editor.set_placeholder("列名", cx)

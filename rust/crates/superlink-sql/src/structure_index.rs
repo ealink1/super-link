@@ -63,14 +63,42 @@ pub(crate) fn build_index_change(
     if method.is_empty() {
         method = "BTREE".into();
     }
-    let allowed = method == "BTREE"
+    let mut defaults_method = !method.contains(char::is_alphabetic) || method == "BTREE";
+    let kind_word = match index.index_type.to_uppercase().as_str() {
+        "" | "NORMAL" => {
+            if index.unique {
+                "UNIQUE "
+            } else {
+                ""
+            }
+        }
+        "UNIQUE" => "UNIQUE ",
+        "FULLTEXT" if kind == "mysql" => "FULLTEXT ",
+        "SPATIAL" if kind == "mysql" => "SPATIAL ",
+        other if !other.is_empty() => {
+            return Err(SqlError::new("unsupported index type"));
+        }
+        _ => "",
+    };
+    let special = matches!(kind_word, "FULLTEXT " | "SPATIAL ");
+    if special {
+        // MySQL 的 FULLTEXT/SPATIAL 索引不接受访问方法和降序。
+        if parts.iter().any(|part| part.ends_with(" DESC")) {
+            return Err(SqlError::new(
+                "fulltext and spatial indexes do not support descending columns",
+            ));
+        }
+        method = String::new();
+        defaults_method = true;
+    }
+    let allowed = defaults_method
+        || method == "BTREE"
         || (kind != "sqlite" && method == "HASH")
         || (kind == "postgres" && matches!(method.as_str(), "GIN" | "GIST" | "BRIN" | "SPGIST"));
     if !allowed {
         return Err(SqlError::new("unsupported index method"));
     }
-    let unique = if index.unique { "UNIQUE " } else { "" };
-    let mut statement = format!("CREATE {unique}INDEX {name} ON {table}");
+    let mut statement = format!("CREATE {kind_word}INDEX {name} ON {table}");
     if kind == "postgres" {
         statement.push_str(" USING ");
         statement.push_str(&method);
@@ -78,7 +106,7 @@ pub(crate) fn build_index_change(
     statement.push_str(" (");
     statement.push_str(&parts.join(", "));
     statement.push(')');
-    if kind == "mysql" {
+    if kind == "mysql" && !special {
         statement.push_str(" USING ");
         statement.push_str(&method);
     }

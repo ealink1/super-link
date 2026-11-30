@@ -18,12 +18,7 @@ impl SuperLinkApp {
         ) else {
             return false;
         };
-        if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty())
-            || self
-                .structure_edit
-                .as_ref()
-                .is_some_and(|e| !e.pending.is_empty())
-        {
+        if self.workbench.as_ref().is_some_and(|b| !b.edits.is_empty()) {
             self.error = Some("请先提交或撤销当前变更".into());
             cx.notify();
             return true;
@@ -32,7 +27,6 @@ impl SuperLinkApp {
         if !self.park_workbench(cx) {
             return true;
         }
-        self.structure_edit = None;
         self.query_page.update(cx, |page, cx| {
             page.load_table_query(profile, database.into(), command, cx);
             page.set_protocol_target(name, cx);

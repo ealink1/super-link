@@ -34,9 +34,7 @@ impl SuperLinkApp {
                     .min_w(px(0.))
                     .min_h(px(0.))
                     .child(self.sql_table_tabs(cx))
-                    .child(if self.structure_edit.is_some() {
-                        self.structure_panel(cx).into_any_element()
-                    } else if self.object_preview.is_some() {
+                    .child(if self.object_preview.is_some() {
                         self.object_preview_panel(cx)
                     } else if self.workbench.is_some() {
                         self.workbench_panel(cx)
@@ -232,15 +230,6 @@ impl SuperLinkApp {
     }
 
     pub(super) fn park_workbench(&mut self, cx: &mut Context<Self>) -> bool {
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| !e.pending.is_empty() || e.busy)
-        {
-            self.error = Some("请先完成结构变更".into());
-            cx.notify();
-            return false;
-        }
         if let Some(bench) = self.workbench.as_mut()
             && (bench.loading
                 || bench.ddl_loading
@@ -254,7 +243,6 @@ impl SuperLinkApp {
             return false;
         }
         self.object_preview = None;
-        self.structure_edit = None;
         if let Some(mut bench) = self.workbench.take() {
             // A draft editor is shared; staged changes and row selection belong to the table.
             bench.cell = None;
@@ -284,15 +272,6 @@ impl SuperLinkApp {
     }
 
     pub(super) fn close_table_tab(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self
-            .structure_edit
-            .as_ref()
-            .is_some_and(|e| e.busy || !e.pending.is_empty())
-        {
-            self.error = Some("请先完成或撤销结构变更，再关闭标签".into());
-            cx.notify();
-            return;
-        }
         if self.workbench.as_ref().is_some_and(|b| b.id == id) {
             if self
                 .workbench
@@ -301,7 +280,6 @@ impl SuperLinkApp {
             {
                 return;
             }
-            self.structure_edit = None;
             self.close_workbench(cx);
         } else if let Some(index) = self.parked_workbenches.iter().position(|b| b.id == id) {
             if !self.parked_workbenches[index].edits.is_empty()

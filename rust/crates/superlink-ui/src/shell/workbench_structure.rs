@@ -4,7 +4,7 @@ use crate::workbench::TableSection;
 impl SuperLinkApp {
     pub(super) fn workbench_structure(&self, cx: &mut Context<Self>) -> AnyElement {
         let b = self.workbench.as_ref().unwrap();
-        if b.section == TableSection::Columns
+        if matches!(b.section, TableSection::Columns | TableSection::Indexes)
             && let Some(editor) = &b.designer
         {
             return editor.clone().into_any_element();

@@ -28,7 +28,11 @@ impl QueryService {
                 database
             };
             let sql = format!(
-                "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,COLUMN_COMMENT,CHARACTER_SET_NAME,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY ORDINAL_POSITION LIMIT 4096; SELECT TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA={} AND TABLE_NAME={} LIMIT 1",
+                "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,COLUMN_COMMENT,CHARACTER_SET_NAME,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY ORDINAL_POSITION LIMIT 4096; \
+                 SELECT TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA={} AND TABLE_NAME={} LIMIT 1; \
+                 SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,INDEX_TYPE,COALESCE(INDEX_COMMENT,'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY INDEX_NAME,SEQ_IN_INDEX LIMIT 4096",
+                text_literal(kind, scope),
+                text_literal(kind, table),
                 text_literal(kind, scope),
                 text_literal(kind, table),
                 text_literal(kind, scope),
@@ -94,7 +98,12 @@ impl QueryService {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .into();
-            return Ok(DesignSnapshot { columns, comment });
+            let indexes = mysql_indexes(result.get(2));
+            return Ok(DesignSnapshot {
+                columns,
+                indexes,
+                comment,
+            });
         }
         let structure = self.structure(profile, credentials, database, table)?;
         let info = crate::structure::table_info_from(&structure.columns, &structure.indexes);
@@ -127,6 +136,19 @@ impl QueryService {
         } else {
             String::new()
         };
+        let indexes = structure
+            .indexes
+            .iter()
+            .map(|index| {
+                superlink_sql::design::DesignIndex::from_metadata(
+                    index.name.clone(),
+                    index.columns.clone(),
+                    index.kind.label().into(),
+                    index.method.clone(),
+                    index.comment.clone(),
+                )
+            })
+            .collect();
         Ok(DesignSnapshot {
             columns: info
                 .columns
@@ -140,6 +162,7 @@ impl QueryService {
                     c
                 })
                 .collect(),
+            indexes,
             comment,
         })
     }
@@ -209,6 +232,62 @@ impl QueryService {
         )?;
         Ok(())
     }
+}
+
+fn mysql_column(name: &str) -> superlink_sql::design::DesignColumn {
+    // information_schema 用 "<col> DESC" 标记降序索引列。
+    let (name, descending) = match name.rsplit_once(' ') {
+        Some((base, "DESC")) => (base, true),
+        _ => (name, false),
+    };
+    superlink_sql::design::DesignColumn {
+        name: name.to_string(),
+        descending,
+    }
+}
+
+/// information_schema.STATISTICS 行按索引名合并；主键索引留给字段页。
+fn mysql_indexes(
+    result: Option<&superlink_domain::ResultSet>,
+) -> Vec<superlink_sql::design::DesignIndex> {
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    let mut list: Vec<superlink_sql::design::DesignIndex> = Vec::new();
+    for row in result.rows.iter().take(4096) {
+        let get = |i: usize| row.get(i).and_then(Value::as_str).unwrap_or_default();
+        let name = get(0);
+        if name.eq_ignore_ascii_case("PRIMARY") {
+            continue;
+        }
+        let unique = row.get(1).and_then(Value::as_i64) == Some(0);
+        let index_type = get(3).to_uppercase();
+        let kind = if unique {
+            "UNIQUE".to_string()
+        } else if matches!(index_type.as_str(), "FULLTEXT" | "SPATIAL") {
+            index_type.clone()
+        } else {
+            "NORMAL".to_string()
+        };
+        let method = if matches!(index_type.as_str(), "BTREE" | "HASH") {
+            index_type
+        } else {
+            String::new()
+        };
+        let comment = get(4);
+        match list.iter_mut().find(|index| index.name == name) {
+            Some(index) => index.columns.push(mysql_column(get(2))),
+            None => list.push(superlink_sql::design::DesignIndex {
+                original: None,
+                name: name.to_string(),
+                columns: vec![mysql_column(get(2))],
+                index_type: kind,
+                method,
+                comment: comment.to_string(),
+            }),
+        }
+    }
+    list
 }
 
 pub fn design_object(kind: &str, database: &str, table: &str) -> Object {

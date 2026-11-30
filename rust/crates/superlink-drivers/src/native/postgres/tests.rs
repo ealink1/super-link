@@ -20,13 +20,14 @@ fn qualifies_non_public_schemas() {
 #[test]
 fn groups_composite_indexes_in_column_order() {
     let grouped = group_indexes(vec![
-        ("idx_a".into(), false, "a".into()),
-        ("idx_a".into(), false, "b".into()),
-        ("idx_pk".into(), true, "id".into()),
+        ("idx_a".into(), false, "a".into(), "BTREE".into(), None),
+        ("idx_a".into(), false, "b".into(), "BTREE".into(), None),
+        ("idx_pk".into(), true, "id".into(), "BTREE".into(), None),
     ]);
     assert_eq!(grouped.len(), 2);
     assert_eq!(grouped[0].columns, vec!["a".to_string(), "b".to_string()]);
     assert!(!grouped[0].unique);
+    assert_eq!(grouped[0].method, "BTREE");
     assert!(grouped[1].unique);
 }
 

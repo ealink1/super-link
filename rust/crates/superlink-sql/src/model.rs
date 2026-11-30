@@ -143,6 +143,9 @@ pub struct NewIndex {
     pub columns: Vec<IndexColumn>,
     #[serde(default)]
     pub unique: bool,
+    /// NORMAL/UNIQUE/FULLTEXT/SPATIAL；空值按 `unique` 推导。
+    #[serde(rename = "indexType", default)]
+    pub index_type: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

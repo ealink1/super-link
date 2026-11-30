@@ -257,6 +257,7 @@ mod tests {
                             descending: true,
                         }],
                         unique: false,
+                        ..Default::default()
                     },
                 },
             ],

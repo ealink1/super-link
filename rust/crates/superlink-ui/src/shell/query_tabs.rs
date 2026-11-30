@@ -3,9 +3,7 @@ use super::*;
 impl SuperLinkApp {
     pub(super) fn query_workspace_tabs(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.theme;
-        let query_visible = self.workbench.is_none()
-            && self.object_preview.is_none()
-            && self.structure_edit.is_none();
+        let query_visible = self.workbench.is_none() && self.object_preview.is_none();
         let mut tabs = Vec::new();
         for (id, title, selected) in self.query_page.read(cx).workspace_tabs() {
             let active = query_visible && selected;

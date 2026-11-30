@@ -35,12 +35,65 @@ pub struct ColumnEntry {
     pub comment: Option<String>,
 }
 
+/// 索引类型：UI 的「索引类型」列，MySQL 的 FULLTEXT/SPATIAL 无法用唯一性表达。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IndexKind {
+    #[default]
+    Normal,
+    Unique,
+    FullText,
+    Spatial,
+}
+
+impl IndexKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "NORMAL",
+            Self::Unique => "UNIQUE",
+            Self::FullText => "FULLTEXT",
+            Self::Spatial => "SPATIAL",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "NORMAL" | "NONUNIQUE" | "非唯一" => Some(Self::Normal),
+            "UNIQUE" | "唯一" => Some(Self::Unique),
+            "FULLTEXT" => Some(Self::FullText),
+            "SPATIAL" => Some(Self::Spatial),
+            _ => None,
+        }
+    }
+}
+
 /// 索引定义；列顺序即索引列顺序。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
     pub name: String,
     pub columns: Vec<String>,
     pub unique: bool,
+    /// 索引类型（NORMAL/UNIQUE/FULLTEXT/SPATIAL），未知时按唯一性推导。
+    pub kind: IndexKind,
+    /// 索引方法（BTREE/HASH/GIN…），驱动读不到时留空。
+    pub method: String,
+    /// 索引注释，仅 PostgreSQL 支持。
+    pub comment: Option<String>,
+}
+
+impl IndexEntry {
+    pub fn new(name: String, columns: Vec<String>, unique: bool) -> Self {
+        Self {
+            name,
+            columns,
+            unique,
+            kind: if unique {
+                IndexKind::Unique
+            } else {
+                IndexKind::Normal
+            },
+            method: String::new(),
+            comment: None,
+        }
+    }
 }
 
 /// 外键定义。
