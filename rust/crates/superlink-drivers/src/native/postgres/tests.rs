@@ -1,3 +1,4 @@
+use super::tls::{SslMode, ssl_mode, tls_config};
 use super::*;
 
 fn config(ssl_mode: &str, use_ssl: bool) -> ConnectionConfig {
