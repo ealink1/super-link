@@ -48,20 +48,32 @@ pub enum TableSection {
     Indexes,
     ForeignKeys,
     Triggers,
+    Checks,
+    Options,
+    Comment,
+    SqlPreview,
 }
 impl TableSection {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 8] = [
         Self::Columns,
         Self::Indexes,
         Self::ForeignKeys,
         Self::Triggers,
+        Self::Checks,
+        Self::Options,
+        Self::Comment,
+        Self::SqlPreview,
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Columns => "列",
+            Self::Columns => "字段",
             Self::Indexes => "索引",
             Self::ForeignKeys => "外键",
             Self::Triggers => "触发器",
+            Self::Checks => "检查",
+            Self::Options => "选项",
+            Self::Comment => "注释",
+            Self::SqlPreview => "SQL 预览",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -70,7 +82,15 @@ impl TableSection {
             Self::Indexes => "superlink/index.svg",
             Self::ForeignKeys => "superlink/link.svg",
             Self::Triggers => "superlink/bolt.svg",
+            Self::Checks => "superlink/filter.svg",
+            Self::Options => "superlink/sliders.svg",
+            Self::Comment => "superlink/text-view.svg",
+            Self::SqlPreview => "superlink/sql-log.svg",
         }
+    }
+    /// 表设计器承载全部 8 个分页。
+    pub fn in_designer(self) -> bool {
+        true
     }
 }
 

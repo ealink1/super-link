@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
 use super::structure::{
-    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
+    CheckEntry, ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
 };
 
 use crate::session::DriverError;
@@ -361,7 +361,34 @@ impl NativeMysql {
             columns: self.columns(database, table)?,
             indexes: self.indexes(database, table)?,
             foreign_keys: self.foreign_keys(database, table)?,
+            checks: self.checks(database, table)?,
         })
+    }
+
+    /// MySQL 8.0.16+ 的 CHECK 约束；旧版本查询会失败，按无约束处理。
+    fn checks(&mut self, database: &str, table: &str) -> Result<Vec<CheckEntry>, DriverError> {
+        type CheckRow = (String, String);
+        let rows: Vec<CheckRow> = self
+            .conn
+            .exec(
+                "SELECT tc.constraint_name, cc.check_clause
+                 FROM information_schema.table_constraints tc
+                 JOIN information_schema.check_constraints cc
+                   ON cc.constraint_schema = tc.constraint_schema
+                  AND cc.constraint_name = tc.constraint_name
+                 WHERE tc.table_schema = ? AND tc.table_name = ?
+                   AND tc.constraint_type = 'CHECK'
+                 ORDER BY tc.constraint_name LIMIT 4096",
+                (database, table),
+            )
+            .unwrap_or_default();
+        Ok(rows
+            .into_iter()
+            .map(|(name, expression)| CheckEntry {
+                name,
+                expression: expression.trim().to_owned(),
+            })
+            .collect())
     }
 
     fn indexes(&mut self, database: &str, table: &str) -> Result<Vec<IndexEntry>, DriverError> {

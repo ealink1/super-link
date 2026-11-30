@@ -174,43 +174,19 @@ impl SchemaDesigner {
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .h(px(32.))
+                .justify_center()
+                .h(px(36.))
                 .px_3()
                 .flex_shrink_0()
-                .children(crate::workbench::TableSection::ALL.map(|section| {
-                    let current = if self.index_section {
-                        crate::workbench::TableSection::Indexes
-                    } else {
-                        crate::workbench::TableSection::Columns
-                    };
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
                     div()
-                        .id(SharedString::from(format!("designer-section-{section:?}")))
-                        .px_2()
-                        .py_1()
-                        .cursor_pointer()
-                        .text_color(if section == current {
-                            gpui::Hsla::from(gpui::rgb(0x17823b))
-                        } else {
-                            theme.muted
-                        })
-                        .bg(if section == current {
-                            gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.12)
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .rounded_md()
-                        .child(if section == crate::workbench::TableSection::Columns {
-                            "字段"
-                        } else {
-                            section.label()
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.busy {
-                                cx.emit(DesignEvent::SelectSection(section));
-                            }
-                        }))
-                })),
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(self.section_tabs(cx)),
+                ),
         );
         if self.dirty {
             panel = panel.child(
@@ -228,7 +204,7 @@ impl SchemaDesigner {
                     )),
             );
         }
-        if self.comment_open {
+        if self.comment_open && self.section != TableSection::Comment {
             panel = panel.child(
                 div()
                     .flex()
@@ -350,10 +326,15 @@ impl SchemaDesigner {
                     .child("正在处理结构…"),
             );
         }
-        panel = panel.child(if self.index_section {
-            self.index_grid(cx)
-        } else {
-            self.grid(cx)
+        panel = panel.child(match self.section {
+            TableSection::Indexes => self.index_grid(cx),
+            TableSection::Checks => self.check_grid(cx),
+            TableSection::Options => self.option_page(cx),
+            TableSection::Comment => self.comment_page(),
+            TableSection::SqlPreview => self.sql_preview_page(cx),
+            TableSection::ForeignKeys => self.foreign_key_page(cx),
+            TableSection::Triggers => self.trigger_page(cx),
+            TableSection::Columns => self.grid(cx),
         });
         if let Some(plan) = &self.plan {
             panel = panel.child(
@@ -405,6 +386,44 @@ impl SchemaDesigner {
         panel
             .child(self.picker(cx))
             .child(self.index_picker_panel(cx))
+            .into_any_element()
+    }
+
+    /// 药丸式居中标签条；选中项为绿色实心。
+    fn section_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let accent = gpui::Hsla::from(gpui::rgb(0x17823b));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(TableSection::ALL.into_iter().map(|section| {
+                let current = section == self.section;
+                div()
+                    .id(SharedString::from(format!("designer-section-{section:?}")))
+                    .flex_shrink_0()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .text_color(if current { gpui::white() } else { theme.muted })
+                    .bg(if current {
+                        accent
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .when(!current, |s| {
+                        s.hover(move |s| s.bg(theme.border.opacity(0.25)))
+                    })
+                    .child(section.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.busy && this.section != section {
+                            this.set_section(section, cx);
+                            cx.emit(DesignEvent::SelectSection(section));
+                        }
+                    }))
+            }))
             .into_any_element()
     }
 }

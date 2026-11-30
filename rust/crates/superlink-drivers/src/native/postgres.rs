@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
 use super::structure::{
-    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
+    CheckEntry, ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
 };
 
 use crate::session::DriverError;
@@ -256,6 +256,16 @@ fn group_foreign_keys(rows: Vec<(String, String, String, String)>) -> Vec<Foreig
     list
 }
 
+/// `pg_get_constraintdef` 返回 `CHECK ((x > 0))`，去掉前缀只留表达式。
+fn strip_check_prefix(definition: &str) -> String {
+    definition
+        .trim()
+        .strip_prefix("CHECK")
+        .unwrap_or(definition)
+        .trim()
+        .to_owned()
+}
+
 fn table_kind(raw: &str) -> &'static str {
     if raw.eq_ignore_ascii_case("VIEW") {
         "view"
@@ -324,7 +334,34 @@ impl NativePostgres {
             columns: self.columns(table)?,
             indexes: self.indexes(table)?,
             foreign_keys: self.foreign_keys(table)?,
+            checks: self.checks(table)?,
         })
+    }
+
+    fn checks(&mut self, table: &str) -> Result<Vec<CheckEntry>, DriverError> {
+        let (schema, name) = split_table(table);
+        let rows = self
+            .client
+            .query(
+                "SELECT con.conname, pg_get_constraintdef(con.oid)
+                 FROM pg_constraint con
+                 JOIN pg_class cl ON cl.oid = con.conrelid
+                 JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+                 WHERE con.contype = 'c' AND ns.nspname = $1 AND cl.relname = $2
+                 ORDER BY con.conname LIMIT 4096",
+                &[&schema, &name],
+            )
+            .map_err(|err| DriverError::Native(format!("读取检查约束失败：{err}")))?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let definition: String = row.get(1);
+                CheckEntry {
+                    name: row.get(0),
+                    expression: strip_check_prefix(&definition),
+                }
+            })
+            .collect())
     }
 
     /// COMMENT ON COLUMN 的注释，按列名返回（无注释的列不出现或为 None）。

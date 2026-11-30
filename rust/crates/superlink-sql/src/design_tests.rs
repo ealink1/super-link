@@ -24,6 +24,8 @@ fn snapshot() -> DesignSnapshot {
         ],
         indexes: Vec::new(),
         comment: "原表备注".into(),
+        checks: Vec::new(),
+        options: TableOptions::default(),
     }
 }
 #[test]

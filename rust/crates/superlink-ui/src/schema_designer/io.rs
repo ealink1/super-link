@@ -87,6 +87,19 @@ impl SchemaDesigner {
             .into_iter()
             .map(|index| Self::index_row(index, cx))
             .collect();
+        self.checks = draft
+            .checks
+            .into_iter()
+            .map(|check| Self::check_row(check, cx))
+            .collect();
+        self.options = snapshot.options.clone();
+        for (editor, value) in [
+            (&self.engine, &self.options.engine),
+            (&self.charset, &self.options.charset),
+            (&self.collation, &self.options.collation),
+        ] {
+            editor.update(cx, |e, cx| e.set_text(value.clone(), cx));
+        }
         self.table_comment
             .update(cx, |e, cx| e.set_text(snapshot.comment.clone(), cx));
         self.baseline = Some(snapshot);
@@ -97,6 +110,21 @@ impl SchemaDesigner {
         self.dirty = false;
         self.discard_confirm = false;
         self.type_picker = None;
+        self.related = None;
+        self.triggers = None;
+    }
+    /// 当前草稿生成的 DDL；只读预览，不进入保存流程。
+    pub(super) fn preview_statements(&self, cx: &Context<Self>) -> Result<Vec<String>, String> {
+        let Some(before) = self.baseline.clone() else {
+            return Err("结构尚未读取完成".into());
+        };
+        superlink_sql::design::design_sql(
+            self.profile.sql_dialect(),
+            &design_object(self.profile.sql_dialect(), &self.database, &self.table),
+            &before,
+            &self.draft(cx),
+        )
+        .map_err(|e| e.to_string())
     }
     pub(super) fn prepare(&mut self, cx: &mut Context<Self>) {
         if !self.editable() {
@@ -293,7 +321,7 @@ impl SchemaDesigner {
         .detach();
     }
 }
-fn credentials(
+pub(super) fn credentials(
     profiles: &ProfileService,
     profile: &Profile,
 ) -> Result<superlink_app::Credentials, String> {

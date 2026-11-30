@@ -130,6 +130,7 @@ impl Sql {
             columns,
             indexes,
             foreign_keys,
+            ..Default::default()
         })
     }
 }

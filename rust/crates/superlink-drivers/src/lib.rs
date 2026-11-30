@@ -10,7 +10,8 @@ pub mod session;
 pub mod stream;
 
 pub use native::structure::{
-    ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStats, TableStructure,
+    CheckEntry, ColumnEntry, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStats,
+    TableStructure,
 };
 pub use native::{
     NativeClickHouse, NativeElasticsearch, NativeMysql, NativePostgres, NativeSqlite,

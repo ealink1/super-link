@@ -9,13 +9,15 @@ mod streaming;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rusqlite::types::{Value as SqlValue, ValueRef};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde_json::{Value, json};
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
 use crate::session::DriverError;
 
-use super::structure::{ColumnEntry, ForeignKeyEntry, IndexEntry, TableEntry, TableStructure};
+use super::structure::{
+    CheckEntry, ColumnEntry, ForeignKeyEntry, IndexEntry, TableEntry, TableStructure,
+};
 
 /// SQLite built into the process; no agent binary needed.
 pub struct NativeSqlite {
@@ -175,13 +177,29 @@ impl NativeSqlite {
         Ok(Vec::new())
     }
 
-    /// 一次取齐列、索引与外键。
+    /// 一次取齐列、索引、外键与检查约束。
     pub fn structure(&self, table: &str) -> Result<TableStructure, DriverError> {
         Ok(TableStructure {
             columns: self.columns(table)?,
             indexes: self.indexes(table)?,
             foreign_keys: self.foreign_keys(table)?,
+            checks: self.checks(table)?,
         })
+    }
+
+    /// SQLite 没有检查约束目录，只能从建表语句里提取 `CHECK (...)`。
+    fn checks(&self, table: &str) -> Result<Vec<CheckEntry>, DriverError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1")
+            .map_err(|err| DriverError::Native(format!("读取检查约束失败：{err}")))?;
+        let sql = statement
+            .query_row([table], |row| row.get::<_, Option<String>>(0))
+            .optional()
+            .map_err(|err| DriverError::Native(format!("读取检查约束失败：{err}")))?
+            .flatten()
+            .unwrap_or_default();
+        Ok(check_expressions(&sql))
     }
 
     /// PRAGMA index_list + index_info；跳过 sqlite_autoindex 与主键自动索引。
@@ -308,6 +326,64 @@ impl NativeSqlite {
 }
 
 /// JSON 参数只支持标量；BLOB 用 base64 与 Go 侧保持一致。
+/// 从建表语句里提取所有 `CHECK (表达式)`；括号内允许嵌套括号与字符串。
+fn check_expressions(sql: &str) -> Vec<CheckEntry> {
+    let bytes = sql.as_bytes();
+    let lower = sql.to_ascii_lowercase();
+    let mut checks = Vec::new();
+    let mut cursor = 0;
+    while let Some(offset) = lower[cursor..].find("check") {
+        let start = cursor + offset;
+        let after = start + "check".len();
+        // `check` 必须是独立关键字，避免命中 constraint 名里的同名片段。
+        let boundary = lower
+            .as_bytes()
+            .get(after)
+            .is_some_and(|b| b.is_ascii_whitespace());
+        cursor = after;
+        if !boundary {
+            continue;
+        }
+        let Some(open) = lower[after..].find('(') else {
+            break;
+        };
+        let open = after + open;
+        let mut depth = 0usize;
+        let mut index = open;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\'' => {
+                    index += 1;
+                    while index < bytes.len() && bytes[index] != b'\'' {
+                        index += 1;
+                    }
+                }
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let expression = sql[open + 1..index].trim().to_owned();
+        if !expression.is_empty() && checks.len() < 4096 {
+            checks.push(CheckEntry {
+                name: format!("check_{}", checks.len() + 1),
+                expression,
+            });
+        }
+        cursor = index + 1;
+    }
+    checks
+}
+
 fn to_sql_params(args: &[Value]) -> Result<Vec<SqlValue>, DriverError> {
     args.iter()
         .map(|value| {
@@ -354,6 +430,18 @@ mod tests {
             },
             path,
         )
+    }
+
+    #[test]
+    fn extracts_check_constraints_from_create_statement() {
+        let checks = check_expressions(
+            "CREATE TABLE t(id INTEGER, qty INTEGER CHECK (qty > 0), tag TEXT, \
+             CONSTRAINT ck_tag CHECK (tag IN ('a','b)')))",
+        );
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0].expression, "qty > 0");
+        assert_eq!(checks[1].expression, "tag IN ('a','b)')");
+        assert!(check_expressions("CREATE TABLE t(id INTEGER)").is_empty());
     }
 
     #[test]

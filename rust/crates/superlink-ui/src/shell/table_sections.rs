@@ -88,13 +88,9 @@ impl SuperLinkApp {
         } else {
             return;
         }
-        if matches!(section, TableSection::Columns | TableSection::Indexes) {
-            self.ensure_field_designer(cx);
-            self.sync_designer_section(section, cx);
-        }
-        if section == TableSection::Triggers {
-            self.fetch_table_triggers(cx);
-        }
+        self.ensure_field_designer(cx);
+        self.sync_designer_section(section, cx);
+        self.sync_trigger_section(section, cx);
         cx.notify();
     }
 
@@ -105,13 +101,9 @@ impl SuperLinkApp {
             }
             b.section = section;
         }
-        if matches!(section, TableSection::Columns | TableSection::Indexes) {
-            self.ensure_field_designer(cx);
-            self.sync_designer_section(section, cx);
-        }
-        if section == TableSection::Triggers {
-            self.fetch_table_triggers(cx);
-        }
+        self.ensure_field_designer(cx);
+        self.sync_designer_section(section, cx);
+        self.sync_trigger_section(section, cx);
         cx.notify();
     }
 
@@ -125,6 +117,33 @@ impl SuperLinkApp {
             return;
         };
         editor.update(cx, |designer, cx| designer.set_section(section, cx));
+    }
+
+    /// 触发器页由设计器按需读取；仅在该分区才触发一次加载。
+    fn sync_trigger_section(&mut self, section: TableSection, cx: &mut Context<Self>) {
+        if section != TableSection::Triggers {
+            return;
+        }
+        let Some((triggers, error)) = self
+            .workbench
+            .as_ref()
+            .map(|b| (b.triggers.clone(), b.trigger_error.clone()))
+        else {
+            return;
+        };
+        if triggers.is_some() || error.is_some() {
+            if let Some(editor) = self
+                .workbench
+                .as_ref()
+                .and_then(|bench| bench.designer.clone())
+            {
+                editor.update(cx, |designer, cx| {
+                    designer.set_triggers(triggers.map(Ok), error.map(Into::into), cx)
+                });
+            }
+            return;
+        }
+        self.fetch_table_triggers(cx);
     }
 
     pub(super) fn refresh_workbench(&mut self, cx: &mut Context<Self>) {
@@ -206,9 +225,20 @@ impl SuperLinkApp {
                 {
                     b.loading = false;
                     b.operation = None;
-                    match outcome {
-                        Ok(result) => b.triggers = Some(result),
-                        Err(error) => b.trigger_error = Some(error.into()),
+                    let (triggers, error) = match outcome {
+                        Ok(result) => {
+                            b.triggers = Some(result.clone());
+                            (Ok(result), None)
+                        }
+                        Err(text) => {
+                            b.trigger_error = Some(text.clone().into());
+                            (Err(text), None)
+                        }
+                    };
+                    if let Some(editor) = b.designer.clone() {
+                        editor.update(cx, |designer, cx| {
+                            designer.set_triggers(Some(triggers), error, cx)
+                        });
                     }
                     cx.notify();
                 }

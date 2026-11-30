@@ -29,8 +29,11 @@ impl QueryService {
             };
             let sql = format!(
                 "SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_KEY,COLUMN_DEFAULT,EXTRA,COLUMN_COMMENT,CHARACTER_SET_NAME,COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY ORDINAL_POSITION LIMIT 4096; \
-                 SELECT TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA={} AND TABLE_NAME={} LIMIT 1; \
-                 SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,INDEX_TYPE,COALESCE(INDEX_COMMENT,'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY INDEX_NAME,SEQ_IN_INDEX LIMIT 4096",
+                 SELECT TABLE_COMMENT,COALESCE(ENGINE,''),COALESCE(TABLE_COLLATION,'') FROM information_schema.TABLES WHERE TABLE_SCHEMA={} AND TABLE_NAME={} LIMIT 1; \
+                 SELECT INDEX_NAME,NON_UNIQUE,COLUMN_NAME,INDEX_TYPE,COALESCE(INDEX_COMMENT,'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA={} AND TABLE_NAME={} ORDER BY INDEX_NAME,SEQ_IN_INDEX LIMIT 4096; \
+                 SELECT tc.CONSTRAINT_NAME,COALESCE(cc.CHECK_CLAUSE,'') FROM information_schema.TABLE_CONSTRAINTS tc LEFT JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA=tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME=tc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA={} AND tc.TABLE_NAME={} AND tc.CONSTRAINT_TYPE='CHECK' ORDER BY tc.CONSTRAINT_NAME LIMIT 4096",
+                text_literal(kind, scope),
+                text_literal(kind, table),
                 text_literal(kind, scope),
                 text_literal(kind, table),
                 text_literal(kind, scope),
@@ -91,18 +94,35 @@ impl QueryService {
             if columns.is_empty() {
                 return Err(QueryError::Policy("目标表不存在或没有读取权限".into()));
             }
-            let comment = result
-                .get(1)
-                .and_then(|r| r.rows.first())
-                .and_then(|r| r.first())
-                .and_then(Value::as_str)
+            let table_row = result.get(1).and_then(|r| r.rows.first());
+            let cell = |i: usize| {
+                table_row
+                    .and_then(|row| row.get(i))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            };
+            let comment = cell(0).to_string();
+            let engine = cell(1).to_string();
+            let collation = cell(2).to_string();
+            // MySQL 的排序规则名以字符集开头，可直接反推字符集。
+            let charset = collation
+                .split('_')
+                .next()
+                .filter(|c| !c.is_empty())
                 .unwrap_or_default()
-                .into();
+                .to_string();
             let indexes = mysql_indexes(result.get(2));
+            let checks = mysql_checks(result.get(3));
             return Ok(DesignSnapshot {
                 columns,
                 indexes,
                 comment,
+                checks,
+                options: superlink_sql::design::TableOptions {
+                    engine,
+                    charset,
+                    collation,
+                },
             });
         }
         let structure = self.structure(profile, credentials, database, table)?;
@@ -149,6 +169,15 @@ impl QueryService {
                 )
             })
             .collect();
+        let checks = structure
+            .checks
+            .iter()
+            .map(|check| superlink_sql::design::DesignCheck {
+                original: Some(check.name.clone()),
+                name: check.name.clone(),
+                expression: check.expression.clone(),
+            })
+            .collect();
         Ok(DesignSnapshot {
             columns: info
                 .columns
@@ -164,6 +193,8 @@ impl QueryService {
                 .collect(),
             indexes,
             comment,
+            checks,
+            options: Default::default(),
         })
     }
 
@@ -288,6 +319,36 @@ fn mysql_indexes(
         }
     }
     list
+}
+
+/// information_schema 的检查约束行；MySQL 8.0.16 之前该表为空。
+fn mysql_checks(
+    result: Option<&superlink_domain::ResultSet>,
+) -> Vec<superlink_sql::design::DesignCheck> {
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    result
+        .rows
+        .iter()
+        .take(4096)
+        .filter_map(|row| {
+            let name = row.first().and_then(Value::as_str).unwrap_or_default();
+            if name.is_empty() {
+                return None;
+            }
+            Some(superlink_sql::design::DesignCheck {
+                original: Some(name.to_string()),
+                name: name.to_string(),
+                expression: row
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            })
+        })
+        .collect()
 }
 
 pub fn design_object(kind: &str, database: &str, table: &str) -> Object {

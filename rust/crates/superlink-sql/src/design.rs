@@ -6,13 +6,43 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::design_check;
 use crate::design_index;
+use crate::design_option;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignSnapshot {
     pub columns: Vec<ColumnDefinition>,
     pub indexes: Vec<DesignIndex>,
     pub comment: String,
+    /// 检查约束基线，仅 MySQL/PostgreSQL 可编辑。
+    #[serde(default)]
+    pub checks: Vec<DesignCheck>,
+    /// 表选项（引擎/字符集/排序规则），仅 MySQL 支持。
+    #[serde(default)]
+    pub options: TableOptions,
+}
+
+/// 一条检查约束；`original` 是基线约束名，None 表示新建。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignCheck {
+    #[serde(default)]
+    pub original: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub expression: String,
+}
+
+/// 表级选项；除 MySQL 外其它方言只读展示。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableOptions {
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub charset: String,
+    #[serde(default)]
+    pub collation: String,
 }
 
 /// 一条索引草稿；`original` 是基线索引名，None 表示新建。
@@ -117,6 +147,10 @@ pub struct DesignDraft {
     pub fields: Vec<DesignField>,
     pub indexes: Vec<DesignIndex>,
     pub comment: String,
+    #[serde(default)]
+    pub checks: Vec<DesignCheck>,
+    #[serde(default)]
+    pub options: TableOptions,
 }
 impl From<&DesignSnapshot> for DesignDraft {
     fn from(snapshot: &DesignSnapshot) -> Self {
@@ -138,6 +172,15 @@ impl From<&DesignSnapshot> for DesignDraft {
                 })
                 .collect(),
             comment: snapshot.comment.clone(),
+            checks: snapshot
+                .checks
+                .iter()
+                .map(|check| DesignCheck {
+                    original: Some(check.name.clone()),
+                    ..check.clone()
+                })
+                .collect(),
+            options: snapshot.options.clone(),
         }
     }
 }
@@ -162,6 +205,18 @@ pub fn design_sql(
     let diff = design_index::index_diff(kind, object, &before.indexes, &draft.indexes, &columns)?;
     statements.extend(diff.drops);
     statements.extend(diff.creates);
+    statements.extend(design_check::check_diff(
+        kind,
+        object,
+        &before.checks,
+        &draft.checks,
+    )?);
+    statements.extend(design_option::option_diff(
+        kind,
+        object,
+        &before.options,
+        &draft.options,
+    )?);
     if statements.join("\n").len() > 1 << 20 {
         return Err(SqlError::new("结构变更 SQL 超过 1 MiB"));
     }

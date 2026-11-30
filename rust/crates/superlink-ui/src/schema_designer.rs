@@ -8,19 +8,26 @@ use superlink_app::{ProfileService, QueryCancel, QueryService};
 use superlink_domain::Profile;
 use superlink_sql::{
     ColumnDefinition,
-    design::{DesignColumn, DesignDraft, DesignField, DesignIndex, DesignSnapshot},
+    design::{
+        DesignCheck, DesignColumn, DesignDraft, DesignField, DesignIndex, DesignSnapshot,
+        TableOptions,
+    },
 };
 mod actions;
+mod checks;
 mod grid;
 mod indexes;
 mod io;
+mod options;
+mod related;
 mod view;
+use crate::workbench::TableSection;
 
 #[derive(Clone)]
 pub enum DesignEvent {
     Changed,
     Saved(String),
-    SelectSection(crate::workbench::TableSection),
+    SelectSection(TableSection),
 }
 /// 索引网格的一行；索引名和字段可直接编辑，类型和方法用下拉选择。
 pub struct IndexRow {
@@ -31,6 +38,14 @@ pub struct IndexRow {
     comment: Entity<SqlEditor>,
     index_type: String,
     method: String,
+}
+
+/// 检查约束的一行；名称与表达式都内联编辑。
+pub struct CheckRow {
+    id: String,
+    original: Option<String>,
+    name: Entity<SqlEditor>,
+    expression: Entity<SqlEditor>,
 }
 
 pub struct FieldRow {
@@ -71,7 +86,16 @@ pub struct SchemaDesigner {
     type_picker: Option<String>,
     type_anchor: gpui::Point<gpui::Pixels>,
     indexes: Vec<IndexRow>,
-    index_section: bool,
+    checks: Vec<CheckRow>,
+    options: TableOptions,
+    engine: Entity<SqlEditor>,
+    charset: Entity<SqlEditor>,
+    collation: Entity<SqlEditor>,
+    /// 外键与触发器页只读展示，按需要读取一次。
+    related: Option<Result<superlink_drivers::TableStructure, String>>,
+    /// 触发器结果单独缓存，来自表工作区的查询通道。
+    triggers: Option<Result<superlink_domain::ResultSet, String>>,
+    section: TableSection,
     /// 索引下拉：行 id + 字段名 + 锚点。
     index_picker: Option<(String, IndexPicker, gpui::Point<gpui::Pixels>)>,
     field_page: usize,
@@ -105,6 +129,9 @@ impl SchemaDesigner {
     ) -> Self {
         let table_comment = Self::input("", "表备注", cx);
         let target = Self::input("", "目标表名", cx);
+        let engine = Self::input("", "引擎", cx);
+        let charset = Self::input("", "字符集", cx);
+        let collation = Self::input("", "排序规则", cx);
         let weak = cx.weak_entity();
         target.update(cx, |e, cx| {
             e.set_on_change(
@@ -145,7 +172,14 @@ impl SchemaDesigner {
             type_picker: None,
             type_anchor: gpui::point(px(0.), px(0.)),
             indexes: Vec::new(),
-            index_section: false,
+            checks: Vec::new(),
+            options: TableOptions::default(),
+            engine,
+            charset,
+            collation,
+            section: TableSection::Columns,
+            related: None,
+            triggers: None,
             index_picker: None,
             field_page: 0,
             dragging: None,
@@ -294,6 +328,20 @@ impl SchemaDesigner {
                 })
                 .collect(),
             comment: self.table_comment.read(cx).text().into(),
+            checks: self
+                .checks
+                .iter()
+                .map(|row| DesignCheck {
+                    original: row.original.clone(),
+                    name: row.name.read(cx).text().trim().to_string(),
+                    expression: row.expression.read(cx).text().trim().to_string(),
+                })
+                .collect(),
+            options: TableOptions {
+                engine: self.engine.read(cx).text().trim().to_string(),
+                charset: self.charset.read(cx).text().trim().to_string(),
+                collation: self.collation.read(cx).text().trim().to_string(),
+            },
         }
     }
     fn index_row(index: DesignIndex, cx: &mut Context<Self>) -> IndexRow {
@@ -308,6 +356,14 @@ impl SchemaDesigner {
             method: index.method,
         }
     }
+    fn check_row(check: DesignCheck, cx: &mut Context<Self>) -> CheckRow {
+        CheckRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            original: check.original,
+            name: Self::input(&check.name, "约束名", cx),
+            expression: Self::input(&check.expression, "表达式", cx),
+        }
+    }
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.plan = None;
@@ -316,9 +372,25 @@ impl SchemaDesigner {
         cx.emit(DesignEvent::Changed);
         cx.notify();
     }
-    pub fn set_section(&mut self, section: crate::workbench::TableSection, cx: &mut Context<Self>) {
-        self.index_section = section == crate::workbench::TableSection::Indexes;
+    pub fn set_section(&mut self, section: TableSection, cx: &mut Context<Self>) {
+        self.section = section;
         self.index_picker = None;
+        self.load_related(cx);
+        cx.notify();
+    }
+
+    /// 触发器由表工作区读取后推送到设计器。
+    pub fn set_triggers(
+        &mut self,
+        triggers: Option<Result<superlink_domain::ResultSet, String>>,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.triggers = match (triggers, error) {
+            (Some(result), _) => Some(result),
+            (None, Some(error)) => Some(Err(error)),
+            (None, None) => None,
+        };
         cx.notify();
     }
     fn editable(&self) -> bool {
@@ -337,6 +409,14 @@ impl SchemaDesigner {
             for editor in [&row.name, &row.columns, &row.comment] {
                 editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
             }
+        }
+        for row in &self.checks {
+            for editor in [&row.name, &row.expression] {
+                editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
+            }
+        }
+        for editor in [&self.engine, &self.charset, &self.collation] {
+            editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
         }
         self.table_comment
             .update(cx, |e, cx| e.set_enabled(enabled, cx));

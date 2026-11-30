@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use superlink_domain::Profile;
 use superlink_drivers::{
-    ColumnEntry, DriverSession, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry, TableStructure,
+    CheckEntry, ColumnEntry, DriverSession, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry,
+    TableStructure,
 };
 
 impl QueryService {
@@ -84,6 +85,9 @@ impl QueryService {
             let columns = session.catalog("getColumns", database, table)?;
             let indexes = session.catalog("getIndexes", database, table)?;
             let foreign = session.catalog("getForeignKeys", database, table)?;
+            let checks = session
+                .catalog("getChecks", database, table)
+                .unwrap_or(Value::Null);
             let columns = columns
                 .as_array()
                 .ok_or_else(|| QueryError::Policy("列目录响应无效".into()))?
@@ -149,6 +153,19 @@ impl QueryService {
                 columns,
                 indexes: grouped.into_values().collect(),
                 foreign_keys: keys.into_values().collect(),
+                checks: checks
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .take(4096)
+                            .map(|item| CheckEntry {
+                                name: text(item, "constraintName"),
+                                expression: text(item, "checkClause"),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             })
         })
     }

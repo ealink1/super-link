@@ -105,10 +105,18 @@ pub struct ForeignKeyEntry {
     pub referenced_columns: Vec<String>,
 }
 
+/// 检查约束定义；`expression` 保留数据库返回的原文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckEntry {
+    pub name: String,
+    pub expression: String,
+}
+
 /// 一次结构查询的完整结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableStructure {
     pub columns: Vec<ColumnEntry>,
     pub indexes: Vec<IndexEntry>,
     pub foreign_keys: Vec<ForeignKeyEntry>,
+    pub checks: Vec<CheckEntry>,
 }

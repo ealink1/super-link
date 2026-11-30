@@ -21,6 +21,7 @@ pub fn request(driver: &mut Sql, request: &Value) -> Result<Value, String> {
         "getColumns"=>Ok(json!(driver.structure(database,table)?.columns.into_iter().map(|c|json!({"name":c.name,"type":c.data_type,"nullable":if c.nullable {"YES"}else{"NO"},"key":if c.primary_key{"PRI"}else{""},"default":c.default_value,"extra":c.extra,"comment":c.comment})).collect::<Vec<_>>())),
         "getIndexes"=>Ok(json!(driver.structure(database,table)?.indexes.into_iter().flat_map(|i|{let kind=i.kind.label().to_string();let method=i.method.clone();let comment=i.comment.clone();i.columns.into_iter().enumerate().map(move|(n,c)|json!({"name":i.name,"nonUnique":if i.unique{0}else{1},"seqInIndex":n+1,"columnName":c,"indexType":kind,"method":method,"comment":comment}))}).collect::<Vec<_>>())),
         "getForeignKeys"=>Ok(json!(driver.structure(database,table)?.foreign_keys.into_iter().flat_map(|f|f.columns.into_iter().zip(f.referenced_columns).map(move|(c,r)|json!({"constraintName":f.name,"columnName":c,"refTableName":f.referenced_table,"refColumnName":r}))).collect::<Vec<_>>())),
+        "getChecks"=>Ok(json!(driver.structure(database,table)?.checks.into_iter().map(|c|json!({"constraintName":c.name,"checkClause":c.expression})).collect::<Vec<_>>())),
         "getTriggers"=>driver.triggers(database,table),
         "getCreateStatement"=>Ok(json!(driver.create_statement(database,table)?)),
         _=>Err("未知目录方法".into()),
