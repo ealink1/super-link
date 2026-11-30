@@ -20,6 +20,7 @@ mod indexes;
 mod io;
 mod options;
 mod related;
+mod toolbar;
 mod view;
 use crate::workbench::TableSection;
 
@@ -98,6 +99,9 @@ pub struct SchemaDesigner {
     section: TableSection,
     /// 索引下拉：行 id + 字段名 + 锚点。
     index_picker: Option<(String, IndexPicker, gpui::Point<gpui::Pixels>)>,
+    /// 索引/检查页当前选中的行，供工具栏删除使用。
+    selected_index: Option<String>,
+    selected_check: Option<String>,
     field_page: usize,
     dragging: Option<String>,
     dirty: bool,
@@ -181,6 +185,8 @@ impl SchemaDesigner {
             related: None,
             triggers: None,
             index_picker: None,
+            selected_index: None,
+            selected_check: None,
             field_page: 0,
             dragging: None,
             dirty: false,

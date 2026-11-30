@@ -54,30 +54,6 @@ impl SchemaDesigner {
         self.selected.clear();
         self.changed(cx);
     }
-    pub(super) fn move_fields(&mut self, down: bool, cx: &mut Context<Self>) {
-        if !self.editable() {
-            return;
-        }
-        let n = self.rows.len();
-        if down {
-            for i in (0..n.saturating_sub(1)).rev() {
-                if self.selected.contains(&self.rows[i].id)
-                    && !self.selected.contains(&self.rows[i + 1].id)
-                {
-                    self.rows.swap(i, i + 1);
-                }
-            }
-        } else {
-            for i in 1..n {
-                if self.selected.contains(&self.rows[i].id)
-                    && !self.selected.contains(&self.rows[i - 1].id)
-                {
-                    self.rows.swap(i, i - 1);
-                }
-            }
-        }
-        self.changed(cx);
-    }
     pub(super) fn drop_field(&mut self, target: &str, cx: &mut Context<Self>) {
         if !self.editable() {
             return;

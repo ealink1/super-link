@@ -54,139 +54,35 @@ impl SchemaDesigner {
             .min_w(px(0.))
             .bg(theme.surface)
             .text_size(px(12.))
-            .text_color(theme.text)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .h(px(32.))
-                    .flex_shrink_0()
-                    .gap_2()
-                    .child(format!(
-                        "结构设计器 · {}{}",
-                        self.table,
-                        if self.dirty { " *" } else { "" }
-                    ))
-                    .child(div().text_color(theme.muted).child(format!(
-                        "{} · {} 个字段 · {} 个索引",
-                        self.database,
-                        self.rows.len(),
-                        self.indexes.len()
-                    ))),
-            )
-            .child(
-                div()
-                    .id("schema-toolbar-scroll")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .flex_shrink_0()
-                    .overflow_x_scroll()
-                    .child(self.button(
-                        "schema-save",
-                        "保存",
-                        editable,
-                        |this, cx| this.prepare(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-refresh",
-                        "刷新",
-                        !self.busy && !self.stale,
-                        |this, cx| this.reload(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-table-comment",
-                        "表备注",
-                        editable,
-                        |this, cx| {
-                            this.comment_open = !this.comment_open;
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-add",
-                        "＋ 添加字段",
-                        editable,
-                        |this, cx| this.add_field(false, cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-insert",
-                        "在选中字段后添加",
-                        editable && selected,
-                        |this, cx| this.add_field(true, cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-copy",
-                        "复制字段",
-                        editable && selected,
-                        |this, cx| this.copy_fields(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-paste",
-                        "粘贴字段",
-                        editable,
-                        |this, cx| this.paste_fields(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-copy-table",
-                        "复制到另一张表",
-                        editable && selected,
-                        |this, cx| {
-                            this.copy_open = !this.copy_open;
-                            this.plan = None;
-                            cx.notify();
-                        },
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-delete",
-                        "删除字段",
-                        editable && selected,
-                        |this, cx| this.delete_fields(cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-up",
-                        "↑",
-                        editable && selected,
-                        |this, cx| this.move_fields(false, cx),
-                        cx,
-                    ))
-                    .child(self.button(
-                        "schema-down",
-                        "↓",
-                        editable && selected,
-                        |this, cx| this.move_fields(true, cx),
-                        cx,
-                    )),
-            );
+            .text_color(theme.text);
         panel = panel.child(
             div()
                 .flex()
                 .items_center()
-                .justify_center()
-                .h(px(36.))
-                .px_3()
+                .gap_2()
+                .px_2()
+                .h(px(38.))
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(theme.border)
+                .child(self.tool_row(cx))
                 .child(
                     div()
                         .flex()
+                        .flex_1()
+                        .min_w(px(0.))
                         .items_center()
-                        .gap_1()
+                        .justify_center()
                         .child(self.section_tabs(cx)),
                 ),
+        );
+        panel = panel.child(
+            div()
+                .flex()
+                .px_2()
+                .pt_1()
+                .flex_shrink_0()
+                .child(self.wide_add_row(cx)),
         );
         if self.dirty {
             panel = panel.child(

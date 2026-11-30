@@ -30,7 +30,7 @@ impl SchemaDesigner {
         let editable = self.editable();
         let mysql = superlink_sql::structure_dialect(self.profile.sql_dialect()) == "mysql";
         let headers = [
-            "□",
+            "",
             "",
             "名",
             "类型",
@@ -97,8 +97,12 @@ impl SchemaDesigner {
                     .text_color(theme.muted)
                     .child(label);
                 if i == 0 {
+                    let all = !self.rows.is_empty() && self.selected.len() == self.rows.len();
                     cell = cell
+                        .justify_center()
+                        .px_0()
                         .cursor_pointer()
+                        .child(checkbox(all, theme.muted))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.editable() {
                                 return;
@@ -153,16 +157,7 @@ impl SchemaDesigner {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .child(if self.selected.contains(&row.id) {
-                                "☑"
-                            } else {
-                                "□"
-                            })
-                            .text_color(if self.selected.contains(&row.id) {
-                                gpui::Hsla::from(gpui::rgb(0x17823b))
-                            } else {
-                                theme.muted
-                            })
+                            .child(checkbox(self.selected.contains(&row.id), theme.muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.editable() {
                                     return;
@@ -248,12 +243,7 @@ impl SchemaDesigner {
                                     .w(px(WIDTHS[flag + 4]))
                                     .flex_shrink_0()
                                     .cursor_pointer()
-                                    .text_color(if value {
-                                        gpui::Hsla::from(gpui::rgb(0x17823b))
-                                    } else {
-                                        theme.muted
-                                    })
-                                    .child(if value { "☑" } else { "□" })
+                                    .child(checkbox(value, theme.muted))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if enabled {
                                             this.toggle_flag(&id, flag, cx);
@@ -371,4 +361,29 @@ impl SchemaDesigner {
         .with_priority(2)
         .into_any_element()
     }
+}
+
+/// 固定 14px 方框的自绘复选框，勾选与未勾选尺寸一致。
+fn checkbox(checked: bool, border: gpui::Hsla) -> AnyElement {
+    let accent = gpui::Hsla::from(gpui::rgb(0x17823b));
+    let border_color = if checked { accent } else { border };
+    let mut box_element = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(14.))
+        .h(px(14.))
+        .flex_shrink_0()
+        .rounded_sm()
+        .border_1()
+        .border_color(border_color)
+        .bg(if checked {
+            accent
+        } else {
+            gpui::transparent_black()
+        });
+    if checked {
+        box_element = box_element.child(crate::icons::icon("shell/check.svg", 10., gpui::white()));
+    }
+    box_element.into_any_element()
 }

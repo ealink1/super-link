@@ -1,4 +1,5 @@
 use super::*;
+use gpui::MouseButton;
 
 const INDEX_WIDTHS: [f32; 5] = [200., 280., 140., 130., 200.];
 const INDEX_HEADERS: [&str; 5] = ["名称", "字段", "索引类型", "索引方法", "注释"];
@@ -7,37 +8,7 @@ impl SchemaDesigner {
     /// 索引页：名称/字段/注释内联编辑，类型和方法用下拉。
     pub(super) fn index_grid(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let mut panel = div().flex().flex_col().flex_1().min_h(px(0.)).min_w(px(0.));
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .id("schema-add-index")
-                        .flex_shrink_0()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
-                        .cursor_pointer()
-                        .whitespace_nowrap()
-                        .child("＋ 添加索引")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.add_index(cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .text_color(theme.muted)
-                        .child(format!("{} 个索引", self.indexes.len())),
-                ),
-        );
+        let panel = div().flex().flex_col().flex_1().min_h(px(0.)).min_w(px(0.));
         let header = div()
             .flex()
             .h(px(32.))
@@ -61,7 +32,8 @@ impl SchemaDesigner {
         let rows = self.indexes.iter().enumerate().map(|(i, row)| {
             let type_id = row.id.clone();
             let method_id = row.id.clone();
-            let delete_id = row.id.clone();
+            let select_id = row.id.clone();
+            let selected = self.selected_index.as_deref() == Some(row.id.as_str());
             div()
                 .id(SharedString::from(format!("schema-index-row-{}", row.id)))
                 .flex()
@@ -69,11 +41,21 @@ impl SchemaDesigner {
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(theme.border)
-                .bg(if i % 2 == 0 {
+                .cursor_pointer()
+                .bg(if selected {
+                    gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.12)
+                } else if i % 2 == 0 {
                     theme.surface
                 } else {
                     theme.canvas
                 })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.selected_index = Some(select_id.clone());
+                        cx.notify();
+                    }),
+                )
                 .child(index_cell(&row.name, INDEX_WIDTHS[0]))
                 .child(index_cell(&row.columns, INDEX_WIDTHS[1]))
                 .child(self.index_dropdown(
@@ -105,24 +87,6 @@ impl SchemaDesigner {
                     cx,
                 ))
                 .child(index_cell(&row.comment, INDEX_WIDTHS[4]))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("schema-index-drop-{}", row.id)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h_full()
-                        .flex_shrink_0()
-                        .cursor_pointer()
-                        .text_color(theme.muted)
-                        .hover(move |s| s.text_color(theme.danger))
-                        .child("✕")
-                        .on_click(cx.listener({
-                            let row_id = delete_id.clone();
-                            move |this, _, _, cx| this.drop_index(&row_id, cx)
-                        })),
-                )
         });
         panel
             .child(
@@ -256,7 +220,7 @@ fn index_cell(editor: &Entity<SqlEditor>, width: f32) -> AnyElement {
 }
 
 impl SchemaDesigner {
-    fn add_index(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn add_index(&mut self, cx: &mut Context<Self>) {
         if !self.editable() || self.indexes.len() >= 256 {
             return;
         }
@@ -283,7 +247,7 @@ impl SchemaDesigner {
         self.changed(cx);
     }
 
-    fn drop_index(&mut self, row_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn drop_index(&mut self, row_id: &str, cx: &mut Context<Self>) {
         if !self.editable() {
             return;
         }
