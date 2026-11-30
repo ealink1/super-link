@@ -20,8 +20,7 @@ impl SuperLinkApp {
             .text_size(px(12.))
             .text_color(theme.text)
             .children(
-                (bench.tab != crate::workbench::WorkbenchTab::Structure
-                    || bench.section != crate::workbench::TableSection::Columns)
+                (bench.tab != crate::workbench::WorkbenchTab::Structure)
                     .then(|| self.workbench_toolbar(cx)),
             );
 
