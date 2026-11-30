@@ -179,16 +179,27 @@ impl SchemaDesigner {
                 .px_3()
                 .flex_shrink_0()
                 .children(crate::workbench::TableSection::ALL.map(|section| {
+                    let current = if self.index_section {
+                        crate::workbench::TableSection::Indexes
+                    } else {
+                        crate::workbench::TableSection::Columns
+                    };
                     div()
                         .id(SharedString::from(format!("designer-section-{section:?}")))
                         .px_2()
                         .py_1()
                         .cursor_pointer()
-                        .text_color(if section == crate::workbench::TableSection::Columns {
+                        .text_color(if section == current {
                             gpui::Hsla::from(gpui::rgb(0x17823b))
                         } else {
                             theme.muted
                         })
+                        .bg(if section == current {
+                            gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.12)
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .rounded_md()
                         .child(if section == crate::workbench::TableSection::Columns {
                             "字段"
                         } else {
