@@ -27,15 +27,7 @@ impl SuperLinkApp {
             .border_color(theme.border)
             .text_size(px(12.))
             .text_color(theme.text)
-            .child(icons::icon("superlink/table.svg", 14., theme.muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(format!("{} · {}", bench.table, bench.database)),
-            )
+            .child(div().flex_1())
             .child(self.edit_button(
                 "wb-refresh",
                 "刷新",
