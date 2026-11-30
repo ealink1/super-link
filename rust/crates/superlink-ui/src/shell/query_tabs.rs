@@ -20,7 +20,6 @@ impl SuperLinkApp {
                     .h(px(28.))
                     .w(px(150.))
                     .px_3()
-                    .mr_2()
                     .rounded_lg()
                     .border_1()
                     .bg(if active {
