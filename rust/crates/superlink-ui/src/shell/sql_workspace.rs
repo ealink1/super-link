@@ -61,7 +61,8 @@ impl SuperLinkApp {
             .flex_shrink_0()
             .overflow_x_scroll()
             .gap_1()
-            .px_2()
+            .pl_1()
+            .pr_2()
             .bg(theme.canvas)
             .border_b_1()
             .border_color(theme.border);
