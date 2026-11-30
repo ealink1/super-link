@@ -63,43 +63,20 @@ impl SchemaDesigner {
                 .px_2()
                 .h(px(38.))
                 .flex_shrink_0()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(self.tool_row(cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .items_center()
-                        .justify_center()
-                        .child(self.section_tabs(cx)),
-                ),
+                .child(self.tool_row(cx)),
         );
         panel = panel.child(
             div()
                 .flex()
-                .px_2()
-                .pt_1()
+                .items_center()
+                .justify_center()
+                .h(px(34.))
                 .flex_shrink_0()
-                .child(self.wide_add_row(cx)),
+                .border_t_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(self.section_tabs(cx)),
         );
-        if self.dirty {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .px_3()
-                    .py_1()
-                    .flex_shrink_0()
-                    .child(self.button(
-                        "schema-discard",
-                        "放弃草稿",
-                        !self.busy,
-                        |this, cx| this.discard(cx),
-                        cx,
-                    )),
-            );
-        }
         if self.comment_open && self.section != TableSection::Comment {
             panel = panel.child(
                 div()

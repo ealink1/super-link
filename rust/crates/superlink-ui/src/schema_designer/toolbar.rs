@@ -53,17 +53,8 @@ impl Render for TextTooltip {
 }
 
 impl SchemaDesigner {
-    /// 圆形图标操作行，放进顶栏与分页同一行。
+    /// 圆形图标操作行，位于分页条上方。
     pub(super) fn tool_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.toolbar_inner(cx).0
-    }
-
-    /// 宽版新增按钮，位于图标行下方。
-    pub(super) fn wide_add_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.toolbar_inner(cx).1
-    }
-
-    fn toolbar_inner(&self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let theme = self.theme;
         let editable = self.editable();
         let columns = self.section == TableSection::Columns;
@@ -172,7 +163,7 @@ impl SchemaDesigner {
                     cx,
                 ));
         }
-        (bar.into_any_element(), self.wide_add(cx))
+        bar.into_any_element()
     }
 
     /// 图标按钮：禁用时降低对比度，悬停高亮，带文字提示。
@@ -212,38 +203,6 @@ impl SchemaDesigner {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if enabled {
                     handler(this, cx);
-                }
-            }))
-            .into_any_element()
-    }
-
-    /// 宽版新增按钮：字段/索引/检查依分区变化。
-    fn wide_add(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        let enabled = self.can_add();
-        div()
-            .id("schema-add-wide")
-            .flex()
-            .items_center()
-            .justify_center()
-            .w_full()
-            .h(px(26.))
-            .flex_shrink_0()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.canvas)
-            .text_size(px(12.))
-            .text_color(if enabled {
-                theme.text
-            } else {
-                theme.muted.opacity(0.6)
-            })
-            .when(enabled, |s| s.cursor_pointer())
-            .child(format!("＋ {}", self.add_label()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.can_add() {
-                    this.toolbar_add(cx);
                 }
             }))
             .into_any_element()

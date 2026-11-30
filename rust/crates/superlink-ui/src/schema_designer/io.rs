@@ -63,18 +63,6 @@ impl SchemaDesigner {
         })
         .detach();
     }
-    pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        if let Some(snapshot) = self.baseline.clone() {
-            self.install(snapshot, cx);
-            self.enable_inputs(cx);
-            self.note = Some("草稿已放弃".into());
-            cx.emit(DesignEvent::Changed);
-            cx.notify();
-        }
-    }
     fn install(&mut self, snapshot: DesignSnapshot, cx: &mut Context<Self>) {
         let draft = DesignDraft::from(&snapshot);
         self.rows = draft
