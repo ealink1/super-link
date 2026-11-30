@@ -89,9 +89,20 @@ impl SchemaDesigner {
 
     fn index_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.theme;
-        self.indexes
+        let visible: Vec<(usize, &IndexRow)> = self
+            .indexes
             .iter()
+            .filter(|row| {
+                !row.name
+                    .read(cx)
+                    .text()
+                    .trim()
+                    .eq_ignore_ascii_case("PRIMARY")
+            })
             .enumerate()
+            .collect();
+        visible
+            .into_iter()
             .map(|(i, row)| {
                 let type_id = row.id.clone();
                 let method_id = row.id.clone();

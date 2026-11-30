@@ -277,7 +277,7 @@ fn mysql_column(name: &str) -> superlink_sql::design::DesignColumn {
     }
 }
 
-/// information_schema.STATISTICS 行按索引名合并；主键索引留给字段页。
+/// information_schema.STATISTICS 行按索引名合并；主键也一并列出，供索引页只读展示。
 fn mysql_indexes(
     result: Option<&superlink_domain::ResultSet>,
 ) -> Vec<superlink_sql::design::DesignIndex> {
@@ -288,12 +288,12 @@ fn mysql_indexes(
     for row in result.rows.iter().take(4096) {
         let get = |i: usize| row.get(i).and_then(Value::as_str).unwrap_or_default();
         let name = get(0);
-        if name.eq_ignore_ascii_case("PRIMARY") {
-            continue;
-        }
+        let primary = name.eq_ignore_ascii_case("PRIMARY");
         let unique = row.get(1).and_then(Value::as_i64) == Some(0);
         let index_type = get(3).to_uppercase();
-        let kind = if unique {
+        let kind = if primary {
+            "PRIMARY".to_string()
+        } else if unique {
             "UNIQUE".to_string()
         } else if matches!(index_type.as_str(), "FULLTEXT" | "SPATIAL") {
             index_type.clone()

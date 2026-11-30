@@ -36,11 +36,11 @@ pub fn index_diff(
         drops: Vec::new(),
         creates: Vec::new(),
     };
-    for index in draft {
+    for index in draft.iter().filter(|index| !is_primary(index)) {
         validate(kind, index, columns)?;
     }
     let mut keeps: Vec<&str> = Vec::new();
-    for old in before {
+    for old in before.iter().filter(|index| !is_primary(index)) {
         let next = draft.iter().find(|index| {
             index.original.as_deref() == Some(old.name.as_str())
                 || (index.original.is_none() && index.name == old.name)
@@ -53,7 +53,7 @@ pub fn index_diff(
             }
         }
     }
-    for index in draft {
+    for index in draft.iter().filter(|index| !is_primary(index)) {
         let old = index
             .original
             .as_deref()
@@ -65,6 +65,12 @@ pub fn index_diff(
             .extend(create_statements(kind, object, &table, index)?);
     }
     Ok(diff)
+}
+
+/// 主键索引由字段页的主键勾选驱动，索引差异不处理它。
+fn is_primary(index: &DesignIndex) -> bool {
+    index.name.trim().eq_ignore_ascii_case("PRIMARY")
+        || index.index_type.trim().eq_ignore_ascii_case("PRIMARY")
 }
 
 fn same_index(old: &DesignIndex, next: &DesignIndex) -> bool {
@@ -279,6 +285,22 @@ mod tests {
         assert_eq!(diff.drops, vec!["DROP INDEX \"idx\"".to_string()]);
         assert_eq!(diff.creates.len(), 1);
         assert!(diff.creates[0].contains("USING BTREE"));
+    }
+
+    #[test]
+    fn primary_index_is_ignored_by_index_diff() {
+        let primary = DesignIndex {
+            original: Some("PRIMARY".into()),
+            name: "PRIMARY".into(),
+            columns: vec![column("code")],
+            index_type: "PRIMARY".into(),
+            method: "BTREE".into(),
+            comment: String::new(),
+        };
+        let before = vec![primary.clone()];
+        let diff = index_diff("mysql", &object(), &before, &[primary], &["code".into()]).unwrap();
+        assert!(diff.drops.is_empty());
+        assert!(diff.creates.is_empty());
     }
 
     #[test]
