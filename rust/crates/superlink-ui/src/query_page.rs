@@ -32,6 +32,7 @@ mod execution;
 mod exporting;
 mod grid;
 mod library;
+mod limit_picker;
 mod protocols;
 mod scope_picker;
 
@@ -40,7 +41,9 @@ pub(crate) const COLUMN_WIDTH: f32 = 160.0;
 pub(crate) const ROW_NUMBER_WIDTH: f32 = 52.0;
 const HISTORY_WIDTH: f32 = 300.0;
 /// 工具栏库名按钮宽度；弹层共享同一左缘。
-pub(crate) const SCOPE_BUTTON_WIDTH: f32 = 210.0;
+pub(crate) const SCOPE_BUTTON_WIDTH: f32 = 180.0;
+/// 工具栏连接按钮定宽：图标 + 名称 + 箭头，长名称省略号截断。
+pub(crate) const PROFILE_PILL_WIDTH: f32 = 160.0;
 const SAVED_WIDTH: f32 = 320.0;
 
 struct QueryTab {
@@ -114,6 +117,14 @@ pub struct QueryPage {
     scope_popup_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     scope_open: bool,
     profiles_open: bool,
+    /// 行数上限下拉：是否展开、弹层锚点。
+    limit_open: bool,
+    limit_anchor: gpui::Point<gpui::Pixels>,
+    /// 行数上限按钮上次绘制的屏幕区域，供弹层对齐。
+    limit_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 连接下拉的弹层锚点与按钮区域。
+    profiles_anchor: gpui::Point<gpui::Pixels>,
+    profile_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     scope_options: Vec<String>,
     /// 候选列表的键盘光标位置。
     scope_cursor: usize,
@@ -271,6 +282,7 @@ impl Render for QueryPage {
                     .flex_col()
                     .flex_1()
                     .child(self.toolbar(cx))
+                    .child(self.limit_picker_panel(cx))
                     .children(self.profiles_open.then(|| self.profile_options(cx)))
                     .children(self.protocol_controls(cx))
                     // The confirmation replaces the notice: two stacked amber bars are noise.

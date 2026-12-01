@@ -613,14 +613,15 @@ impl Element for EditorElement {
             None
         };
         let (selection, cursor) = if selected_range.is_empty() {
+            // 插入光标沿用文本颜色，避免纯蓝在深浅两套主题里都过亮。
             (
                 None,
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_x - offset, bounds.top()),
-                        size(px(2.), bounds.bottom() - bounds.top()),
+                        size(px(1.5), bounds.bottom() - bounds.top()),
                     ),
-                    gpui::blue(),
+                    style.color.opacity(0.65),
                 )),
             )
         } else {

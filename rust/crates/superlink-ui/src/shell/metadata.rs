@@ -71,6 +71,7 @@ impl SuperLinkApp {
             self.column_errors.clear();
             self.prefetching.clear();
             self.connection_actions = None;
+            self.connection_menu_position = None;
         }
         self.profiles = profiles;
         self.sync_catalog(cx);

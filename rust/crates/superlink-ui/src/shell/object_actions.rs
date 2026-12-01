@@ -5,16 +5,38 @@ pub(super) enum CreateKind {
     Table,
 }
 pub(super) struct Designer {
-    kind: CreateKind,
-    profile: Profile,
+    pub(super) kind: CreateKind,
+    pub(super) profile: Profile,
     scope: Entity<SqlEditor>,
-    name: Entity<SqlEditor>,
+    pub(super) name: Entity<SqlEditor>,
     field: Entity<SqlEditor>,
     data_type: Entity<SqlEditor>,
     columns: Vec<superlink_sql::ColumnDefinition>,
     nullable: bool,
     primary: bool,
-    error: Option<SharedString>,
+    pub(super) error: Option<SharedString>,
+    /// 新建库弹窗的「常规 / SQL 预览」标签与字符集下拉状态。
+    pub(super) tab: DbDesignerTab,
+    pub(super) charset: String,
+    pub(super) collation: String,
+    pub(super) charsets: Vec<String>,
+    pub(super) collations: Vec<String>,
+    pub(super) charset_menu: Option<DbDropdown>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DbDesignerTab {
+    General,
+    Sql,
+}
+/// 字符集 / 排序规则下拉的展开状态。
+pub(super) struct DbDropdown {
+    pub kind: DbDropdownKind,
+    pub anchor: gpui::Point<gpui::Pixels>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DbDropdownKind {
+    Charset,
+    Collation,
 }
 impl SuperLinkApp {
     pub(super) fn open_designer(&mut self, kind: CreateKind, cx: &mut Context<Self>) {
@@ -39,8 +61,18 @@ impl SuperLinkApp {
             nullable: true,
             primary: false,
             error: None,
+            tab: DbDesignerTab::General,
+            charset: String::new(),
+            collation: String::new(),
+            charsets: Vec::new(),
+            collations: Vec::new(),
+            charset_menu: None,
         });
+        if kind == CreateKind::Database {
+            self.load_db_charset_options(cx);
+        }
         self.connection_actions = None;
+        self.connection_menu_position = None;
         cx.notify();
     }
     fn add_designer_column(&mut self, cx: &mut Context<Self>) {
@@ -74,27 +106,53 @@ impl SuperLinkApp {
         form.error = None;
         cx.notify();
     }
-    fn preview_designer(&mut self, cx: &mut Context<Self>) {
+    /// 新建库弹窗当前应显示的 SQL：常规标签实时生成，SQL 预览标签只读展示。
+    pub(super) fn designer_database_sql(
+        &self,
+        cx: &Context<Self>,
+    ) -> superlink_sql::SqlResult<String> {
+        let Some(form) = self.designer.as_ref() else {
+            return Ok(String::new());
+        };
+        let name = form.name.read(cx).text().trim();
+        superlink_sql::create_database_with_options_sql(
+            form.profile.sql_dialect(),
+            name,
+            form.charset.trim(),
+            form.collation.trim(),
+        )
+    }
+
+    pub(super) fn preview_designer(&mut self, cx: &mut Context<Self>) {
+        let kind = self
+            .designer
+            .as_ref()
+            .map(|form| form.kind)
+            .unwrap_or(CreateKind::Table);
+        let result = match kind {
+            CreateKind::Database => self.designer_database_sql(cx),
+            CreateKind::Table => {
+                let Some(form) = self.designer.as_ref() else {
+                    return;
+                };
+                let name = form.name.read(cx).text().trim();
+                let scope = form.scope.read(cx).text().trim().to_string();
+                superlink_sql::build_create_table(
+                    form.profile.sql_dialect(),
+                    &superlink_sql::Object {
+                        name: name.into(),
+                        scope: scope.clone(),
+                        kind: "table".into(),
+                        ..Default::default()
+                    },
+                    &form.columns,
+                )
+            }
+        };
         let Some(form) = self.designer.as_mut() else {
             return;
         };
-        let name = form.name.read(cx).text().trim();
         let scope = form.scope.read(cx).text().trim().to_string();
-        let result = match form.kind {
-            CreateKind::Database => {
-                superlink_sql::create_database_sql(form.profile.sql_dialect(), name)
-            }
-            CreateKind::Table => superlink_sql::build_create_table(
-                form.profile.sql_dialect(),
-                &superlink_sql::Object {
-                    name: name.into(),
-                    scope: scope.clone(),
-                    kind: "table".into(),
-                    ..Default::default()
-                },
-                &form.columns,
-            ),
-        };
         match result {
             Ok(sql) => {
                 let profile = form.profile.clone();
@@ -112,6 +170,9 @@ impl SuperLinkApp {
         let Some(form) = self.designer.as_ref() else {
             return div().into_any_element();
         };
+        if form.kind == CreateKind::Database {
+            return self.db_designer_dialog(cx);
+        }
         let theme = self.theme;
         let mut panel = div()
             .id("object-designer")
@@ -123,11 +184,7 @@ impl SuperLinkApp {
             .overflow_y_scroll()
             .bg(theme.surface)
             .text_color(theme.text)
-            .child(if form.kind == CreateKind::Database {
-                "新建数据库"
-            } else {
-                "新建表"
-            })
+            .child("新建表")
             .child(
                 div()
                     .flex()
@@ -142,86 +199,84 @@ impl SuperLinkApp {
                     .child("数据库")
                     .child(div().w(px(300.)).child(form.scope.clone())),
             );
-        if form.kind == CreateKind::Table {
+        panel = panel.child(
+            div()
+                .flex()
+                .gap_3()
+                .child("字段名")
+                .child(div().w(px(180.)).child(form.field.clone()))
+                .child("类型")
+                .child(div().w(px(160.)).child(form.data_type.clone()))
+                .child(
+                    div()
+                        .id("create-column-null")
+                        .cursor_pointer()
+                        .child(if form.nullable {
+                            "☑ 可空"
+                        } else {
+                            "☐ 可空"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(f) = this.designer.as_mut() {
+                                f.nullable = !f.nullable;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .id("create-column-pk")
+                        .cursor_pointer()
+                        .child(if form.primary {
+                            "☑ 主键"
+                        } else {
+                            "☐ 主键"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(f) = this.designer.as_mut() {
+                                f.primary = !f.primary;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .id("create-column-add")
+                        .cursor_pointer()
+                        .text_color(theme.accent)
+                        .child("添加字段")
+                        .on_click(cx.listener(|this, _, _, cx| this.add_designer_column(cx))),
+                ),
+        );
+        for (index, column) in form.columns.iter().enumerate() {
             panel = panel.child(
                 div()
                     .flex()
                     .gap_3()
-                    .child("字段名")
-                    .child(div().w(px(180.)).child(form.field.clone()))
-                    .child("类型")
-                    .child(div().w(px(160.)).child(form.data_type.clone()))
+                    .child(format!(
+                        "{} · {} · {} {}",
+                        column.name,
+                        column.data_type,
+                        if column.nullable == "YES" {
+                            "NULL"
+                        } else {
+                            "NOT NULL"
+                        },
+                        column.key
+                    ))
                     .child(
                         div()
-                            .id("create-column-null")
+                            .id(("remove-create-column", index))
                             .cursor_pointer()
-                            .child(if form.nullable {
-                                "☑ 可空"
-                            } else {
-                                "☐ 可空"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .child("移除")
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = this.designer.as_mut() {
-                                    f.nullable = !f.nullable;
+                                    f.columns.remove(index);
                                 }
                                 cx.notify();
                             })),
-                    )
-                    .child(
-                        div()
-                            .id("create-column-pk")
-                            .cursor_pointer()
-                            .child(if form.primary {
-                                "☑ 主键"
-                            } else {
-                                "☐ 主键"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(f) = this.designer.as_mut() {
-                                    f.primary = !f.primary;
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("create-column-add")
-                            .cursor_pointer()
-                            .text_color(theme.accent)
-                            .child("添加字段")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_designer_column(cx))),
                     ),
             );
-            for (index, column) in form.columns.iter().enumerate() {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(format!(
-                            "{} · {} · {} {}",
-                            column.name,
-                            column.data_type,
-                            if column.nullable == "YES" {
-                                "NULL"
-                            } else {
-                                "NOT NULL"
-                            },
-                            column.key
-                        ))
-                        .child(
-                            div()
-                                .id(("remove-create-column", index))
-                                .cursor_pointer()
-                                .child("移除")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(f) = this.designer.as_mut() {
-                                        f.columns.remove(index);
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            }
         }
         panel
             .children(form.error.clone())
@@ -250,46 +305,75 @@ impl SuperLinkApp {
             )
             .into_any_element()
     }
-    pub(super) fn connection_actions_panel(
-        &self,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// 连接右键菜单：浮层显示在右键位置，动作作用在 `connection_actions` 记录的连接上。
+    pub(super) fn connection_actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let index = self.connection_actions?;
+        let position = self.connection_menu_position?;
+        let theme = self.theme;
         let mut panel = div()
+            .id("connection-action-menu")
+            .absolute()
+            .left(position.x)
+            .top(position.y)
+            .w(px(148.))
+            .p_1()
+            .rounded_md()
+            .shadow_md()
+            .occlude()
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
             .flex()
-            .flex_wrap()
-            .gap_3()
-            .px_5()
-            .py_2()
+            .flex_col()
             .text_size(px(12.))
-            .text_color(self.theme.accent);
+            .text_color(theme.text)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.connection_actions = None;
+                this.connection_menu_position = None;
+                cx.notify();
+            }));
         for (id, label) in [
             ("edit", "编辑连接"),
             ("copy", "复制连接"),
             ("database", "新建库"),
-            ("table", "新建表"),
             ("delete", "删除连接"),
         ] {
+            let danger = id == "delete";
+            let confirm_delete = danger && self.connection_delete_confirm;
             panel = panel.child(
                 div()
                     .id(SharedString::from(format!("connection-{index}-{id}")))
+                    .h(px(28.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .rounded_sm()
                     .cursor_pointer()
-                    .child(if id == "delete" && self.connection_delete_confirm {
+                    .text_color(if danger { theme.danger } else { theme.text })
+                    .hover(move |style| style.bg(theme.accent_soft))
+                    .child(if confirm_delete {
                         "确认删除连接"
                     } else {
                         label
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.selected = index;
+                        // 删除是两段确认：第一段只把菜单项换成「确认删除连接」，菜单保持打开。
+                        if id == "delete" && !this.connection_delete_confirm {
+                            this.connection_delete_confirm = true;
+                            cx.notify();
+                            return;
+                        }
+                        this.connection_actions = None;
+                        this.connection_menu_position = None;
                         match id {
                             "edit" => {
-                                this.connection_actions = None;
                                 this.sync_selection(cx);
                                 this.query_page
                                     .update(cx, |page, cx| page.open_edit_connection(window, cx));
                             }
                             "database" => this.open_designer(CreateKind::Database, cx),
-                            "table" => this.open_designer(CreateKind::Table, cx),
                             "copy" => this.copy_connection(index, cx),
                             "delete" => this.delete_connection(index, cx),
                             _ => {}
@@ -298,7 +382,7 @@ impl SuperLinkApp {
                     })),
             );
         }
-        panel.into_any_element()
+        Some(panel.into_any_element())
     }
     fn copy_connection(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(mut profile) = self.profiles.get(index).cloned() else {
@@ -321,6 +405,7 @@ impl SuperLinkApp {
                     Ok(profiles) => {
                         this.replace_profiles(profiles, cx);
                         this.connection_actions = None;
+                        this.connection_menu_position = None;
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
@@ -371,6 +456,7 @@ impl SuperLinkApp {
                             .retain(|id| this.parked_workbenches.iter().any(|b| &b.id == id));
                         this.selected = 0;
                         this.connection_actions = None;
+                        this.connection_menu_position = None;
                         this.connection_delete_confirm = false;
                         this.expanded_conns.clear();
                         this.expanded_dbs.clear();

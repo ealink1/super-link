@@ -1,30 +1,82 @@
 use super::*;
 
 impl QueryPage {
+    /// 连接下拉：展开/收起，弹层锚在按钮下缘。
+    pub(super) fn toggle_profiles(&mut self, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        self.profiles_open = !self.profiles_open;
+        if self.profiles_open {
+            self.scope_open = false;
+            self.limit_open = false;
+            let bounds = *self.profile_bounds.borrow();
+            let position = event.position();
+            self.profiles_anchor = match bounds {
+                Some(bounds) => gpui::point(
+                    bounds.origin.x,
+                    bounds.origin.y + bounds.size.height + px(4.0),
+                ),
+                None => gpui::point(position.x, position.y + px(16.0)),
+            };
+        }
+        cx.notify();
+    }
+
     pub(super) fn profile_options(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.profiles_open {
+            return div().into_any_element();
+        }
         let theme = self.theme;
-        div()
-            .id("query-profile-menu")
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .p_2()
-            .bg(theme.canvas)
-            .children(self.profile_choices.clone().into_iter().map(|profile| {
-                let title = profile.name.clone();
+        let current = self.profile.as_ref().map(|profile| profile.id.as_str());
+        gpui::deferred(
+            gpui::anchored().position(self.profiles_anchor).child(
                 div()
-                    .id(SharedString::from(format!("choose-profile-{}", profile.id)))
-                    .cursor_pointer()
-                    .px_3()
-                    .py_1()
-                    .bg(theme.button)
+                    .id("query-profile-menu")
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .w(px(220.0))
+                    .max_h(px(320.0))
+                    .overflow_y_scroll()
+                    .scrollbar_width(px(8.0))
+                    .p_1()
+                    .bg(theme.surface)
                     .rounded_md()
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.select_profile(profile.clone(), cx)),
-                    )
-                    .child(SharedString::from(title))
-            }))
-            .into_any_element()
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_md()
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.profiles_open = false;
+                        cx.notify();
+                    }))
+                    .children(self.profile_choices.clone().into_iter().map(|profile| {
+                        let title = profile.name.clone();
+                        let selected = current == Some(profile.id.as_str());
+                        div()
+                            .id(SharedString::from(format!("choose-profile-{}", profile.id)))
+                            .h(px(28.0))
+                            .flex_shrink_0()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .rounded_sm()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_color(if selected { theme.accent } else { theme.text })
+                            .when(selected, |row| {
+                                row.bg(theme.accent_soft).font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .cursor_pointer()
+                            .hover(move |row| row.bg(theme.hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_profile(profile.clone(), cx);
+                            }))
+                            .child(SharedString::from(title))
+                    })),
+            ),
+        )
+        .with_priority(2)
+        .into_any_element()
     }
 
     fn result_choices(&self, cx: &mut Context<Self>) -> AnyElement {

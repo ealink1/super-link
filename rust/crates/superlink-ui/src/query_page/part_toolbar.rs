@@ -14,13 +14,6 @@ impl QueryPage {
             .map(|profile| profile.sql_dialect().to_string())
             .unwrap_or_default();
         let limit = self.settings.row_limit();
-        let next_limit = match limit {
-            100 => 500,
-            500 => 1_000,
-            1_000 => 5_000,
-            5_000 => 10_000,
-            _ => 100,
-        };
 
         div()
             .flex()
@@ -34,40 +27,62 @@ impl QueryPage {
             // 连接下拉
             .child(
                 div()
-                    .id("profile-pill")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .h(px(crate::theme::CONTROL_MIN))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.profiles_open = !this.profiles_open;
-                        cx.notify();
-                    }))
-                    .child(icons::icon(
-                        icons::datasource_icon(profile_kind.as_str()),
-                        14.0,
-                        theme.muted,
-                    ))
+                    .flex_shrink_0()
+                    .on_children_prepainted({
+                        let slot = self.profile_bounds.clone();
+                        move |bounds, _, _| {
+                            if let Some(bounds) = bounds.first() {
+                                *slot.borrow_mut() = Some(*bounds);
+                            }
+                        }
+                    })
                     .child(
                         div()
-                            .max_w(px(180.0))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .text_color(theme.text)
-                            .child(SharedString::from(crate::text::shorten(&profile_label, 18))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .text_color(theme.muted)
-                            .child("▾"),
+                            .id("profile-pill")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .w(px(PROFILE_PILL_WIDTH))
+                            .flex_shrink_0()
+                            .px_2()
+                            .h(px(crate::theme::CONTROL_MIN))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(if self.profiles_open {
+                                theme.accent
+                            } else {
+                                theme.border
+                            })
+                            .bg(theme.surface)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                this.toggle_profiles(event, cx);
+                            }))
+                            .child(icons::icon(
+                                icons::datasource_icon(profile_kind.as_str()),
+                                14.0,
+                                theme.muted,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_color(theme.text)
+                                    .child(SharedString::from(crate::text::shorten(
+                                        &profile_label,
+                                        18,
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_color(theme.muted)
+                                    .child("▾"),
+                            ),
                     ),
             )
             // 编辑当前连接
@@ -157,27 +172,45 @@ impl QueryPage {
                     )
                     .children(self.scope_picker(cx)),
             )
-            // 行数上限（点击轮换）
+            // 行数上限（下拉选择）
             .child(
                 div()
-                    .id("limit-pill")
-                    .px_2()
-                    .h(px(crate::theme::CONTROL_MIN))
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.settings.set_row_limit(next_limit);
-                        this.status = format!("结果行数上限 → {}", next_limit).into();
-                        cx.notify();
-                    }))
-                    .text_size(px(crate::theme::TEXT_SIZE))
-                    .text_color(theme.muted)
-                    .child(SharedString::from(format!("{limit} ▾"))),
+                    .flex_shrink_0()
+                    .on_children_prepainted({
+                        let slot = self.limit_bounds.clone();
+                        move |bounds, _, _| {
+                            if let Some(bounds) = bounds.first() {
+                                *slot.borrow_mut() = Some(*bounds);
+                            }
+                        }
+                    })
+                    .child(
+                        div()
+                            .id("limit-pill")
+                            .w(px(limit_picker::LIMIT_PILL_WIDTH))
+                            .px_2()
+                            .h(px(crate::theme::CONTROL_MIN))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(if self.limit_open {
+                                theme.accent
+                            } else {
+                                theme.border
+                            })
+                            .bg(theme.surface)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                                this.toggle_limit(event, cx);
+                            }))
+                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_color(theme.muted)
+                            .child(SharedString::from(format!("{limit}")))
+                            .child(icons::icon("shell/chevron-down.svg", 12.0, theme.muted)),
+                    ),
             )
             .children(self.running.then(|| {
                 div()

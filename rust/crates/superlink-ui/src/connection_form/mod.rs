@@ -102,6 +102,8 @@ pub struct ConnectionForm {
     protect_import: bool,
     generation: u64,
     saving: bool,
+    /// 密码框是否显示明文（小眼睛切换）。
+    reveal_password: bool,
     extra: Entity<SqlTextEditor>,
     group: Entity<SqlEditor>,
     service: Arc<ProfileService>,
@@ -169,6 +171,7 @@ impl ConnectionForm {
             protect_import: false,
             generation: 0,
             saving: false,
+            reveal_password: false,
             extra: {
                 let editor = cx.new(SqlTextEditor::new);
                 editor.update(cx, |editor, cx| editor.set_theme(theme, cx));

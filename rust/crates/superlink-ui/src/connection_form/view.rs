@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::theme::TEXT_SIZE;
-use gpui::relative;
 use widgets::{ButtonKind, Toggle};
 
 impl ConnectionForm {
+    /// 表单弹窗：遮罩上居中一张卡片，尺寸固定、不再铺满页面。
     pub(super) fn render_form(
         &mut self,
         window: &mut Window,
@@ -23,37 +23,56 @@ impl ConnectionForm {
         let theme = self.theme;
         let editors = self.editors();
         div()
-            .id("connection-form")
+            .id("connection-form-overlay")
+            .absolute()
+            .inset_0()
             .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .bg(theme.surface)
-            .text_color(theme.text)
-            .text_size(px(TEXT_SIZE))
-            .child(self.title_bar(cx))
-            .child(self.tabs(cx))
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x00000044))
+            .occlude()
             .child(
                 div()
-                    .id("connection-form-scroll")
+                    .id("connection-form")
                     .flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .scrollbar_width(px(8.0))
+                    .flex_col()
+                    .w(px(640.0))
+                    .h(px(520.0))
+                    .rounded_lg()
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::rgba(0x00000033).into(),
+                        offset: gpui::point(px(0.0), px(8.0)),
+                        blur_radius: px(24.0),
+                        spread_radius: px(0.0),
+                    }])
+                    .text_color(theme.text)
+                    .text_size(px(TEXT_SIZE))
+                    .child(self.title_bar(cx))
+                    .child(self.tabs(cx))
                     .child(
-                        div().flex().w_full().justify_center().py_6().child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_5()
-                                .w(px(560.0))
-                                .max_w(relative(0.92))
-                                .child(self.section_body(&editors, cx)),
-                        ),
-                    ),
+                        div()
+                            .id("connection-form-scroll")
+                            .flex()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_y_scroll()
+                            .scrollbar_width(px(8.0))
+                            .child(
+                                div().flex().w_full().justify_center().py_4().child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_5()
+                                        .w(px(480.0))
+                                        .child(self.section_body(&editors, cx)),
+                                ),
+                            ),
+                    )
+                    .child(self.footer(cx)),
             )
-            .child(self.footer(cx))
             .into_any_element()
     }
 
@@ -270,7 +289,7 @@ impl ConnectionForm {
                 .child(self.input_row("主机", &editors.host, cx))
                 .child(self.input_row_w("端口", &editors.port, 120.0, cx))
                 .child(self.input_row("用户名", &editors.user, cx))
-                .child(self.input_row("密码", &editors.password, cx));
+                .child(self.password_row(&editors.password, cx));
         }
         if custom {
             form = form
@@ -299,6 +318,47 @@ impl ConnectionForm {
                 )),
         )
         .into_any_element()
+    }
+
+    /// 密码输入行：输入框右侧内嵌小眼睛，点击在密文/明文之间切换。
+    fn password_row(&self, editor: &Entity<SqlEditor>, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = self.theme;
+        let icon = if self.reveal_password {
+            "shell/eye-off.svg"
+        } else {
+            "shell/eye.svg"
+        };
+        let reveal = div()
+            .id("toggle-password-reveal")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(22.0))
+            .rounded_sm()
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.accent_soft))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.reveal_password = !this.reveal_password;
+                let revealed = this.reveal_password;
+                this.password
+                    .update(cx, |editor, cx| editor.set_masked(!revealed, cx));
+                cx.notify();
+            }))
+            .child(icons::icon(icon, 14.0, theme.muted));
+        let control = div()
+            .flex()
+            .items_center()
+            .h(px(30.0))
+            .px_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.canvas)
+            .text_color(theme.text)
+            .w(px(360.0))
+            .child(div().flex_1().min_w(px(0.0)).child(editor.clone()))
+            .child(reveal);
+        self.form_row("密码", control)
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {

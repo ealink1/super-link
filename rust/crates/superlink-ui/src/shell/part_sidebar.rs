@@ -263,6 +263,7 @@ impl SuperLinkApp {
                         .on_click(cx.listener(
                             move |this, event: &gpui::ClickEvent, _window, cx| {
                                 this.connection_actions = None;
+                                this.connection_menu_position = None;
                                 this.selected = index;
                                 this.workspace = Workspace::Sql;
                                 this.sync_selection(cx);
@@ -296,7 +297,8 @@ impl SuperLinkApp {
                         )
                         .on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                this.selected = index;
                                 this.connection_actions = if this.connection_actions == Some(index)
                                 {
                                     None
@@ -304,6 +306,11 @@ impl SuperLinkApp {
                                     Some(index)
                                 };
                                 this.connection_delete_confirm = false;
+                                let bounds = window.viewport_size();
+                                this.connection_menu_position = Some(gpui::point(
+                                    event.position.x.min((bounds.width - px(150.)).max(px(0.))),
+                                    event.position.y.min((bounds.height - px(180.)).max(px(0.))),
+                                ));
                                 cx.notify();
                             }),
                         )
@@ -335,9 +342,6 @@ impl SuperLinkApp {
                                 }),
                         ),
                 );
-                if self.connection_actions == Some(index) {
-                    tree = tree.child(self.connection_actions_panel(index, cx));
-                }
                 if expanded {
                     tree = tree.child(self.conn_subtree(index, cx));
                 }
@@ -383,13 +387,13 @@ impl SuperLinkApp {
     }
     pub(super) fn global_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        // 顶部工具栏：Fyne header 高 56，图标在上、标题 12 号
+        // 顶部工具栏：图标与文字横排，高度贴近图标行
         div()
             .flex()
             .items_center()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .h(px(HEADER_HEIGHT))
+            .gap_1()
+            .px_2()
+            .h(px(38.0))
             .w_full()
             .bg(theme.canvas)
             .border_b_1()
@@ -415,7 +419,7 @@ impl SuperLinkApp {
                 cx,
                 Self::open_groups_action,
             ))
-            .child(div().w(px(1.0)).h(px(24.0)).mx(px(6.0)).bg(theme.border))
+            .child(div().w(px(1.0)).h(px(16.0)).mx_2().bg(theme.border))
             .child(self.header_action(
                 "global-history",
                 "superlink/history.svg",
@@ -461,7 +465,7 @@ impl SuperLinkApp {
             }))
     }
 
-    /// 工具栏按钮：图标在上、12 号标题在下，最小宽度 64（对齐 Fyne headerAction）。
+    /// 工具栏按钮：图标与文字同行，紧凑横排。
     pub(super) fn header_action(
         &self,
         id: &'static str,
@@ -474,22 +478,20 @@ impl SuperLinkApp {
         div()
             .id(id)
             .flex()
-            .flex_col()
             .items_center()
-            .justify_center()
-            .min_w(px(64.0))
-            .h_full()
-            .px(px(8.0))
+            .gap_1()
+            .h(px(26.0))
+            .px_2()
             .rounded_md()
             .cursor_pointer()
             .hover(move |style| style.bg(theme.border.opacity(0.22)))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
-            .child(icons::icon(icon, HEADER_ICON, theme.text))
+            .child(icons::icon(icon, 14.0, theme.text))
             .child(
                 div()
-                    .mt(px(2.0))
-                    .text_size(px(HEADER_CAPTION))
+                    .text_size(px(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
+                    .whitespace_nowrap()
                     .child(label),
             )
     }

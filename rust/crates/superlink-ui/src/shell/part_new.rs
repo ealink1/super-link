@@ -98,6 +98,7 @@ impl SuperLinkApp {
             updates: Default::default(),
             designer: None,
             connection_actions: None,
+            connection_menu_position: None,
             connection_delete_confirm: false,
             diagnostics: Vec::new(),
             sidebar_width: settings

@@ -39,6 +39,7 @@ use superlink_drivers::TableStats;
 
 use crate::editor::SqlEditor;
 mod data_edit;
+mod db_designer;
 mod desktop;
 mod driver_ui;
 mod files;
@@ -65,18 +66,12 @@ enum Workspace {
 
 /// 标题栏高度，对齐 Fyne 原生标题栏 accessory 的 36。
 const TITLEBAR_HEIGHT: f32 = 36.0;
-/// 顶部工具栏高度，对齐 Fyne header toolbar 的 56。
-const HEADER_HEIGHT: f32 = 56.0;
 /// SQL / Shell / Note 分段宽度，Fyne 每段 56。
 const MODE_TAB_WIDTH: f32 = 56.0;
 /// 单个库最多后台预取的表结构数量，避免一次性打满连接。
 const PREFETCH_LIMIT: usize = 200;
 /// 预取过程中每处理若干张表刷新一次补全快照。
 const PREFETCH_REFRESH_EVERY: usize = 8;
-
-/// 工具栏图标与标题字号，Fyne header 图标 24、标题 12。
-const HEADER_ICON: f32 = 22.0;
-const HEADER_CAPTION: f32 = 12.0;
 
 impl Workspace {
     fn label(self) -> &'static str {
@@ -94,6 +89,8 @@ pub struct SuperLinkApp {
     diagnostics: Vec<(String, String)>,
     designer: Option<object_actions::Designer>,
     connection_actions: Option<usize>,
+    /// 连接右键菜单的弹出位置。
+    connection_menu_position: Option<gpui::Point<gpui::Pixels>>,
     connection_delete_confirm: bool,
     sidebar_width: f32,
     sidebar_drag: Option<(gpui::Pixels, f32)>,
@@ -356,6 +353,8 @@ impl Render for SuperLinkApp {
             })
             .children(self.sql_tab_menu_panel(cx))
             .children(self.table_menu_panel(cx))
+            .children(self.connection_actions_panel(cx))
+            .children(self.db_dropdown_panel(cx))
             .children(self.tab_overflow_panel(cx))
             .children(
                 (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),
