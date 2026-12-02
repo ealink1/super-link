@@ -67,7 +67,7 @@ impl Element for EditorElement {
         if self.editor.read(cx).plain {
             return wrapping::prepaint(&self.editor, bounds, window, cx);
         }
-        let (content, theme, selected, caret, marked, scroll, enabled) = {
+        let (content, theme, selected, caret, marked, scroll) = {
             let editor = self.editor.read(cx);
             (
                 editor.content.clone(),
@@ -76,7 +76,6 @@ impl Element for EditorElement {
                 editor.cursor_offset(),
                 editor.marked_range.clone(),
                 editor.scroll_line,
-                editor.enabled,
             )
         };
         let rich = self.editor.read(cx).rich_markdown;
@@ -185,25 +184,37 @@ impl Element for EditorElement {
         }
 
         let mut caret_origin = None;
-        let cursor = if selected.is_empty() && enabled && !placeholder {
+        // 空内容也要画光标，否则占位符状态下看不出输入焦点。
+        // 锚点（caret_origin）与闪烁无关：补全弹窗跟着它定位，不能一起闪。
+        let caret_visible = self.editor.read(cx).caret_visible();
+        let cursor = if selected.is_empty() {
             let line = line_of(&starts, caret);
             if line >= first && line < end {
                 let range = line_range(&content, &starts, line);
-                let shaped = &lines[line - first];
-                let x = bounds.left()
-                    + px(gutter + PAD_X - horizontal)
-                    + shaped.x_for_index(
-                        mappings[line - first]
-                            .as_ref()
-                            .map(|m| m.display_offset(caret.min(range.end) - range.start))
-                            .unwrap_or(caret.min(range.end) - range.start),
-                    );
+                // 占位符状态下没有排版过的行，按空串取宽 0 的起点。
+                let x = match lines.get(line - first) {
+                    Some(shaped) => {
+                        bounds.left()
+                            + px(gutter + PAD_X - horizontal)
+                            + shaped.x_for_index(
+                                mappings
+                                    .get(line - first)
+                                    .and_then(|m| m.as_ref())
+                                    .map(|m| m.display_offset(caret.min(range.end) - range.start))
+                                    .unwrap_or(caret.min(range.end) - range.start),
+                            )
+                    }
+                    None => bounds.left() + px(gutter + PAD_X - horizontal),
+                };
                 let top = bounds.top() + px(PAD_Y) + line_height * ((line - first) as f32);
                 caret_origin = Some(point(x, top));
-                Some(fill(
-                    Bounds::new(point(x, top), size(px(2.0), line_height)),
-                    theme.text,
-                ))
+                // 细光标：1px 宽、淡色；闪烁相位决定这一帧是否画出来。
+                caret_visible.then(|| {
+                    fill(
+                        Bounds::new(point(x, top), size(px(1.0), line_height)),
+                        theme.text.opacity(0.55),
+                    )
+                })
             } else {
                 None
             }
@@ -343,6 +354,10 @@ impl Element for EditorElement {
 
         // Completion popup: anchored under the caret and flipped above when the
         // remaining space is too small.
+        // 先清掉上一帧几何：弹窗收起后点击不应再命中旧候选。
+        self.editor.update(cx, |editor, _cx| {
+            editor.completion_popup = None;
+        });
         if !prepaint.items.is_empty()
             && let Some(origin) = prepaint.caret_origin
         {
@@ -368,6 +383,13 @@ impl Element for EditorElement {
                 y = bounds.top();
             }
             let rect = Bounds::new(point(x, y), size(width, height));
+            // 记录弹窗几何供鼠标命中测试：自绘部分没有自己的 hitbox，
+            // 点击事件都落在编辑器元素上，由它换算成行号。
+            let first_row = prepaint.selected.saturating_sub(rows.saturating_sub(1));
+            self.editor.update(cx, |editor, _cx| {
+                editor.completion_popup =
+                    Some(CompletionPopup::new(rect, row_height, first_row, rows));
+            });
             window.paint_quad(PaintQuad {
                 bounds: rect,
                 corner_radii: Corners::all(px(6.0)),
@@ -376,17 +398,18 @@ impl Element for EditorElement {
                 border_color: theme.border,
                 border_style: BorderStyle::Solid,
             });
-            let first_row = prepaint.selected.saturating_sub(rows.saturating_sub(1));
+            let hovered_row = self.editor.read(cx).popup_hover_row;
             for (offset, item) in prepaint.items.iter().enumerate().skip(first_row).take(rows) {
                 let row_top = rect.top() + px(4.0) + row_height * ((offset - first_row) as f32);
+                let row_bounds = Bounds::new(
+                    point(rect.left() + px(2.0), row_top),
+                    size(width - px(4.0), row_height),
+                );
                 if offset == prepaint.selected {
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(rect.left() + px(2.0), row_top),
-                            size(width - px(4.0), row_height),
-                        ),
-                        theme.accent_soft,
-                    ));
+                    window.paint_quad(fill(row_bounds, theme.accent_soft));
+                } else if hovered_row == Some(offset) {
+                    // 悬停行：浅灰底，弱于键盘选中行的蓝色。
+                    window.paint_quad(fill(row_bounds, theme.muted.opacity(0.14)));
                 }
                 let name_run = text_run(item.text.len(), &style, theme.text, false);
                 let name_line = window.text_system().shape_line(
@@ -420,89 +443,175 @@ impl Element for EditorElement {
 }
 
 impl Render for SqlTextEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let plain = self.plain;
+        let focused = self.focus_handle.is_focused(window);
+        // 焦点在别处时停掉计时器；重新聚焦时立刻恢复常亮。
+        if focused && !self.blink_running {
+            self.blink_running = true;
+            self.blink.reset();
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(crate::caret_blink::BLINK_INTERVAL)
+                        .await;
+                    let keep_going = this
+                        .update_in(cx, |editor, _window, cx| {
+                            if !editor.blink_running {
+                                return false;
+                            }
+                            editor.blink.toggle();
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        } else if !focused && self.blink_running {
+            self.blink_running = false;
+        }
+        let caret = self.caret_position();
         div()
-            .id("sql-text-editor")
-            .key_context("SqlTextEditor")
-            .track_focus(&self.focus_handle)
-            .tab_stop(true)
+            .id("sql-text-editor-frame")
+            .flex()
+            .flex_col()
             .size_full()
-            .bg(if self.plain {
-                theme.surface
-            } else {
-                theme.canvas
-            })
-            .text_size(px(if self.plain { 16.0 } else { 12.0 }))
-            .cursor(if self.enabled {
-                CursorStyle::IBeam
-            } else {
-                CursorStyle::Arrow
-            })
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    if !this.enabled {
-                        return;
-                    }
-                    this.focus_handle.focus(window);
-                    this.selecting = true;
-                    this.completion = None;
-                    if let Some(offset) = this.index_for_position(event.position) {
-                        this.select_by_click(offset, event.click_count, cx);
-                    }
-                    cx.notify();
-                }),
+            .child(
+                div()
+                    .id("sql-text-editor")
+                    .key_context("SqlTextEditor")
+                    .track_focus(&self.focus_handle)
+                    .tab_stop(true)
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .bg(if plain { theme.surface } else { theme.canvas })
+                    .text_size(px(if plain { 16.0 } else { 12.0 }))
+                    .cursor(if !self.enabled || self.popup_hover {
+                        CursorStyle::Arrow
+                    } else {
+                        CursorStyle::IBeam
+                    })
+                    .on_key_down(cx.listener(Self::on_key_down))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            if !this.enabled {
+                                return;
+                            }
+                            // 点在补全弹窗上：选中该行候选而不是移动光标。
+                            // 弹窗是自绘的，没有独立 hitbox，事件会冒泡到这里。
+                            if this.completion.is_some()
+                                && let Some(row) = this
+                                    .completion_popup
+                                    .and_then(|popup| popup.row_at(event.position))
+                            {
+                                if let Some(completion) = this.completion.as_mut()
+                                    && row < completion.items.len()
+                                {
+                                    completion.selected = row;
+                                }
+                                this.accept_completion(cx);
+                                this.completion_popup = None;
+                                this.focus_handle.focus(window);
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
+                            this.focus_handle.focus(window);
+                            this.selecting = true;
+                            this.completion = None;
+                            this.completion_popup = None;
+                            if let Some(offset) = this.index_for_position(event.position) {
+                                this.select_by_click(offset, event.click_count, cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                        // 弹窗上悬停显示箭头光标；状态变化才重绘，避免每个
+                        // 鼠标移动都触发一次编辑器重排。
+                        let hovered_row = this
+                            .completion_popup
+                            .and_then(|popup| popup.row_at(event.position));
+                        let hover = hovered_row.is_some();
+                        if hover != this.popup_hover || hovered_row != this.popup_hover_row {
+                            this.popup_hover = hover;
+                            this.popup_hover_row = hovered_row;
+                            cx.notify();
+                        }
+                        if this.selecting
+                            && this.enabled
+                            && let Some(offset) = this.index_for_position(event.position)
+                        {
+                            this.select_to(offset, cx);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.selecting = false;
+                            cx.notify();
+                        }),
+                    )
+                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+                        if !this.plain {
+                            let (x, y) = match event.delta {
+                                ScrollDelta::Lines(p) => (p.x * 24., p.y * 24.),
+                                ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                            };
+                            let x = if event.modifiers.shift { y } else { x };
+                            if x.abs() > 0. {
+                                this.scroll_x = (this.scroll_x - x).max(0.);
+                                this.reveal_caret = false;
+                                cx.notify();
+                                return;
+                            }
+                        }
+                        // Downward wheel movement reports a positive delta and moves
+                        // the viewport toward later lines.
+                        let lines = match event.delta {
+                            ScrollDelta::Lines(delta) => delta.y.round() as isize,
+                            ScrollDelta::Pixels(delta) => {
+                                let height = this
+                                    .last
+                                    .as_ref()
+                                    .map(|l| l.line_height)
+                                    .unwrap_or(px(16.0));
+                                (delta.y.to_f64() / height.to_f64()).round() as isize
+                            }
+                        };
+                        if lines != 0 {
+                            this.scroll_by(-lines, cx);
+                        }
+                    }))
+                    .child(EditorElement {
+                        editor: cx.entity(),
+                    }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if this.selecting
-                    && this.enabled
-                    && let Some(offset) = this.index_for_position(event.position)
-                {
-                    this.select_to(offset, cx);
-                }
+            .children((!plain).then(|| {
+                div()
+                    .id("sql-caret-position")
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_end()
+                    .h(px(20.))
+                    .pr_2()
+                    .bg(theme.canvas)
+                    .border_t_1()
+                    .border_color(theme.border.opacity(0.6))
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(SharedString::from(format!(
+                        "Line: {}  Col: {}",
+                        caret.0, caret.1
+                    )))
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    this.selecting = false;
-                    cx.notify();
-                }),
-            )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
-                if !this.plain {
-                    let (x, y) = match event.delta {
-                        ScrollDelta::Lines(p) => (p.x * 24., p.y * 24.),
-                        ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
-                    };
-                    let x = if event.modifiers.shift { y } else { x };
-                    if x.abs() > 0. {
-                        this.scroll_x = (this.scroll_x - x).max(0.);
-                        this.reveal_caret = false;
-                        cx.notify();
-                        return;
-                    }
-                }
-                // Downward wheel movement reports a positive delta and moves
-                // the viewport toward later lines.
-                let lines = match event.delta {
-                    ScrollDelta::Lines(delta) => delta.y.round() as isize,
-                    ScrollDelta::Pixels(delta) => {
-                        let height = this
-                            .last
-                            .as_ref()
-                            .map(|l| l.line_height)
-                            .unwrap_or(px(16.0));
-                        (delta.y.to_f64() / height.to_f64()).round() as isize
-                    }
-                };
-                if lines != 0 {
-                    this.scroll_by(-lines, cx);
-                }
-            }))
-            .child(EditorElement {
-                editor: cx.entity(),
-            })
     }
 }

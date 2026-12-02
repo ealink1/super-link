@@ -61,6 +61,8 @@ impl TerminalPage {
             write_queue: None,
             selection: None,
             selecting_text: false,
+            cursor_blink: crate::caret_blink::CaretBlink::new(),
+            cursor_blink_running: false,
             hosts,
             theme,
             host_list,

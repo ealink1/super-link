@@ -131,6 +131,9 @@ pub struct TerminalPage {
     write_queue: Option<SyncSender<Vec<u8>>>,
     selection: Option<((usize, usize), (usize, usize))>,
     selecting_text: bool,
+    /// 终端光标闪烁相位；有会话且聚焦时由计时器驱动。
+    cursor_blink: crate::caret_blink::CaretBlink,
+    cursor_blink_running: bool,
     settings: Arc<superlink_app::SettingsService>,
     hosts: Arc<HostService>,
     theme: Theme,
@@ -463,6 +466,35 @@ impl Render for TerminalPage {
         if self.needs_focus {
             self.focus.focus(window);
             self.needs_focus = false;
+        }
+        // 有会话且终端持有焦点时按固定节奏重绘光标；失焦或没有会话就停。
+        let cursor_focused = self.focus.is_focused(window) && self.session.is_some();
+        if cursor_focused && !self.cursor_blink_running {
+            self.cursor_blink_running = true;
+            self.cursor_blink.reset();
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(crate::caret_blink::BLINK_INTERVAL)
+                        .await;
+                    let keep_going = this
+                        .update_in(cx, |page, _window, cx| {
+                            if !page.cursor_blink_running {
+                                return false;
+                            }
+                            page.cursor_blink.toggle();
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        } else if !cursor_focused && self.cursor_blink_running {
+            self.cursor_blink_running = false;
         }
         let theme = self.theme;
         let has_terminal = self.target.is_some();

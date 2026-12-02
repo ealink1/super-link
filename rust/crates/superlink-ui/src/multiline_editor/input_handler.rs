@@ -63,6 +63,7 @@ impl EntityInputHandler for SqlTextEditor {
         if self.marked_range.is_none() {
             self.record_edit();
         }
+        self.blink.reset();
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -105,6 +106,11 @@ impl EntityInputHandler for SqlTextEditor {
                 range.start + start..range.start + end
             })
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
+        self.ensure_caret_visible();
+        self.blink.reset();
+        // 输入法合成期间也要刷新：否则合成中的字母不会出候选，
+        // 必须等到提交（再按一次空格/回车）才看得到补全列表。
+        self.refresh_completion(cx);
         cx.notify();
     }
 

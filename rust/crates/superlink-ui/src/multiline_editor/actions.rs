@@ -72,6 +72,21 @@ impl SqlTextEditor {
         }
     }
 
+    /// 1-based 行列位置，编辑器底部状态行使用。
+    pub fn caret_position(&self) -> (usize, usize) {
+        let caret = self.cursor_offset();
+        let starts = line_starts(&self.content);
+        let line = line_of(&starts, caret);
+        let start = starts.get(line).copied().unwrap_or(0);
+        let column = self.content[start..caret].chars().count() + 1;
+        (line + 1, column)
+    }
+
+    /// 光标显示与否：失焦一律隐藏，聚焦时按闪烁相位。
+    pub(super) fn caret_visible(&self) -> bool {
+        self.enabled && self.blink.visible(true)
+    }
+
     pub(crate) fn formatting_state(&self) -> formatting::FormattingState {
         formatting::state(&self.content, self.selected_range.clone(), self.enabled)
     }

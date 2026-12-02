@@ -157,7 +157,11 @@ impl Element for ScreenElement {
                 window
                     .text_system()
                     .shape_line(SharedString::from(text), font_size, &runs, None);
-            if self.focused && self.scroll_offset == 0 && screen.cursor_visible() {
+            let cursor_on = self.focused
+                && self.scroll_offset == 0
+                && screen.cursor_visible()
+                && self.page.read(cx).cursor_blink.visible(true);
+            if cursor_on {
                 let (row_index, col) = screen.cursor();
                 if row_index == row {
                     let x = shaped.x_for_index(byte_index(screen, row, col));
@@ -167,9 +171,9 @@ impl Element for ScreenElement {
                                 bounds.left() + x,
                                 bounds.top() + window.line_height() * row as f32,
                             ),
-                            size(px(8.0), window.line_height()),
+                            size(px(1.0), window.line_height()),
                         ),
-                        theme.muted,
+                        theme.muted.opacity(0.85),
                     ));
                 }
             }

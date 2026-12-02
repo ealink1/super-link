@@ -42,6 +42,9 @@ pub struct SqlEditor {
     masked: bool,
     selecting: bool,
     on_tab: Option<TabHandler>,
+    /// 光标闪烁相位；聚焦时由 background timer 驱动。
+    blink: crate::caret_blink::CaretBlink,
+    blink_running: bool,
 }
 
 impl SqlEditor {
@@ -65,6 +68,8 @@ impl SqlEditor {
             masked: false,
             selecting: false,
             on_tab: None,
+            blink: crate::caret_blink::CaretBlink::new(),
+            blink_running: false,
         }
     }
 
@@ -151,11 +156,13 @@ impl SqlEditor {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.blink.reset();
         self.selected_range = offset..offset;
         cx.notify();
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.blink.reset();
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
@@ -383,6 +390,7 @@ impl EntityInputHandler for SqlEditor {
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
+        self.blink.reset();
         self.selected_range = range.start + new_text.len()..range.start + new_text.len();
         self.marked_range.take();
         cx.notify();
@@ -619,9 +627,9 @@ impl Element for EditorElement {
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_x - offset, bounds.top()),
-                        size(px(1.5), bounds.bottom() - bounds.top()),
+                        size(px(1.0), bounds.bottom() - bounds.top()),
                     ),
-                    style.color.opacity(0.65),
+                    style.color.opacity(0.45),
                 )),
             )
         } else {
@@ -677,7 +685,8 @@ impl Element for EditorElement {
         } else if let Some(line) = prepaint.line.as_ref() {
             let _ = line.paint(bounds.origin, window.line_height(), window, cx);
         }
-        if focused && let Some(cursor) = prepaint.cursor.take() {
+        let blink_visible = self.editor.read(cx).blink.visible(focused);
+        if blink_visible && let Some(cursor) = prepaint.cursor.take() {
             window.paint_quad(cursor);
         }
         let offset = prepaint.offset;
@@ -690,7 +699,36 @@ impl Element for EditorElement {
 }
 
 impl Render for SqlEditor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 焦点在别处时停止计时器；重新聚焦立刻恢复常亮。
+        let focused = self.focus_handle.is_focused(window);
+        if focused && !self.blink_running {
+            self.blink_running = true;
+            self.blink.reset();
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(crate::caret_blink::BLINK_INTERVAL)
+                        .await;
+                    let keep_going = this
+                        .update_in(cx, |editor, _window, cx| {
+                            if !editor.blink_running {
+                                return false;
+                            }
+                            editor.blink.toggle();
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        } else if !focused && self.blink_running {
+            self.blink_running = false;
+        }
         div()
             .id(cx.entity_id().as_u64() as usize)
             .key_context("SqlEditor")

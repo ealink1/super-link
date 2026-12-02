@@ -61,6 +61,15 @@ pub struct SqlTextEditor {
     on_run: Option<RunHandler>,
     on_change: Option<ChangeHandler>,
     completion: Option<Completion>,
+    /// 上一帧补全弹窗的位置；点击用它判断是否选中了候选。
+    completion_popup: Option<CompletionPopup>,
+    /// 鼠标是否悬停在补全弹窗上；用于切换箭头光标并避免多余重绘。
+    popup_hover: bool,
+    /// 鼠标下的候选行（绝对下标）；绘制时该行显示悬停底色。
+    popup_hover_row: Option<usize>,
+    /// 光标闪烁：聚焦时由后台计时器驱动，失焦即停。
+    blink: crate::caret_blink::CaretBlink,
+    blink_running: bool,
     dialect: String,
     /// Cached metadata snapshot; empty until the object tree loads tables.
     tables: Vec<CompletionTable>,
@@ -72,6 +81,44 @@ struct Completion {
     selected: usize,
     start: usize,
     end: usize,
+}
+
+/// 上一帧补全弹窗的屏幕几何，用于把鼠标点击换算成候选项。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CompletionPopup {
+    rect: Bounds<Pixels>,
+    row_height: Pixels,
+    first_row: usize,
+    rows: usize,
+}
+
+impl CompletionPopup {
+    pub(super) fn new(
+        rect: Bounds<Pixels>,
+        row_height: Pixels,
+        first_row: usize,
+        rows: usize,
+    ) -> Self {
+        Self {
+            rect,
+            row_height,
+            first_row,
+            rows,
+        }
+    }
+
+    /// 点击落在第几行（相对可见窗口），不在弹窗内返回 None。
+    pub(super) fn row_at(&self, position: Point<Pixels>) -> Option<usize> {
+        if !self.rect.contains(&position) {
+            return None;
+        }
+        let offset = position.y - self.rect.top() - px(4.0);
+        if offset < px(0.0) {
+            return None;
+        }
+        let row = (f32::from(offset) / f32::from(self.row_height)).floor() as usize;
+        (row < self.rows).then_some(self.first_row + row)
+    }
 }
 
 /// Geometry from the last frame, reused for hit testing and IME placement.
@@ -117,6 +164,11 @@ impl SqlTextEditor {
             on_run: None,
             on_change: None,
             completion: None,
+            completion_popup: None,
+            popup_hover: false,
+            popup_hover_row: None,
+            blink: crate::caret_blink::CaretBlink::new(),
+            blink_running: false,
             dialect: "postgresql".into(),
             tables: Vec::new(),
         }
@@ -188,10 +240,19 @@ impl SqlTextEditor {
     }
 
     /// Replaces the metadata snapshot used for table and column completion.
+    ///
+    /// 背景元数据预取会周期性回调这里。若每次都清空弹窗，用户停止输入后
+    /// 补全列表会不断消失、必须再敲一个键才回来；所以只在候选真的变化时重算。
     pub fn set_tables(&mut self, tables: Vec<CompletionTable>, cx: &mut Context<Self>) {
+        if self.tables == tables {
+            return;
+        }
         self.tables = tables;
-        self.completion = None;
-        cx.notify();
+        if self.completion.is_some() {
+            self.refresh_completion(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// Recomputes the popup from the token under the caret. Metadata tables are
@@ -211,7 +272,12 @@ impl SqlTextEditor {
                     end,
                 });
             }
-            None => self.completion = None,
+            None => {
+                self.completion = None;
+                self.popup_hover = false;
+                self.popup_hover_row = None;
+                self.completion_popup = None;
+            }
         }
         cx.notify();
     }
@@ -232,14 +298,21 @@ impl SqlTextEditor {
         let Some(item) = completion.items.get(completion.selected) else {
             return false;
         };
+        // 接受补全后光标停在标识符内或边界上，立即按新位置重算：
+        // 继续输入时才不会出现「补全消失、再敲一个键才回来」。
+        self.blink.reset();
         self.content = (self.content[0..completion.start].to_owned()
             + &item.insert
             + &self.content[completion.end..])
             .into();
+        // 必须重建缓存：行起点与词法 token 还指向旧文本，
+        // 不重建会让插入的标识符渲染不出来，直到下一次按键。
+        self.rebuild();
         let caret = completion.start + item.insert.len();
         self.selected_range = caret..caret;
         self.selection_reversed = false;
         self.ensure_caret_visible();
+        self.refresh_completion(cx);
         cx.notify();
         self.emit_change(cx);
         true
@@ -247,6 +320,10 @@ impl SqlTextEditor {
 
     fn close_completion(&mut self, cx: &mut Context<Self>) {
         if self.completion.take().is_some() {
+            // 弹窗消失后光标样式要回到 IBeam，否则会卡在箭头。
+            self.popup_hover = false;
+            self.popup_hover_row = None;
+            self.completion_popup = None;
             cx.notify();
         }
     }
@@ -261,6 +338,7 @@ impl SqlTextEditor {
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.completion = None;
+        self.blink.reset();
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         self.ensure_caret_visible();
@@ -269,6 +347,7 @@ impl SqlTextEditor {
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.completion = None;
+        self.blink.reset();
         if self.selection_reversed {
             self.selected_range.start = offset;
         } else {
