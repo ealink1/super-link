@@ -37,7 +37,11 @@ mod protocols;
 mod scope_picker;
 
 const DISPLAY_ROWS: usize = 300;
-pub(crate) const COLUMN_WIDTH: f32 = 160.0;
+/// 自适应列宽上下限：窄列不至于挤成一团，宽列也不会撑爆横向滚动。
+pub(crate) const COLUMN_WIDTH_MIN: f32 = 64.0;
+pub(crate) const COLUMN_WIDTH_MAX: f32 = 420.0;
+/// 参与自适应估算的行数：只取首页开头若干行，避免大结果集逐行测量。
+pub(crate) const COLUMN_SAMPLE_ROWS: usize = 24;
 pub(crate) const ROW_NUMBER_WIDTH: f32 = 52.0;
 const HISTORY_WIDTH: f32 = 300.0;
 /// 工具栏库名按钮宽度；弹层共享同一左缘。
@@ -263,7 +267,8 @@ impl Render for QueryPage {
                     if let Some((column, origin, width)) = this.column_drag {
                         this.column_widths.insert(
                             column,
-                            (width + f32::from(event.position.x - origin)).clamp(64., 800.),
+                            (width + f32::from(event.position.x - origin))
+                                .clamp(COLUMN_WIDTH_MIN, COLUMN_WIDTH_MAX),
                         );
                         cx.notify();
                     }

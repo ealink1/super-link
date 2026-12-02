@@ -1,17 +1,63 @@
 use super::*;
 const COLUMNS: usize = 40;
+
+/// 估算一个单元格在某字体下需要多宽：按字符类别给相对宽度，
+/// 中日韩字符按 2 个西文字符计。不做真实排版，避免大结果集逐格测量。
+fn estimated_char_width(character: char) -> f32 {
+    if character.is_whitespace() {
+        0.34
+    } else if character.is_ascii() {
+        0.62
+    } else if character.is_numeric() {
+        0.6
+    } else {
+        1.0
+    }
+}
+
+/// 一列的建议宽度：表头与该列样本单元格中较宽者，夹在上下限之间。
+fn suggested_width(header: &str, values: impl Iterator<Item = String>, font_px: f32) -> f32 {
+    let mut widest = header
+        .chars()
+        .map(estimated_char_width)
+        .sum::<f32>()
+        .max(1.0);
+    for value in values {
+        let width: f32 = value.chars().take(120).map(estimated_char_width).sum();
+        widest = widest.max(width);
+    }
+    // 左右各 8px 内边距 + 给表头排序/拖动分隔条留一点余量。
+    let width = widest * font_px + 28.0;
+    width.clamp(COLUMN_WIDTH_MIN, COLUMN_WIDTH_MAX)
+}
+
 impl QueryPage {
-    fn column_width(&self, index: usize) -> f32 {
-        self.column_widths
-            .get(&index)
-            .copied()
-            .unwrap_or(COLUMN_WIDTH)
+    /// 列宽：用户拖动过就用拖动的值，否则按内容自适应并夹在上下限之间。
+    fn column_width_for(&self, result: &ResultSet, index: usize) -> f32 {
+        if let Some(width) = self.column_widths.get(&index) {
+            return *width;
+        }
+        let header = result
+            .columns
+            .get(index)
+            .map(|column| column.name.as_str())
+            .unwrap_or("");
+        let values = result
+            .rows
+            .iter()
+            .take(COLUMN_SAMPLE_ROWS)
+            .filter_map(|row| row.get(index))
+            .map(|value| cell_text(value).to_string());
+        suggested_width(header, values, 12.0)
     }
     pub(super) fn result_grid(&self, result: &ResultSet, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let start = self.column_page * COLUMNS;
         let end = (start + COLUMNS).min(result.columns.len());
-        let width = ROW_NUMBER_WIDTH + (start..end).map(|i| self.column_width(i)).sum::<f32>();
+        let width = ROW_NUMBER_WIDTH
+            + (start..end)
+                .map(|i| self.column_width_for(result, i))
+                .sum::<f32>();
         let header = div()
             .flex()
             .h(px(crate::theme::CONTROL_MIN))
@@ -24,15 +70,24 @@ impl QueryPage {
                     .w(px(ROW_NUMBER_WIDTH))
                     .flex_shrink_0()
                     .px_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .border_r_1()
+                    .border_color(theme.border)
                     .child("#"),
             )
             .children((start..end).map(|index| {
-                let width = self.column_width(index);
+                let width = self.column_width_for(result, index);
                 div()
+                    .relative()
                     .flex()
                     .flex_shrink_0()
                     .w(px(width))
+                    .h_full()
                     .items_center()
+                    .border_r_1()
+                    .border_color(theme.border)
                     .child(
                         div()
                             .flex_1()
@@ -42,9 +97,13 @@ impl QueryPage {
                             .font_weight(FontWeight::BOLD)
                             .child(result.columns[index].name.clone()),
                     )
+                    // 右缘拖动区：与单元格竖线重合，悬停时高亮。
                     .child(
                         div()
                             .id(("column-divider", index))
+                            .absolute()
+                            .right(px(-2.5))
+                            .top(px(0.))
                             .w(px(5.))
                             .h_full()
                             .cursor(gpui::CursorStyle::ResizeLeftRight)
@@ -77,6 +136,8 @@ impl QueryPage {
                             .w(px(ROW_NUMBER_WIDTH))
                             .flex_shrink_0()
                             .px_2()
+                            .border_r_1()
+                            .border_color(theme.border.opacity(0.55))
                             .text_color(theme.muted)
                             .child((row + 1).to_string()),
                     )
@@ -85,9 +146,11 @@ impl QueryPage {
                         div()
                             .id(SharedString::from(format!("result-cell-{row}-{column}")))
                             .flex_shrink_0()
-                            .w(px(self.column_width(column)))
+                            .w(px(self.column_width_for(result, column)))
                             .h_full()
                             .px_2()
+                            .border_r_1()
+                            .border_color(theme.border.opacity(0.55))
                             .overflow_hidden()
                             .cursor_pointer()
                             .text_color(if value.is_null() {
@@ -233,5 +296,37 @@ impl QueryPage {
             );
         }
         panel.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::{COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, suggested_width};
+
+    fn width_of(header: &str, values: &[&str]) -> f32 {
+        suggested_width(header, values.iter().map(|v| v.to_string()), 12.0)
+    }
+
+    #[test]
+    fn narrow_values_get_the_minimum_width() {
+        assert_eq!(width_of("id", &["7", "12", "9"]), COLUMN_WIDTH_MIN);
+    }
+
+    #[test]
+    fn long_values_widen_the_column_but_stay_capped() {
+        let text = "x".repeat(500);
+        let width = width_of("code", &[text.as_str()]);
+        assert!(width > COLUMN_WIDTH_MIN);
+        assert_eq!(width, COLUMN_WIDTH_MAX);
+    }
+
+    #[test]
+    fn wide_headers_are_measured_too() {
+        assert!(width_of("registered_at_with_a_long_name", &["2026-09-11"]) > COLUMN_WIDTH_MIN);
+    }
+
+    #[test]
+    fn cjk_characters_count_about_twice_as_wide_as_ascii() {
+        assert!(width_of("名称", &["中文中文中文"]) > width_of("name", &["abcdefgh"]));
     }
 }
