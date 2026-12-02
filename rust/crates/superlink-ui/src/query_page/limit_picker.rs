@@ -11,6 +11,9 @@ impl QueryPage {
     pub(super) fn toggle_limit(&mut self, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
         self.limit_open = !self.limit_open;
         if self.limit_open {
+            self.profiles_open = false;
+            self.scope_open = false;
+            self.run_menu_open = false;
             // 以按钮实际绘制区域定位，弹层左缘与按钮对齐、贴按钮下缘。
             let bounds = *self.limit_bounds.borrow();
             let position = event.position();

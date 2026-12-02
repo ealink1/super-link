@@ -41,9 +41,9 @@ pub(crate) const COLUMN_WIDTH: f32 = 160.0;
 pub(crate) const ROW_NUMBER_WIDTH: f32 = 52.0;
 const HISTORY_WIDTH: f32 = 300.0;
 /// 工具栏库名按钮宽度；弹层共享同一左缘。
-pub(crate) const SCOPE_BUTTON_WIDTH: f32 = 180.0;
+pub(crate) const SCOPE_BUTTON_WIDTH: f32 = 150.0;
 /// 工具栏连接按钮定宽：图标 + 名称 + 箭头，长名称省略号截断。
-pub(crate) const PROFILE_PILL_WIDTH: f32 = 160.0;
+pub(crate) const PROFILE_PILL_WIDTH: f32 = 150.0;
 const SAVED_WIDTH: f32 = 320.0;
 
 struct QueryTab {
@@ -128,6 +128,12 @@ pub struct QueryPage {
     scope_options: Vec<String>,
     /// 候选列表的键盘光标位置。
     scope_cursor: usize,
+    /// 运行按钮下拉菜单：是否展开、锚点与按钮区域。
+    run_menu_open: bool,
+    run_anchor: gpui::Point<gpui::Pixels>,
+    run_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 结果区是否收起（标签栏保留，内容隐藏）。
+    result_collapsed: bool,
     scope: String,
     schema: String,
     editor_height: f32,
@@ -202,6 +208,14 @@ pub(crate) fn cell_text(value: &Value) -> SharedString {
 }
 
 impl QueryPage {
+    /// 只有执行过查询才展示结果区；之前编辑区独占剩余高度。
+    pub(super) fn has_result_output(&self) -> bool {
+        self.last_sql.is_some()
+            || self.result.is_some()
+            || !self.other_results.is_empty()
+            || self.error.is_some()
+    }
+
     pub(crate) fn draft_service(&self) -> Arc<DraftService> {
         self.drafts.clone()
     }
@@ -283,6 +297,7 @@ impl Render for QueryPage {
                     .flex_1()
                     .child(self.toolbar(cx))
                     .child(self.limit_picker_panel(cx))
+                    .child(self.run_menu(cx))
                     .children(self.profiles_open.then(|| self.profile_options(cx)))
                     .children(self.protocol_controls(cx))
                     // The confirmation replaces the notice: two stacked amber bars are noise.
@@ -304,7 +319,7 @@ impl Render for QueryPage {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .child(self.editor_panel())
-                                    .child(
+                                    .children(self.has_result_output().then(|| {
                                         div()
                                             .id("query-divider")
                                             .h(px(8.0))
@@ -322,10 +337,11 @@ impl Render for QueryPage {
                                                         cx.notify();
                                                     },
                                                 ),
-                                            ),
-                                    )
-                                    .child(self.status_row())
-                                    .child(self.result_panel(cx)),
+                                            )
+                                    }))
+                                    .children(
+                                        self.has_result_output().then(|| self.result_panel(cx)),
+                                    ),
                             )
                             .children(self.history_open.then(|| self.history_panel(cx)))
                             .children(self.saved_open.then(|| self.saved_panel(cx))),

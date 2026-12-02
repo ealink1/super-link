@@ -1,5 +1,10 @@
 use super::*;
 
+/// 扁平工具条的尺寸：与参考图中的紧凑下拉一致。
+const BAR_HEIGHT: f32 = 40.0;
+const CHIP_HEIGHT: f32 = 26.0;
+const ICON_BUTTON: f32 = 26.0;
+
 impl QueryPage {
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
@@ -18,335 +23,504 @@ impl QueryPage {
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(6.0))
             .px_3()
-            .h(px(42.0))
-            .bg(theme.surface)
-            .border_b_1()
-            .border_color(theme.border)
+            .h(px(BAR_HEIGHT))
+            .flex_shrink_0()
+            .bg(theme.canvas)
             // 连接下拉
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .on_children_prepainted({
-                        let slot = self.profile_bounds.clone();
-                        move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                *slot.borrow_mut() = Some(*bounds);
-                            }
-                        }
-                    })
-                    .child(
-                        div()
-                            .id("profile-pill")
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .w(px(PROFILE_PILL_WIDTH))
-                            .flex_shrink_0()
-                            .px_2()
-                            .h(px(crate::theme::CONTROL_MIN))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if self.profiles_open {
-                                theme.accent
-                            } else {
-                                theme.border
-                            })
-                            .bg(theme.surface)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                                this.toggle_profiles(event, cx);
-                            }))
-                            .child(icons::icon(
-                                icons::datasource_icon(profile_kind.as_str()),
-                                14.0,
-                                theme.muted,
-                            ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
-                                    .text_color(theme.text)
-                                    .child(SharedString::from(crate::text::shorten(
-                                        &profile_label,
-                                        18,
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
-                                    .text_color(theme.muted)
-                                    .child("▾"),
-                            ),
-                    ),
-            )
-            // 编辑当前连接
-            .children(self.profile.is_some().then(|| {
-                div()
-                    .id("edit-connection")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(30.0))
-                    .h(px(crate::theme::CONTROL_MIN))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .on_click(
-                        cx.listener(|this, _event, window, cx| {
-                            this.open_edit_connection(window, cx)
-                        }),
-                    )
-                    .child(icons::icon("superlink/pencil.svg", 14.0, theme.muted))
-            }))
+            .child(self.chip_bounds_wrapper(
+                self.profile_bounds.clone(),
+                self.connection_chip(&profile_label, &profile_kind, cx),
+            ))
             // 数据库 / Namespace：输入框兼作搜索框，候选弹层宽度与输入框一致。
-            .child(
-                div()
-                    .relative()
-                    .w(px(SCOPE_BUTTON_WIDTH))
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .on_children_prepainted({
-                                let slot = self.scope_input_bounds.clone();
-                                move |bounds, _, _| {
-                                    if let Some(bounds) = bounds.first() {
-                                        *slot.borrow_mut() = Some(*bounds);
-                                    }
-                                }
-                            })
-                            .w_full()
-                            .h(px(crate::theme::CONTROL_MIN))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if self.scope_open {
-                                theme.accent
-                            } else {
-                                theme.border
-                            })
-                            .bg(theme.surface)
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .text_color(theme.text)
-                            .child(
-                                div()
-                                    .id("query-scope-field")
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .h_full()
-                                    .flex()
-                                    .items_center()
-                                    .cursor(gpui::CursorStyle::IBeam)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.focus_scope_editor(window, cx);
-                                        }),
-                                    )
-                                    .child(self.scope_search.clone()),
-                            )
-                            .child(
-                                div()
-                                    .id("query-scope-toggle")
-                                    .flex_shrink_0()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        |this, _event: &gpui::ClickEvent, window, cx| {
-                                            this.toggle_scope(window, cx);
-                                        },
-                                    ))
-                                    .child(icons::icon(
-                                        "shell/chevron-down.svg",
-                                        12.0,
-                                        theme.muted,
-                                    )),
-                            ),
-                    )
-                    .children(self.scope_picker(cx)),
-            )
+            .child(self.scope_chip(cx))
             // 行数上限（下拉选择）
             .child(
-                div()
-                    .flex_shrink_0()
-                    .on_children_prepainted({
-                        let slot = self.limit_bounds.clone();
-                        move |bounds, _, _| {
-                            if let Some(bounds) = bounds.first() {
-                                *slot.borrow_mut() = Some(*bounds);
-                            }
-                        }
-                    })
-                    .child(
-                        div()
-                            .id("limit-pill")
-                            .w(px(limit_picker::LIMIT_PILL_WIDTH))
-                            .px_2()
-                            .h(px(crate::theme::CONTROL_MIN))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if self.limit_open {
-                                theme.accent
-                            } else {
-                                theme.border
-                            })
-                            .bg(theme.surface)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                                this.toggle_limit(event, cx);
-                            }))
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .text_color(theme.muted)
-                            .child(SharedString::from(format!("{limit}")))
-                            .child(icons::icon("shell/chevron-down.svg", 12.0, theme.muted)),
-                    ),
-            )
-            .children(self.running.then(|| {
-                div()
-                    .id("stop-query")
-                    .cursor_pointer()
-                    .px_2()
-                    .text_color(theme.danger)
-                    .on_click(cx.listener(|this, _, _, cx| this.stop_query(cx)))
-                    .child("停止")
-            }))
-            // 运行：蓝色圆形按钮
-            .child(
-                div()
-                    .id("run-query")
-                    .size(px(crate::theme::CONTROL_MIN))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(if self.running {
-                        theme.border
-                    } else {
-                        theme.accent
-                    })
-                    .on_click(cx.listener(|this, _event, _window, cx| this.run(cx)))
-                    .child(icons::icon("superlink/send.svg", 14.0, theme.surface)),
-            )
-            // 保存：圆形图标按钮
-            .child(
-                div()
-                    .id("save-query")
-                    .size(px(crate::theme::CONTROL_MIN))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.button)
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.save_active(cx);
-                        this.status = "已保存到草稿".into();
-                        cx.notify();
-                    }))
-                    .child(icons::icon("shell/save.svg", 14.0, theme.muted)),
-            )
-            // 导出 CSV：圆形图标按钮
-            .child(
-                div()
-                    .id("export-csv")
-                    .size(px(crate::theme::CONTROL_MIN))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.button)
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .on_click(cx.listener(|this, _event, _window, cx| this.export_result_csv(cx)))
-                    .child(icons::icon("superlink/copy.svg", 14.0, theme.muted)),
-            )
-            // 执行历史：圆形图标按钮
-            .child(
-                div()
-                    .id("history")
-                    .size(px(crate::theme::CONTROL_MIN))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(if self.history_open {
-                        theme.accent_soft
-                    } else {
-                        theme.button
-                    })
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .on_click(cx.listener(|this, _event, _window, cx| this.toggle_history(cx)))
-                    .child(icons::icon(
-                        "superlink/history.svg",
-                        14.0,
-                        if self.history_open {
-                            theme.accent
+                self.chip_bounds_wrapper(
+                    self.limit_bounds.clone(),
+                    div()
+                        .id("limit-pill")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .w(px(limit_picker::LIMIT_PILL_WIDTH - 16.0))
+                        .px_2()
+                        .h(px(CHIP_HEIGHT))
+                        .rounded_md()
+                        .bg(if self.limit_open {
+                            theme.accent_soft
                         } else {
-                            theme.muted
-                        },
-                    )),
+                            theme.muted.opacity(0.10)
+                        })
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(theme.muted.opacity(0.18)))
+                        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                            this.toggle_limit(event, cx);
+                        }))
+                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_color(theme.text)
+                        .child(SharedString::from(format!("{limit}")))
+                        .child(icons::icon(
+                            "superlink/chevron-up-down.svg",
+                            11.0,
+                            theme.muted,
+                        )),
+                ),
             )
+            .child(div().w(px(2.0)))
+            // 运行：图标 + 文字，右侧小箭头展开执行方式。
+            .child(self.run_split(cx))
+            // 停止：仅在执行中可用。
+            .child(self.icon_action(
+                "stop-query",
+                "superlink/stop.svg",
+                self.running,
+                if self.running {
+                    theme.danger
+                } else {
+                    theme.muted.opacity(0.45)
+                },
+                cx,
+                |this, _, cx| this.stop_query(cx),
+            ))
+            .children(self.profile.is_some().then(|| {
+                self.icon_action(
+                    "edit-connection",
+                    "superlink/pencil.svg",
+                    false,
+                    theme.muted,
+                    cx,
+                    |this, window, cx| this.open_edit_connection(window, cx),
+                )
+            }))
+            .child(self.icon_action(
+                "save-query",
+                "shell/save.svg",
+                false,
+                theme.muted,
+                cx,
+                |this, _, cx| {
+                    this.save_active(cx);
+                    this.status = "已保存到草稿".into();
+                    cx.notify();
+                },
+            ))
+            .child(self.icon_action(
+                "export-csv",
+                "superlink/export.svg",
+                false,
+                theme.muted,
+                cx,
+                |this, _, cx| this.export_result_csv(cx),
+            ))
+            .child(self.icon_action(
+                "history",
+                "superlink/history.svg",
+                self.history_open,
+                if self.history_open {
+                    theme.accent
+                } else {
+                    theme.muted
+                },
+                cx,
+                |this, _, cx| this.toggle_history(cx),
+            ))
             .child(div().flex_1())
             .child(
                 div()
+                    .max_w(px(320.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .text_size(px(crate::theme::TEXT_SIZE))
                     .text_color(theme.muted)
                     .child(self.status.clone()),
             )
     }
 
-    /// 编辑器与结果区之间的状态行（对齐 Fyne 时期的位置）。
-    pub(super) fn status_row(&self) -> impl IntoElement {
+    /// 记录控件上一帧的区域，供锚定弹层定位。
+    fn chip_bounds_wrapper(
+        &self,
+        slot: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        content: impl IntoElement,
+    ) -> AnyElement {
+        div()
+            .flex_shrink_0()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(bounds) = bounds.first() {
+                    *slot.borrow_mut() = Some(*bounds);
+                }
+            })
+            .child(content)
+            .into_any_element()
+    }
+
+    fn connection_chip(&self, label: &str, kind: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let limit = self.settings.row_limit().max(100);
-        let text = if self.status.is_empty() {
-            SharedString::from(format!("就绪 · 本次最多 {limit} 行"))
+        div()
+            .id("profile-pill")
+            .flex()
+            .items_center()
+            .gap_1()
+            .w(px(PROFILE_PILL_WIDTH))
+            .flex_shrink_0()
+            .px_2()
+            .h(px(CHIP_HEIGHT))
+            .rounded_md()
+            .bg(if self.profiles_open {
+                theme.accent_soft
+            } else {
+                theme.muted.opacity(0.10)
+            })
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.muted.opacity(0.18)))
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                this.toggle_profiles(event, cx);
+            }))
+            .child(icons::icon(icons::datasource_icon(kind), 14.0, theme.muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_color(theme.text)
+                    .child(SharedString::from(crate::text::shorten(label, 18))),
+            )
+            .child(icons::icon(
+                "superlink/chevron-up-down.svg",
+                11.0,
+                theme.muted,
+            ))
+    }
+
+    /// 数据库 / Namespace：扁平输入框 + 候选弹层。
+    fn scope_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        div()
+            .relative()
+            .w(px(SCOPE_BUTTON_WIDTH))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .on_children_prepainted({
+                        let slot = self.scope_input_bounds.clone();
+                        move |bounds, _, _| {
+                            if let Some(bounds) = bounds.first() {
+                                *slot.borrow_mut() = Some(*bounds);
+                            }
+                        }
+                    })
+                    .w_full()
+                    .h(px(CHIP_HEIGHT))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded_md()
+                    .bg(if self.scope_open {
+                        theme.accent_soft
+                    } else {
+                        theme.muted.opacity(0.10)
+                    })
+                    .hover(move |style| style.bg(theme.muted.opacity(0.18)))
+                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_color(theme.text)
+                    .child(icons::icon("superlink/database.svg", 13.0, theme.muted))
+                    .child(
+                        div()
+                            .id("query-scope-field")
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .cursor(gpui::CursorStyle::IBeam)
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.focus_scope_editor(window, cx);
+                                }),
+                            )
+                            .child(self.scope_search.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("query-scope-toggle")
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _event: &gpui::ClickEvent, window, cx| {
+                                this.toggle_scope(window, cx);
+                            }))
+                            .child(icons::icon("shell/chevron-down.svg", 12.0, theme.muted)),
+                    ),
+            )
+            .children(self.scope_picker(cx))
+            .into_any_element()
+    }
+
+    /// 运行按钮与执行方式菜单。
+    fn run_split(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let glyph = if self.running {
+            theme.muted
         } else {
-            self.status.clone()
+            theme.accent
         };
         div()
-            .px_3()
-            .py_1()
-            .text_size(px(crate::theme::TEXT_SIZE))
-            .text_color(theme.muted)
-            .bg(theme.surface)
-            .border_t_1()
-            .border_color(theme.border)
-            .child(text)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .rounded_md()
+            .bg(if self.run_menu_open {
+                theme.accent_soft
+            } else {
+                theme.muted.opacity(0.10)
+            })
+            .on_children_prepainted({
+                let slot = self.run_bounds.clone();
+                move |bounds, _, _| {
+                    if let Some(bounds) = bounds.first() {
+                        *slot.borrow_mut() = Some(*bounds);
+                    }
+                }
+            })
+            .child(
+                div()
+                    .id("run-query")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_2()
+                    .pr_1()
+                    .h(px(CHIP_HEIGHT))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.muted.opacity(0.16)))
+                    .on_click(cx.listener(|this, _event, _window, cx| this.run(cx)))
+                    .child(icons::icon("superlink/play.svg", 13.0, glyph))
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_color(theme.text)
+                            .child("运行"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("run-menu-toggle")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(18.0))
+                    .h(px(CHIP_HEIGHT))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(theme.muted.opacity(0.16)))
+                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                        this.toggle_run_menu(event, cx);
+                    }))
+                    .child(icons::icon("shell/chevron-down.svg", 11.0, theme.muted)),
+            )
+            .into_any_element()
     }
-    pub(super) fn editor_panel(&self) -> impl IntoElement {
+
+    fn icon_action(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        active: bool,
+        tint: gpui::Hsla,
+        cx: &mut Context<Self>,
+        handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
         let theme = self.theme;
         div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(ICON_BUTTON))
+            .flex_shrink_0()
+            .rounded_md()
+            .when(active, |style| style.bg(theme.accent_soft))
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.muted.opacity(0.16)))
+            .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
+            .child(icons::icon(icon, 15.0, tint))
+            .into_any_element()
+    }
+}
+
+impl QueryPage {
+    /// 运行按钮下拉：切换执行方式（运行 / 只执行选中语句）。
+    pub(super) fn toggle_run_menu(&mut self, event: &gpui::ClickEvent, cx: &mut Context<Self>) {
+        self.run_menu_open = !self.run_menu_open;
+        if self.run_menu_open {
+            self.profiles_open = false;
+            self.scope_open = false;
+            self.limit_open = false;
+            let bounds = *self.run_bounds.borrow();
+            let position = event.position();
+            self.run_anchor = match bounds {
+                Some(bounds) => gpui::point(
+                    bounds.origin.x,
+                    bounds.origin.y + bounds.size.height + px(4.0),
+                ),
+                None => gpui::point(position.x, position.y + px(16.0)),
+            };
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.run_menu_open {
+            return div().into_any_element();
+        }
+        let theme = self.theme;
+        gpui::deferred(
+            gpui::anchored().position(self.run_anchor).child(
+                div()
+                    .id("query-run-menu")
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .w(px(180.0))
+                    .p_1()
+                    .bg(theme.surface)
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_md()
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.run_menu_open = false;
+                        cx.notify();
+                    }))
+                    .child(self.run_menu_item("运行全部语句", cx))
+                    .child(self.run_menu_item("运行选中文本", cx))
+                    .child(self.run_menu_item("仅生成 SQL 预览", cx)),
+            ),
+        )
+        .with_priority(2)
+        .into_any_element()
+    }
+
+    fn run_menu_item(&self, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        div()
+            .id(SharedString::from(format!("run-menu-{label}")))
+            .h(px(28.0))
+            .flex_shrink_0()
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_sm()
+            .text_size(px(crate::theme::TEXT_SIZE))
+            .text_color(theme.text)
+            .cursor_pointer()
+            .hover(move |row| row.bg(theme.hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.run_menu_open = false;
+                this.run(cx);
+            }))
+            .child(label)
+            .into_any_element()
+    }
+}
+
+impl QueryPage {
+    pub(super) fn editor_panel(&self) -> AnyElement {
+        let theme = self.theme;
+        let mut panel = div()
             .flex()
             .flex_col()
-            .px_3()
-            .py_2()
-            .gap_1()
-            .h(px(self.editor_height))
+            .flex_shrink_0()
+            .bg(theme.canvas)
             .border_b_1()
             .border_color(theme.border)
-            .text_color(theme.text)
-            .child(self.editor.clone())
+            .text_color(theme.text);
+        if self.has_result_output() {
+            panel = panel.h(px(self.editor_height));
+        } else {
+            panel = panel.flex_1().min_h(px(120.0)).border_b(px(0.0));
+        }
+        panel.child(self.editor.clone()).into_any_element()
+    }
+
+    /// 结果区标签栏：居中的分段控件，收起按钮在右侧。
+    pub(super) fn result_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let tabs = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(ResultTab::ALL.iter().map(|tab| {
+                let active = *tab == self.result_tab;
+                div()
+                    .id(SharedString::from(format!("result-tab-{:?}", tab)))
+                    .px_3()
+                    .py(px(3.0))
+                    .rounded_md()
+                    .text_size(px(12.))
+                    .text_color(if active { gpui::white() } else { theme.muted })
+                    .when(active, |style| style.bg(theme.accent))
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        if active {
+                            style
+                        } else {
+                            style.bg(theme.muted.opacity(0.12)).text_color(theme.text)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.result_tab = *tab;
+                        this.result_collapsed = false;
+                        cx.notify();
+                    }))
+                    .child(tab.label())
+            }))
+            .into_any_element();
+        div()
+            .flex()
+            .items_center()
+            .h(px(34.0))
+            .flex_shrink_0()
+            .px_3()
+            .border_t_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.surface)
+            .child(div().flex_1())
+            .child(tabs)
+            .child(
+                div().flex_1().flex().justify_end().child(
+                    div()
+                        .id("toggle-result-collapse")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(22.0))
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(theme.muted.opacity(0.14)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.result_collapsed = !this.result_collapsed;
+                            cx.notify();
+                        }))
+                        .child(icons::icon(
+                            if self.result_collapsed {
+                                "shell/chevron-down.svg"
+                            } else {
+                                "shell/chevron-up.svg"
+                            },
+                            13.0,
+                            theme.muted,
+                        )),
+                ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn result_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -357,42 +531,11 @@ impl QueryPage {
             .flex_1()
             .min_h(px(0.0))
             .bg(theme.surface)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .h(px(32.0))
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .children(ResultTab::ALL.iter().map(|tab| {
-                        let active = *tab == self.result_tab;
-                        div()
-                            .id(SharedString::from(format!("result-tab-{:?}", tab)))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .text_color(if active { theme.success } else { theme.muted })
-                            .font_weight(if active {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .bg(if active {
-                                theme.success_soft
-                            } else {
-                                theme.surface
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _event, _window, cx| {
-                                this.result_tab = *tab;
-                                cx.notify();
-                            }))
-                            .child(tab.label())
-                    })),
-            );
+            .child(self.result_tab_bar(cx));
+        // 收起时只留标签栏的高度，让编辑器占满剩余空间。
+        if self.result_collapsed {
+            return panel.flex_none().into_any_element();
+        }
 
         let content: AnyElement = match self.result_tab {
             ResultTab::Log => {

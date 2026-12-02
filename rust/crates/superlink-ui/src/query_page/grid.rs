@@ -15,9 +15,10 @@ impl QueryPage {
         let header = div()
             .flex()
             .h(px(crate::theme::CONTROL_MIN))
-            .bg(theme.canvas)
+            .bg(theme.button)
             .border_b_1()
             .border_color(theme.border)
+            .text_color(theme.muted)
             .child(
                 div()
                     .w(px(ROW_NUMBER_WIDTH))
@@ -66,13 +67,11 @@ impl QueryPage {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(26.))
+                    .h(px(28.))
                     .flex_shrink_0()
-                    .bg(if row % 2 == 0 {
-                        theme.surface
-                    } else {
-                        theme.canvas
-                    })
+                    .border_b_1()
+                    .border_color(theme.border.opacity(0.55))
+                    .bg(theme.surface)
                     .child(
                         div()
                             .w(px(ROW_NUMBER_WIDTH))

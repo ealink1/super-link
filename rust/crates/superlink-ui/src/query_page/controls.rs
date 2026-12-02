@@ -7,6 +7,7 @@ impl QueryPage {
         if self.profiles_open {
             self.scope_open = false;
             self.limit_open = false;
+            self.run_menu_open = false;
             let bounds = *self.profile_bounds.borrow();
             let position = event.position();
             self.profiles_anchor = match bounds {

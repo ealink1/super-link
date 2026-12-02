@@ -74,6 +74,8 @@ impl QueryPage {
             return;
         }
         self.profiles_open = false;
+        self.limit_open = false;
+        self.run_menu_open = false;
         self.scope_open = true;
         self.scope_cursor = cursor_for(&self.scope_options, &self.scope);
         self.scope_search.update(cx, |editor, cx| {

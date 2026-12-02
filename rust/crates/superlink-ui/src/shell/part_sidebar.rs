@@ -458,8 +458,9 @@ impl SuperLinkApp {
             .child(line)
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.notice = None;
-                // 设置中心是覆盖层，优先级高于工作区内容；不关掉会让人以为标签没生效。
-                this.settings_open = false;
+                // 设置 / 分组 / 设计器都是覆盖层，优先级高于工作区内容；
+                // 不关掉会让人以为标签没生效。
+                this.leave_overlays();
                 this.workspace = workspace;
                 cx.notify();
             }))
@@ -519,8 +520,21 @@ impl SuperLinkApp {
             .child(icons::icon(icon, 16.0, theme.muted))
     }
 
+    /// 退出所有覆盖层（设置、分组、设计器），让下一次点击能回到主工作区。
+    ///
+    /// 这些覆盖层在渲染时优先于工作区内容；只是切换 `workspace` 字段看不出变化，
+    /// 会让人以为工具栏按钮没生效。
+    fn leave_overlays(&mut self) {
+        self.groups_open = false;
+        self.group_rename = None;
+        self.settings_open = false;
+        self.designer = None;
+    }
+
     pub(super) fn new_query_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
+        // 先摘掉覆盖层：若切换因未保存的变更被拒绝，也不能把用户留在旧页面上。
+        self.leave_overlays();
         if !self.park_workbench(cx) {
             return;
         }
@@ -532,6 +546,7 @@ impl SuperLinkApp {
 
     pub(super) fn new_connection_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
+        self.leave_overlays();
         self.workspace = Workspace::Sql;
         self.query_page
             .update(cx, |page, cx| page.open_connection_form(window, cx));
@@ -539,11 +554,13 @@ impl SuperLinkApp {
     }
 
     pub(super) fn open_groups_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_overlays();
         self.open_groups(cx);
     }
 
     pub(super) fn history_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
+        self.leave_overlays();
         self.workspace = Workspace::Sql;
         self.query_page
             .update(cx, |page, cx| page.toggle_history(cx));
@@ -552,6 +569,7 @@ impl SuperLinkApp {
 
     pub(super) fn open_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
+        self.leave_overlays();
         self.settings_open = true;
         let task = cx
             .background_executor()
