@@ -93,8 +93,11 @@ jobs:
             goarch: arm64
     runs-on: ${{ matrix.runner }}
     env:
-      CARGO_BUILD_JOBS: 2
+      # 四平台并行构建，每个 runner 用满核数；此前限制为 2 让矩阵最慢项
+      # 从约 25 分钟涨到 54 分钟。
       PYTHONUTF8: '1'
+      # 依赖或工具链升级后改这个值，让所有平台重新建一份 target 缓存。
+      CACHE_EPOCH: '2026-12'
       SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
       SUPERLINK_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -105,13 +108,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # key 里不放 Cargo.lock 的哈希：版本号一改锁文件就变，缓存整体失配，
+      # 四平台全部从零编译（实测最慢项从约 25 分钟涨到 54 分钟）。
+      # Actions 缓存不可变，因此用固定 key 保留首份 target，由 cargo 自身的
+      # fingerprint 做增量更新；依赖升级时用 CACHE_EPOCH 手动换代。
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ env.CACHE_EPOCH }}
           restore-keys: release-${{ matrix.goos }}-${{ matrix.goarch }}-
       # `pulsar` 驱动在构建时用 prost-build 编译 .proto，需要 protoc。
       # Windows 不用 choco：社区源经常 503，直接从官方 release 解压。
@@ -201,7 +208,9 @@ jobs:
           SUPERLINK_RELEASE_PRIVATE_KEY: ${{ secrets.SUPERLINK_RELEASE_PRIVATE_KEY }}
           SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
         run: |
-          cargo run --locked --release --manifest-path rust/Cargo.toml -p superlink-tools -- \
+          # 签名只需能跑通，不必承担 release profile 的 LTO 与完全优化，
+          # 与四平台构建串行执行的这一步用 debug 构建省掉几分钟。
+          cargo run --locked --manifest-path rust/Cargo.toml -p superlink-tools -- \
             sign --assets-dir dist --version "${{ needs.prepare.outputs.version }}" --channel stable
       - name: Render release notes
         env:
