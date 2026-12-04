@@ -39,6 +39,7 @@ use superlink_drivers::TableStats;
 
 use crate::editor::SqlEditor;
 mod data_edit;
+mod database_menu;
 mod db_designer;
 mod desktop;
 mod driver_ui;
@@ -136,6 +137,8 @@ pub struct SuperLinkApp {
     last_object_scope: Option<(usize, String)>,
     sql_tab_menu: Option<tab_menu::TabMenu>,
     table_menu: Option<table_menu::TableMenu>,
+    /// 库节点右键菜单：目标连接与库名，弹出位置。
+    database_menu: Option<DatabaseMenu>,
     tab_overflow_position: Option<gpui::Point<gpui::Pixels>>,
     workbench: Option<crate::workbench::Workbench>,
     parked_workbenches: Vec<crate::workbench::Workbench>,
@@ -154,6 +157,13 @@ pub struct SuperLinkApp {
     resolved_dark: bool,
     notice: Option<SharedString>,
     error: Option<SharedString>,
+}
+
+/// 库节点右键菜单的目标与位置。
+pub(super) struct DatabaseMenu {
+    conn: usize,
+    database: String,
+    position: gpui::Point<gpui::Pixels>,
 }
 
 /// Tables whose structure is not cached yet, capped at "limit".
@@ -353,6 +363,7 @@ impl Render for SuperLinkApp {
             })
             .children(self.sql_tab_menu_panel(cx))
             .children(self.table_menu_panel(cx))
+            .children(self.database_menu_panel(cx))
             .children(self.connection_actions_panel(cx))
             .children(self.db_dropdown_panel(cx))
             .children(self.tab_overflow_panel(cx))

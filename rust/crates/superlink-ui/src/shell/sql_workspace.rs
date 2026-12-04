@@ -267,6 +267,13 @@ impl SuperLinkApp {
                 self.fetch_workbench_data(cx);
             }
         }
+        // 切到表标签时侧栏高亮跟随该表所属连接。
+        if let Some(conn) = self.workbench.as_ref().map(|b| b.conn)
+            && self.selected != conn
+        {
+            self.selected = conn;
+            self.sync_selection(cx);
+        }
         cx.notify();
     }
 

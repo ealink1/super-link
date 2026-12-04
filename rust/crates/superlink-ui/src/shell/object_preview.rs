@@ -50,7 +50,13 @@ impl SuperLinkApp {
         self.object_preview = Some((conn, database.clone()));
         self.object_search
             .update(cx, |editor, cx| editor.set_text("", cx));
-        self.selected = conn;
+        // 点库节点同时切换当前连接：否则查询页仍停在上一个连接，
+        // 侧栏高亮与右侧内容对不上。
+        if self.selected != conn {
+            self.selected = conn;
+            self.sync_selection(cx);
+            self.sync_catalog(cx);
+        }
         if let std::collections::hash_map::Entry::Vacant(entry) =
             self.db_tables.entry((conn, database.clone()))
         {
@@ -338,13 +344,14 @@ impl SuperLinkApp {
             .flex_shrink_0()
             .border_b_1()
             .border_color(theme.border.opacity(0.4))
+            // 悬停用浅绿底，与侧栏选中/对象树一致；原来的灰底几乎看不见。
             .bg(if striped {
                 theme.canvas.opacity(0.6)
             } else {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            .hover(move |style| style.bg(theme.border.opacity(0.22)))
+            .hover(move |style| style.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)))
             .child(
                 div()
                     .w(px(NAME_WIDTH))

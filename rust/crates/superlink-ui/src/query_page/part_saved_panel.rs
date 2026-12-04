@@ -463,6 +463,18 @@ impl QueryPage {
         self.load_sql(sql, cx);
     }
 
+    /// 新建标签后把库范围切到指定库：用于对象树库节点的「新建查询」。
+    pub fn set_scope_override(&mut self, database: String, cx: &mut Context<Self>) {
+        if database.is_empty() {
+            return;
+        }
+        self.scope = database;
+        self.schema.clear();
+        self.sync_scope_input(cx);
+        self.save_active(cx);
+        cx.notify();
+    }
+
     /// 从结构树点选表后回填查询。
     pub fn load_sql(&mut self, sql: String, cx: &mut Context<Self>) {
         self.stop_query(cx);

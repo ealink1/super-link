@@ -80,7 +80,7 @@ impl SuperLinkApp {
                 .text_size(px(tree_style::FONT))
                 .text_color(theme.muted)
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.border.opacity(0.22)))
+                .hover(move |s| s.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)))
                 .child(icons::icon(
                     "superlink/folder-open.svg",
                     tree_style::ICON,

@@ -253,13 +253,27 @@ impl SuperLinkApp {
                         .pl(px(tree_style::INSET + tree_style::INDENT - 4.))
                         .pr_2()
                         .rounded_md()
+                        // 选中态用左侧绿条 + 浅绿底，与对象树的绿色选中语义一致；
+                        // 之前只有极淡的灰底，几乎看不出选中。
+                        .border_l_2()
+                        .border_color(if active {
+                            gpui::Hsla::from(gpui::rgb(0x188038))
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .cursor_pointer()
                         .bg(if active {
-                            theme.border.opacity(0.22)
+                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.12)
                         } else {
                             theme.sidebar
                         })
-                        .hover(move |style| style.bg(theme.border.opacity(0.22)))
+                        .hover(move |style| {
+                            style.bg(if active {
+                                gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                            } else {
+                                theme.border.opacity(0.22)
+                            })
+                        })
                         .on_click(cx.listener(
                             move |this, event: &gpui::ClickEvent, _window, cx| {
                                 this.connection_actions = None;
@@ -326,7 +340,16 @@ impl SuperLinkApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_size(px(tree_style::FONT))
-                                .text_color(theme.text)
+                                .text_color(if active {
+                                    gpui::Hsla::from(gpui::rgb(0x188038))
+                                } else {
+                                    theme.text
+                                })
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
                                 .child(name),
                         )
                         .children(

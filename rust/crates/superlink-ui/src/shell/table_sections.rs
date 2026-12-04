@@ -45,7 +45,13 @@ impl SuperLinkApp {
                     } else {
                         gpui::transparent_black()
                     })
-                    .hover(move |s| s.bg(theme.border.opacity(0.22)))
+                    .hover(move |s| {
+                        s.bg(if selected {
+                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                        } else {
+                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                        })
+                    })
                     .child(icons::icon(section.icon(), tree_style::ICON, theme.muted))
                     .child(section.label())
                     .on_click(cx.listener(move |this, _, _, cx| {

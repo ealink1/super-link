@@ -51,7 +51,13 @@ impl SuperLinkApp {
                     gpui::transparent_black()
                 })
                 .rounded_md()
-                .hover(move |style| style.bg(theme.border.opacity(0.22)))
+                .hover(move |style| {
+                    style.bg(if active {
+                        gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                    } else {
+                        gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                    })
+                })
                 .child(
                     div()
                         .id(SharedString::from(format!("fold-{index}-{}", entry.name)))
@@ -234,6 +240,7 @@ impl SuperLinkApp {
                     let expanded = self.expanded_dbs.contains(&(index, database.clone()));
                     let toggle_db = database.clone();
                     let fold_db = database.clone();
+                    let menu_db = database.clone();
                     subtree = subtree.child(
                         div()
                             .id(SharedString::from(format!("db-{index}-{database}")))
@@ -246,7 +253,9 @@ impl SuperLinkApp {
                             .pr_2()
                             .rounded_md()
                             .cursor_pointer()
-                            .hover(move |style| style.bg(theme.border.opacity(0.22)))
+                            .hover(move |style| {
+                                style.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10))
+                            })
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                 if event.click_count() == 2 {
                                     this.toggle_db(index, toggle_db.clone(), cx);
@@ -254,6 +263,21 @@ impl SuperLinkApp {
                                     this.open_object_preview(index, toggle_db.clone(), cx);
                                 }
                             }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        this.show_database_menu(
+                                            index,
+                                            menu_db.clone(),
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
                             .child(self.tree_fold_button(
                                 SharedString::from(format!("fold-db-{index}-{database}")),
                                 expanded,
@@ -328,7 +352,13 @@ impl SuperLinkApp {
             } else {
                 theme.sidebar
             })
-            .hover(move |style| style.bg(theme.border.opacity(0.22)))
+            .hover(move |style| {
+                style.bg(if active {
+                    gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                } else {
+                    gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                })
+            })
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(
                 icon,
@@ -366,7 +396,109 @@ impl SuperLinkApp {
     }
 
     pub(super) fn refresh_connections(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // 只重读连接列表不会让对象树发生变化：库、表、结构都是按连接缓存的。
+        // 真正的刷新要先丢弃这些缓存，再按当前展开状态重新拉取。
+        self.reload_connections(cx);
+    }
+
+    /// 丢弃元数据缓存并按当前展开的节点重新加载连接、库与表。
+    /// 断开连接：Rust 侧连接按需建立、没有持久会话，断开即丢弃该连接的
+    /// 元数据缓存与状态灯，折叠节点并取消进行中的取数（对应 Go 的
+    /// `disconnectSelected` + `resetDisconnectedConnection`）。
+    pub(super) fn disconnect_connection(&mut self, index: usize, cx: &mut Context<Self>) {
+        let name = self
+            .profiles
+            .get(index)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
+        let dbs: Vec<String> = self
+            .expanded_dbs
+            .iter()
+            .filter(|(conn, _)| *conn == index)
+            .map(|(_, database)| database.clone())
+            .collect();
+        self.conn_dbs.remove(&index);
+        self.conn_db_note.remove(&index);
+        self.db_tables.retain(|(conn, _), _| *conn != index);
+        self.table_structures
+            .retain(|(conn, _, _), _| *conn != index);
+        self.table_counts.retain(|(conn, _, _), _| *conn != index);
+        self.column_errors.retain(|(conn, _, _), _| *conn != index);
+        self.prefetching.retain(|(conn, _)| *conn != index);
+        // 折叠节点：再次展开时按需重新连接并加载。
+        self.expanded_conns.remove(&index);
+        for database in dbs {
+            self.expanded_dbs.remove(&(index, database));
+        }
+        // 关闭该连接上正在执行的工作台查询。
+        if self
+            .workbench
+            .as_ref()
+            .is_some_and(|bench| bench.conn == index)
+            && let Some(cancel) = self
+                .workbench
+                .as_mut()
+                .and_then(|bench| bench.operation.take())
+        {
+            cx.background_executor()
+                .spawn(async move {
+                    cancel.cancel();
+                })
+                .detach();
+        }
+        self.sync_catalog(cx);
+        self.notice = Some(format!("已断开：{name}").into());
+        cx.notify();
+    }
+
+    fn reload_connections(&mut self, cx: &mut Context<Self>) {
+        let expanded: Vec<usize> = self.expanded_conns.iter().copied().collect();
+        let expanded_dbs: Vec<(usize, String)> = self.expanded_dbs.iter().cloned().collect();
+        self.conn_dbs.clear();
+        self.conn_db_note.clear();
+        self.db_tables.clear();
+        self.table_structures.clear();
+        self.table_counts.clear();
+        self.column_errors.clear();
+        self.prefetching.clear();
+        self.sync_catalog(cx);
+        for index in expanded {
+            self.expanded_conns.insert(index);
+            self.fetch_databases(index, cx);
+        }
+        for (index, database) in expanded_dbs {
+            self.expanded_dbs.insert((index, database.clone()));
+            self.fetch_tables(index, database, cx);
+        }
+        // 连接本身的列表也可能被外部修改过，一并重读。
         self.refresh_profiles(None, cx);
+        cx.notify();
+    }
+
+    /// 只刷新一个连接的元数据：丢弃它的库/表缓存，按展开状态重新拉取。
+    pub(super) fn reload_connection(&mut self, index: usize, cx: &mut Context<Self>) {
+        let expanded_dbs: Vec<String> = self
+            .expanded_dbs
+            .iter()
+            .filter(|(conn, _)| *conn == index)
+            .map(|(_, database)| database.clone())
+            .collect();
+        self.conn_dbs.remove(&index);
+        self.conn_db_note.remove(&index);
+        self.db_tables.retain(|(conn, _), _| *conn != index);
+        self.table_structures
+            .retain(|(conn, _, _), _| *conn != index);
+        self.table_counts.retain(|(conn, _, _), _| *conn != index);
+        self.column_errors.retain(|(conn, _, _), _| *conn != index);
+        self.prefetching.retain(|(conn, _)| *conn != index);
+        self.sync_catalog(cx);
+        if self.expanded_conns.contains(&index) {
+            self.fetch_databases(index, cx);
+        }
+        for database in expanded_dbs {
+            self.fetch_tables(index, database, cx);
+        }
+        self.notice = Some("已刷新连接元数据".into());
         cx.notify();
     }
 

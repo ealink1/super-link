@@ -7,7 +7,7 @@ pub(super) enum CreateKind {
 pub(super) struct Designer {
     pub(super) kind: CreateKind,
     pub(super) profile: Profile,
-    scope: Entity<SqlEditor>,
+    pub(super) scope: Entity<SqlEditor>,
     pub(super) name: Entity<SqlEditor>,
     field: Entity<SqlEditor>,
     data_type: Entity<SqlEditor>,
@@ -333,9 +333,11 @@ impl SuperLinkApp {
                 cx.notify();
             }));
         for (id, label) in [
+            ("refresh", "刷新"),
             ("edit", "编辑连接"),
             ("copy", "复制连接"),
             ("database", "新建库"),
+            ("disconnect", "断开连接"),
             ("delete", "删除连接"),
         ] {
             let danger = id == "delete";
@@ -368,6 +370,8 @@ impl SuperLinkApp {
                         this.connection_actions = None;
                         this.connection_menu_position = None;
                         match id {
+                            "refresh" => this.reload_connection(index, cx),
+                            "disconnect" => this.disconnect_connection(index, cx),
                             "edit" => {
                                 this.sync_selection(cx);
                                 this.query_page
