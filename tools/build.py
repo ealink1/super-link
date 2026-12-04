@@ -73,7 +73,7 @@ def main():
     release_url = f'https://github.com/ealink1/super-link/releases/download/v{version}/'
     dist = args.dist.resolve()
     dist.mkdir(parents=True, exist_ok=True)
-    run(['cargo','build','--locked','--manifest-path','rust/Cargo.toml','--release','-p','superlink-driver-agent','-j','2'])
+    run(['cargo','build','--locked','--manifest-path','rust/Cargo.toml','--release','-p','superlink-driver-agent'])
     rust_agent = ROOT/'rust/target/release'/f'superlink-driver-agent{suffix}'
     for driver in chosen:
         print(f'Building {driver} agent ({goos}/{arch})', flush=True)
@@ -108,7 +108,7 @@ def main():
         environment = os.environ.copy()
         environment['SUPERLINK_RELEASE_PUBLIC_KEY'] = public_key
         environment['SUPERLINK_VERSION'] = version
-        run(['cargo', 'build', '--locked', '--manifest-path', 'rust/Cargo.toml', '--release', '-p', 'superlink', '-p', 'superlink-update-helper', '-j', '2'], env=environment)
+        run(['cargo', 'build', '--locked', '--manifest-path', 'rust/Cargo.toml', '--release', '-p', 'superlink', '-p', 'superlink-update-helper'], env=environment)
         for name in ['superlink', 'update-helper']:
             shutil.copy2(ROOT/'rust/target/release'/f'{name}{suffix}', binary/f'{name}{suffix}')
 
