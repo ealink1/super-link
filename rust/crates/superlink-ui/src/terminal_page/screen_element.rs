@@ -86,6 +86,8 @@ impl Element for ScreenElement {
         let hold_size = self.hold_size;
         self.page.update(cx, |page, cx| {
             page.screen_bounds = Some(bounds);
+            page.screen_cell_width = f32::from(cell_width.max(px(1.0)));
+            page.screen_line_height = window.line_height();
             if hold_size || (page.screen.cols() == cols && page.screen.rows() == rows) {
                 return;
             }

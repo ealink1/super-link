@@ -42,15 +42,33 @@ impl TerminalPage {
             .on_scroll_wheel(
                 cx.listener(|this, event: &gpui::ScrollWheelEvent, window, cx| {
                     let delta = match event.delta {
-                        gpui::ScrollDelta::Lines(delta) => delta.y as isize,
+                        gpui::ScrollDelta::Lines(delta) => delta.y,
                         gpui::ScrollDelta::Pixels(delta) => {
-                            (delta.y / window.line_height()).round() as isize
+                            delta.y / window.line_height().max(px(1.0))
                         }
                     };
-                    this.scroll_offset = if delta >= 0 {
-                        (this.scroll_offset + delta as usize).min(this.screen.scrollback_len())
+                    if delta == 0.0 {
+                        return;
+                    }
+                    // 全屏程序（vim / less）自己管理画面和滚动：
+                    // 把滚轮换成方向键发给它，而不是滚动主屏历史。
+                    if this.screen.alternate_screen() {
+                        let key: &[u8] = if delta > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
+                        let steps = delta.abs().round().clamp(1.0, 5.0) as usize;
+                        for _ in 0..steps {
+                            this.send(key, cx);
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    let lines = delta.round() as isize;
+                    if lines == 0 {
+                        return;
+                    }
+                    this.scroll_offset = if lines > 0 {
+                        (this.scroll_offset + lines as usize).min(this.screen.scrollback_len())
                     } else {
-                        this.scroll_offset.saturating_sub((-delta) as usize)
+                        this.scroll_offset.saturating_sub((-lines) as usize)
                     };
                     this.selection = None;
                     cx.notify();
@@ -129,20 +147,6 @@ impl TerminalPage {
                     .text_size(px(crate::theme::TEXT_SIZE))
                     .text_color(theme.danger)
                     .child(error),
-            );
-        }
-
-        if let Some(composing) = self.composing.preedit().map(str::to_string) {
-            area = area.child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .bg(rgb(0x1b2028))
-                    .border_b_1()
-                    .border_color(rgb(0x2a313b))
-                    .text_size(px(crate::theme::TEXT_SIZE))
-                    .text_color(rgb(0xd19a66))
-                    .child(SharedString::from(format!("输入中：{composing}"))),
             );
         }
 

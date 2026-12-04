@@ -58,6 +58,8 @@ impl TerminalPage {
             confirm_host_delete: false,
             screen_bounds: None,
             screen_lines: Vec::new(),
+            screen_cell_width: 8.0,
+            screen_line_height: px(16.0),
             write_queue: None,
             selection: None,
             selecting_text: false,

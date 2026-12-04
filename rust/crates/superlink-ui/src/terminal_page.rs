@@ -128,6 +128,9 @@ pub struct TerminalPage {
     confirm_host_delete: bool,
     screen_bounds: Option<Bounds<Pixels>>,
     screen_lines: Vec<ShapedLine>,
+    /// 绘制时实际使用的单元格几何，输入法定位要用与绘制一致的值。
+    screen_cell_width: f32,
+    screen_line_height: Pixels,
     write_queue: Option<SyncSender<Vec<u8>>>,
     selection: Option<((usize, usize), (usize, usize))>,
     selecting_text: bool,
@@ -440,14 +443,26 @@ impl EntityInputHandler for TerminalPage {
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        // 用绘制时记录的几何，而不是这里的 window.text_style()：
+        // IME 回调时的文本样式上下文可能与绘制帧不同，行高对不上会让
+        // 候选窗偏离光标。
         let (row, col) = self.screen.cursor();
-        let cell = bounds.size.width / self.screen.cols() as f32;
+        let cell = if self.screen_cell_width > 0.5 {
+            self.screen_cell_width
+        } else {
+            f32::from(bounds.size.width) / self.screen.cols().max(1) as f32
+        };
+        let line_height = if self.screen_line_height > px(0.0) {
+            self.screen_line_height
+        } else {
+            window.line_height()
+        };
         Some(Bounds::new(
             point(
-                bounds.left() + cell * col as f32,
-                bounds.top() + window.line_height() * row as f32,
+                bounds.left() + px(cell) * col as f32,
+                bounds.top() + line_height * row as f32,
             ),
-            size(cell, window.line_height()),
+            size(px(cell), line_height),
         ))
     }
 

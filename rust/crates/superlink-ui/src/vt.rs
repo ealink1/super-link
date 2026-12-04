@@ -107,11 +107,22 @@ impl Screen {
     }
 
     pub fn scrollback_len(&self) -> usize {
-        self.scrollback.len()
+        // 备用屏没有自己的历史；对调用方报告 0，避免把主屏 scrollback
+        // 叠在全屏程序画面上。
+        if self.alternate.is_some() {
+            0
+        } else {
+            self.scrollback.len()
+        }
     }
 
     pub fn application_cursor(&self) -> bool {
         self.application_cursor
+    }
+
+    /// 是否正运行全屏程序（vim、less 等使用备用屏的界面）。
+    pub fn alternate_screen(&self) -> bool {
+        self.alternate.is_some()
     }
     pub fn paste(&self, text: &str) -> Vec<u8> {
         if self.bracketed_paste {
@@ -389,7 +400,12 @@ impl Screen {
             let line = self.grid.remove(self.scroll_top);
             self.grid
                 .insert(self.scroll_bottom, vec![Cell::default(); self.cols]);
-            if self.scroll_top == 0 && self.scroll_bottom == self.rows - 1 {
+            // 备用屏（vim/less 等全屏程序）滚出的行不属于主屏历史：
+            // 推进 scrollback 会把它们混进备用屏画面，恢复主屏时也会错位。
+            if self.scroll_top == 0
+                && self.scroll_bottom == self.rows - 1
+                && self.alternate.is_none()
+            {
                 if self.scrollback.len() == SCROLLBACK_LIMIT {
                     self.scrollback.pop_front();
                 }
@@ -813,6 +829,39 @@ mod unicode_tests {
         screen.feed(&mut parser, b"shell\x1b[?1049hvim\x1b[?1049l");
         assert!(screen.row(0).0.starts_with("shell"));
         assert_eq!(screen.cursor(), (0, 5));
+    }
+
+    #[test]
+    fn alternate_screen_state_is_visible_to_the_widget() {
+        let mut screen = Screen::new(12, 3);
+        let mut parser = vte::Parser::new();
+        assert!(!screen.alternate_screen());
+        screen.feed(&mut parser, b"\x1b[?1049h");
+        assert!(screen.alternate_screen());
+        screen.feed(&mut parser, b"\x1b[?1049l");
+        assert!(!screen.alternate_screen());
+    }
+
+    #[test]
+    fn alternate_screen_never_mixes_main_scrollback_into_its_rows() {
+        let mut screen = Screen::new(12, 3);
+        let mut parser = vte::Parser::new();
+        // 主屏先滚出几行历史。
+        screen.feed(&mut parser, b"old1\r\nold2\r\nold3\r\nold4\r\n");
+        let history = screen.scrollback_len();
+        assert!(history > 0);
+        // 全屏程序清屏并绘制，再滚动若干行。
+        screen.feed(
+            &mut parser,
+            b"\x1b[?1049h\x1b[H\x1b[2Jone\r\ntwo\r\nthree\r\nfour\r\nfive\r\n",
+        );
+        assert_eq!(screen.scrollback_len(), 0, "备用屏不应报告主屏历史");
+        // 可见第一行必须来自备用屏，而不是主屏的旧输出。
+        let (first, _) = screen.visible_row(0, 0);
+        assert!(
+            !first.contains("old"),
+            "备用屏首行混入了主屏历史: {first:?}"
+        );
     }
     #[test]
     fn terminal_modes_and_device_replies_follow_application_state() {

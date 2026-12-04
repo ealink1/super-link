@@ -7,6 +7,13 @@ impl TerminalPage {
             cx.notify();
             return;
         }
+        // 任何用户输入都意味着要看最新输出：先回到底部，否则停在历史区时
+        // 敲命令看不到结果（回车后尤其明显）。全屏程序没有主屏历史可滚动，
+        // 滚轮转发的方向键不应触发这里。
+        if self.scroll_offset != 0 {
+            self.scroll_offset = 0;
+            cx.notify();
+        }
         if let Some(queue) = &self.write_queue
             && queue.try_send(bytes.to_vec()).is_err()
         {
