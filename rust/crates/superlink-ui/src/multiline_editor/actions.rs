@@ -98,13 +98,7 @@ impl SqlTextEditor {
         if prefix.contains("```") {
             let edit = formatting::toggle_fence(&self.content, self.selected_range.clone());
             self.record_edit();
-            self.content = format!(
-                "{}{}{}",
-                &self.content[..edit.range.start],
-                edit.replacement,
-                &self.content[edit.range.end..]
-            )
-            .into();
+            self.content = formatting::apply(&self.content, &edit).into();
             self.selected_range = edit.selected;
             self.rebuild();
             self.ensure_caret_visible();
@@ -112,44 +106,34 @@ impl SqlTextEditor {
             cx.notify();
             return;
         }
-        let mut range = self.selected_range.clone();
-        if suffix.is_empty() {
-            range.start = self.content[..range.start]
-                .rfind('\n')
-                .map(|i| i + 1)
-                .unwrap_or(0);
-            range.end = self.content[range.end..]
-                .find('\n')
-                .map(|i| range.end + i)
-                .unwrap_or(self.content.len());
-        }
-        let selected = self.content[range.clone()].to_string();
-        let (replacement, selection) = if suffix.is_empty() {
-            let replacement = formatting::toggle_block(&selected, prefix);
-            let end = range.start + replacement.len();
-            (replacement, range.start..end)
-        } else if range.start >= prefix.len()
-            && self.content[..range.start].ends_with(prefix)
-            && self.content[range.end..].starts_with(suffix)
-        {
-            range.start -= prefix.len();
-            range.end += suffix.len();
-            let end = range.start + selected.len();
-            (selected, range.start..end)
+        let edit = if suffix.is_empty() {
+            formatting::toggle_block_edit(&self.content, self.selected_range.clone(), prefix)
         } else {
-            let start = range.start + prefix.len();
-            let end = start + selected.len();
-            (format!("{prefix}{selected}{suffix}"), start..end)
+            // 光标未选中文字时作用于光标处单词，避免插入空标记（`****` 会被
+            // CommonMark 解析成水平线）；两侧都不是单词时退回单个字符。
+            let range = if self.selected_range.is_empty() {
+                let word = crate::text::word_range(&self.content, self.cursor_offset());
+                let caret = self.cursor_offset();
+                if let Some(c) = self.content[caret..].chars().next()
+                    && word.is_empty()
+                {
+                    caret..caret + c.len_utf8()
+                } else {
+                    word
+                }
+            } else {
+                self.selected_range.clone()
+            };
+            if range.is_empty() {
+                return;
+            }
+            let active =
+                formatting::state(&self.content, range.clone(), self.enabled).active(prefix);
+            formatting::toggle_inline(&self.content, range, prefix, suffix, active)
         };
         self.record_edit();
-        self.content = format!(
-            "{}{}{}",
-            &self.content[..range.start],
-            replacement,
-            &self.content[range.end..]
-        )
-        .into();
-        self.selected_range = selection;
+        self.content = formatting::apply(&self.content, &edit).into();
+        self.selected_range = edit.selected;
         self.rebuild();
         self.ensure_caret_visible();
         self.emit_change(cx);
