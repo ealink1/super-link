@@ -15,5 +15,6 @@
 - Keep UI updates on the GPUI thread. Do not perform I/O in rendering or event callbacks.
 - Verify changes with meaningful tests, static checks, and native builds; report unverified environments honestly.
 - 开发版与已安装版必须能同时运行：`tools/dev_run.py` 默认使用独立的 `bin/dev/data` 工作区，不得改回复用 `~/Library/Application Support/SuperLink` 等安装版目录。工作区进程锁按数据目录加锁，共用目录会让两者互相顶掉；确需读写同一份数据时由用户显式加 `--shared-data`。
+- 构建产物只保留最新一份：打包、发布校验和临时构建完成后，删除不再使用的旧产物目录（如 `bin/release-check`、`bin/rust-release-check`、`bin/package-check`、`bin/dev/package-check` 及 `bin/dev/data.bak-*` 备份），不要累积历史构建目录占用磁盘。保留 `bin/dev`（当前开发版）、`bin/drivers`（驱动 agent）和必要的源码缓存；`rust/target` 由 cargo 自行管理，不做手工清理以外的特殊处理。
 - Do not commit or push unless the user requests it.
 - Git 提交描述使用中文，保留 `fix:`、`feat:` 等类型前缀，例如：`fix: 将 macOS 工作区选中样式改为绿色下划线`。
