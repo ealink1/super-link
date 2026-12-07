@@ -1,8 +1,35 @@
 //! 文本展示辅助。连接名等用户输入没有长度上限，展示时按字符数截断。
 
-/// 双击选词时视为单词一部分的字符：标识符与常见数字写法。
-fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte == b'.'
+/// 双击选词时字符的归类。中文与西文分开，双击中文不会连带相邻的英文，
+/// 反之亦然。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordClass {
+    Word,
+    Cjk,
+    Other,
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF      // Hangul Jamo
+            | 0x3040..=0x30FF // Hiragana + Katakana
+            | 0x3400..=0x4DBF // CJK 扩展 A
+            | 0x4E00..=0x9FFF // CJK 统一表意文字
+            | 0xAC00..=0xD7AF // Hangul 音节
+            | 0xF900..=0xFAFF // CJK 兼容表意文字
+            | 0x20000..=0x2FA1F // CJK 扩展 B 及以上
+    )
+}
+
+fn word_class(c: char) -> WordClass {
+    if is_cjk(c) {
+        WordClass::Cjk
+    } else if c.is_alphanumeric() || matches!(c, '_' | '$' | '.') {
+        WordClass::Word
+    } else {
+        WordClass::Other
+    }
 }
 
 /// `offset` 处单词的字节范围。
@@ -10,28 +37,34 @@ fn is_word_byte(byte: u8) -> bool {
 /// 光标落在单词字符上时选该词；落在分隔符上时选左侧的词（双击词尾后的
 /// 空格、逗号等仍选中刚点过的词），这一行为与 macOS 文本控件一致。
 pub fn word_range(text: &str, offset: usize) -> std::ops::Range<usize> {
-    let bytes = text.as_bytes();
-    let offset = offset.min(text.len());
-    let anchor = if bytes.get(offset).is_some_and(|&b| is_word_byte(b)) {
-        offset
-    } else if offset > 0 && is_word_byte(bytes[offset - 1]) {
-        offset - 1
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let at = chars.partition_point(|(index, _)| *index < offset);
+    let class = |index: usize| word_class(chars[index].1);
+    let anchor = if at < chars.len() && class(at) != WordClass::Other {
+        at
+    } else if at > 0 && class(at - 1) != WordClass::Other {
+        at - 1
     } else {
         // 两侧都不是单词字符时，向右找第一个词；找不到就返回空范围。
-        match (offset..bytes.len()).find(|&i| is_word_byte(bytes[i])) {
+        match (at..chars.len()).find(|&i| class(i) != WordClass::Other) {
             Some(i) => i,
             None => return offset..offset,
         }
     };
+    let kind = class(anchor);
     let mut start = anchor;
-    while start > 0 && is_word_byte(bytes[start - 1]) {
+    while start > 0 && class(start - 1) == kind {
         start -= 1;
     }
-    let mut end = anchor;
-    while end < bytes.len() && is_word_byte(bytes[end]) {
+    let mut end = anchor + 1;
+    while end < chars.len() && class(end) == kind {
         end += 1;
     }
-    start..end
+    chars[start].0..chars.get(end).map_or(text.len(), |(index, _)| *index)
 }
 
 /// 超过 `max_chars` 个字符时截断并追加省略号；未超出则原样返回。
@@ -102,6 +135,25 @@ mod tests {
         // 光标直接落在单词起点时选中整词。
         let offset = text.find("name").unwrap();
         assert_eq!(&text[word_range(text, offset)], "name");
+    }
+
+    #[test]
+    fn word_range_selects_chinese_instead_of_jumping_to_ascii() {
+        let text = "地址域名： ott-appdown-test.buzo123.com";
+        // 双击中文必须落在中文串本身，不能跳到后面的英文域名。
+        let offset = text.find('址').unwrap();
+        assert_eq!(&text[word_range(text, offset)], "地址域名");
+        // 双击英文仍然只选英文（连字符按分隔符处理，维持原有行为）。
+        let host = text.find("appdown").unwrap();
+        assert_eq!(&text[word_range(text, host)], "appdown");
+    }
+
+    #[test]
+    fn word_range_counts_wide_chars_as_one_column_each() {
+        // 中文终点必须落在字符边界上，避免后续 slice panic。
+        let text = "中文:)";
+        let range = word_range(text, 0);
+        assert_eq!(&text[range], "中文");
     }
 
     #[test]
