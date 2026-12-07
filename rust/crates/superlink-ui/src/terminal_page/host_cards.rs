@@ -127,7 +127,8 @@ impl TerminalPage {
                                             .text_color(theme.text)
                                             .child(name),
                                     )
-                                    .child(protocol_badge(theme)),
+                                    .child(protocol_badge(theme))
+                                    .children(self.latency_badge(host, theme)),
                             )
                             .child(
                                 div()
@@ -187,7 +188,14 @@ impl TerminalPage {
                             .bg(theme.button)
                             .child(icons::icon("shell/terminal.svg", 22.0, theme.text)),
                     )
-                    .child(self.host_menu_button(index, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(self.latency_badge(host, theme))
+                            .child(self.host_menu_button(index, cx)),
+                    ),
             )
             .child(div().h(px(14.0)))
             .child(
@@ -251,5 +259,74 @@ impl TerminalPage {
                             .child("快速连接"),
                     ),
             )
+    }
+}
+
+impl TerminalPage {
+    /// 主机延迟小标：绿 ≤100ms、黄 ≤200ms、红更慢，探测失败显示「不可达」。
+    fn latency_badge(&self, host: &ShellHost, theme: Theme) -> Option<gpui::AnyElement> {
+        let state = *self.host_latency.get(&host.id)?;
+        let (label, color) = match state {
+            LatencyState::Measuring(_) => ("测速中…".to_string(), theme.muted),
+            LatencyState::Measured(ms) if ms <= 100 => {
+                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0x16a34a)))
+            }
+            LatencyState::Measured(ms) if ms <= 200 => {
+                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0xd97706)))
+            }
+            LatencyState::Measured(ms) => {
+                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0xdc2626)))
+            }
+            LatencyState::Unreachable => {
+                ("不可达".to_string(), gpui::Hsla::from(gpui::rgb(0xdc2626)))
+            }
+        };
+        Some(
+            div()
+                .id(SharedString::from(format!("host-latency-{}", host.id)))
+                .flex()
+                .items_center()
+                .gap_1()
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded_md()
+                .bg(color.opacity(0.12))
+                .text_size(px(10.5))
+                .text_color(color)
+                .child(icons::icon("superlink/gauge.svg", 11.0, color))
+                .child(SharedString::from(label.to_string()))
+                .into_any_element(),
+        )
+    }
+}
+
+impl TerminalPage {
+    /// 卡片页可见期间周期性检查超时的延迟测量。
+    pub(super) fn start_latency_sweeper(&mut self, cx: &mut Context<Self>) {
+        if self.latency_sweeper_running {
+            return;
+        }
+        self.latency_sweeper_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if !this.latency_sweeper_running {
+                            return false;
+                        }
+                        this.measure_latencies(cx);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 }

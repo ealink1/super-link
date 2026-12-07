@@ -4,6 +4,7 @@ impl TerminalPage {
         self.close_host_form(cx);
         self.auxiliary.mode = auxiliary::Mode::Terminal;
         self.refresh_hosts(cx);
+        self.start_latency_sweeper(cx);
     }
     pub(crate) fn request_focus(&mut self, cx: &mut Context<Self>) {
         self.needs_focus = true;
@@ -29,6 +30,10 @@ impl TerminalPage {
                         this.host_list = hosts;
                         this.host_menu = None;
                         this.selected = this.selected.min(this.host_list.len().saturating_sub(1));
+                        // 列表刷新后重新测量延迟；旧主机的结果保留，避免闪烁。
+                        this.host_latency
+                            .retain(|id, _| this.host_list.iter().any(|host| &host.id == id));
+                        this.measure_latencies(cx);
                     }
                     Err(e) => this.error = Some(e.to_string().into()),
                 }
@@ -153,5 +158,110 @@ impl Drop for TerminalPage {
                 let _ = handle.close();
             });
         }
+    }
+}
+
+impl TerminalPage {
+    /// 为已知主机并行测量 TCP 延迟。已经测过或正在测的跳过。
+    /// 并发上限：banner 交换很快（通常几百毫秒），但不宜一次打开过多连接
+    /// 触发目标服务器限流。测完一批后由回调继续下一批。
+    const LATENCY_CONCURRENCY: usize = 6;
+
+    /// 卡在「测速中」超过这个时长就直接判不可达。
+    const LATENCY_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(3);
+
+    pub(super) fn measure_latencies(&mut self, cx: &mut Context<Self>) {
+        // 先清理卡死的测量：结果回传失败、线程异常等都可能让状态停在
+        // Measuring。超过阈值一律按断线处理，卡片不能永远转圈。
+        let now = std::time::Instant::now();
+        let stale: Vec<String> = self
+            .host_latency
+            .iter()
+            .filter_map(|(id, state)| match state {
+                LatencyState::Measuring(since)
+                    if now.duration_since(*since) >= Self::LATENCY_GIVE_UP =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for id in stale {
+            self.host_latency
+                .insert(id.clone(), LatencyState::Unreachable);
+            self.latency_inflight.remove(&id);
+        }
+        let inflight = self.latency_inflight.len();
+        if inflight >= Self::LATENCY_CONCURRENCY {
+            return;
+        }
+        let mut started = inflight;
+        for host in self.host_list.clone() {
+            if started >= Self::LATENCY_CONCURRENCY {
+                break;
+            }
+            if self.latency_inflight.contains(&host.id)
+                || self.host_latency.get(&host.id).is_some_and(|state| {
+                    matches!(
+                        state,
+                        LatencyState::Measuring(_) | LatencyState::Measured(_)
+                    )
+                })
+            {
+                continue;
+            }
+            started += 1;
+            self.latency_inflight.insert(host.id.clone());
+            self.host_latency.insert(
+                host.id.clone(),
+                LatencyState::Measuring(std::time::Instant::now()),
+            );
+            let id = host.id.clone();
+            let cancel = CancelToken::new();
+            let watchdog = cancel.clone();
+            // 延迟测量内部是同步阻塞调用；放进 executor 会占死线程。
+            // 用独立 OS 线程执行，结果经无锁的 oneshot 式通道交回主线程。
+            let (tx, rx) = std::sync::mpsc::channel();
+            {
+                let host = host.clone();
+                let cancel = cancel.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(SshClient::latency(&host, &cancel));
+                });
+            }
+            let watcher_id = id.clone();
+            cx.spawn(async move |this, cx| {
+                // 轮询通道而不是阻塞 recv，避免占住异步执行器。
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+                let result = loop {
+                    match rx.try_recv() {
+                        Ok(result) => break Some(result),
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        watchdog.cancel();
+                        break None;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(50))
+                        .await;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if !this.latency_inflight.remove(&watcher_id) {
+                        return;
+                    }
+                    let state = match result {
+                        Some(Ok(ms)) => LatencyState::Measured(ms),
+                        _ => LatencyState::Unreachable,
+                    };
+                    this.host_latency.insert(watcher_id, state);
+                    this.measure_latencies(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
     }
 }

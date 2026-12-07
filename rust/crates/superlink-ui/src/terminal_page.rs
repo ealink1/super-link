@@ -103,6 +103,17 @@ mod management;
 mod selection;
 
 type BackHandler = Box<dyn Fn(&mut App)>;
+/// 主机卡片延迟小标的三种状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LatencyState {
+    /// 探测中，附带开始时间；超时后强制判定不可达。
+    Measuring(std::time::Instant),
+    /// 探测成功，单位毫秒。
+    Measured(u64),
+    /// 不可达。
+    Unreachable,
+}
+
 pub struct TerminalPage {
     connect_dialog: bool,
     connect_log: Vec<superlink_terminal::ConnectEvent>,
@@ -119,6 +130,12 @@ pub struct TerminalPage {
     form_generation: u64,
     form_cancel: CancelToken,
     probe_pending: Option<(String, u16, String, String)>,
+    /// 主机卡片上的延迟小标：按主机 id 缓存探测结果。
+    host_latency: std::collections::HashMap<String, LatencyState>,
+    /// 正在进行的延迟探测，key 同 `host_latency`。
+    latency_inflight: std::collections::HashSet<String>,
+    /// 卡片页可见时的周期清扫任务是否在跑。
+    latency_sweeper_running: bool,
     open_handler: Option<OpenHandler>,
     back_handler: Option<BackHandler>,
     connect_cancel: CancelToken,
