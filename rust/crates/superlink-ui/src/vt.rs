@@ -415,11 +415,103 @@ impl Screen {
     }
 
     fn erase_in_line(&mut self, mode: usize) {
+        let col = self.cursor_col.min(self.cols - 1);
         match mode {
-            0 => self.grid[self.cursor_row][self.cursor_col..].fill(Cell::default()),
-            1 => self.grid[self.cursor_row][..=self.cursor_col.min(self.cols - 1)]
-                .fill(Cell::default()),
+            0 => self.grid[self.cursor_row][col..].fill(Cell::default()),
+            1 => self.grid[self.cursor_row][..=col].fill(Cell::default()),
             _ => self.grid[self.cursor_row].fill(Cell::default()),
+        }
+    }
+
+    /// CSI L：光标行起插入空行，滚动区域底部被挤出。
+    fn insert_lines(&mut self, count: usize) {
+        if !(self.scroll_top..=self.scroll_bottom).contains(&self.cursor_row) {
+            return;
+        }
+        let at = self.cursor_row;
+        let span = self.scroll_bottom - at + 1;
+        let count = count.min(span);
+        for index in (0..span - count).rev() {
+            self.grid[at + index + count] = std::mem::take(&mut self.grid[at + index]);
+        }
+        for row in at..at + count {
+            self.grid[row] = vec![Cell::default(); self.cols];
+        }
+        self.cursor_col = 0;
+    }
+
+    /// CSI M：从光标行起删除 count 行，下方内容上移，底部补空行。
+    fn delete_lines(&mut self, count: usize) {
+        if !(self.scroll_top..=self.scroll_bottom).contains(&self.cursor_row) {
+            return;
+        }
+        let at = self.cursor_row;
+        let span = self.scroll_bottom - at + 1;
+        let count = count.min(span);
+        let keep = span - count;
+        for index in 0..keep {
+            let (upper, lower) = self.grid.split_at_mut(at + index + count);
+            std::mem::swap(&mut upper[at + index], &mut lower[0]);
+        }
+        for row in at + keep..at + span {
+            self.grid[row] = vec![Cell::default(); self.cols];
+        }
+        self.cursor_col = 0;
+    }
+
+    /// CSI T：滚动区域整体下移，顶部补空行。
+    fn scroll_down(&mut self, count: usize) {
+        let span = self.scroll_bottom - self.scroll_top + 1;
+        let count = count.min(span);
+        for index in (0..span - count).rev() {
+            self.grid[self.scroll_top + index + count] =
+                std::mem::take(&mut self.grid[self.scroll_top + index]);
+        }
+        for row in self.scroll_top..self.scroll_top + count {
+            self.grid[row] = vec![Cell::default(); self.cols];
+        }
+    }
+
+    /// CSI @：在光标处插入空单元格，右侧内容右移并挤出。
+    fn insert_chars(&mut self, count: usize) {
+        let line = &mut self.grid[self.cursor_row];
+        let at = self.cursor_col.min(self.cols - 1);
+        line.splice(at..at, vec![Cell::default(); count.min(self.cols - at)]);
+        line.truncate(self.cols);
+    }
+
+    /// CSI P：删除光标起 count 个单元格，右侧内容左移，行尾补空。
+    fn delete_chars(&mut self, count: usize) {
+        let line = &mut self.grid[self.cursor_row];
+        let at = self.cursor_col.min(self.cols - 1);
+        let end = (at + count).min(self.cols);
+        line.drain(at..end);
+        line.resize(self.cols, Cell::default());
+    }
+
+    /// CSI X：把光标起 count 个单元格清空，位置保持不变。
+    fn erase_chars(&mut self, count: usize) {
+        let line = &mut self.grid[self.cursor_row];
+        let at = self.cursor_col.min(self.cols - 1);
+        let end = (at + count).min(self.cols);
+        line[at..end].fill(Cell::default());
+    }
+
+    /// CSI E：光标下移 count 行，列位置还原到行首。
+    fn next_line(&mut self, count: usize) {
+        self.line_feed_n(count);
+        self.cursor_col = 0;
+    }
+
+    /// CSI F：光标上移 count 行，列位置还原到行首。
+    fn previous_line(&mut self, count: usize) {
+        self.cursor_row = self.cursor_row.saturating_sub(count);
+        self.cursor_col = 0;
+    }
+
+    fn line_feed_n(&mut self, count: usize) {
+        for _ in 0..count {
+            self.line_feed();
         }
     }
 
@@ -591,6 +683,10 @@ impl Perform for Screen {
                             vec![vec![Cell::default(); self.cols]; self.rows],
                         );
                         self.alternate = Some((grid, self.cursor_row, self.cursor_col));
+                        // 全屏程序会重新设置滚动区域；先复位，避免主屏带过来
+                        // 已经收窄的区域，让 vim 的行插入/删除落到错误范围。
+                        self.scroll_top = 0;
+                        self.scroll_bottom = self.rows - 1;
                         self.cursor_row = 0;
                         self.cursor_col = 0;
                     }
@@ -601,6 +697,8 @@ impl Perform for Screen {
                                 line.resize(self.cols, Cell::default());
                             }
                             self.grid = grid;
+                            self.scroll_top = 0;
+                            self.scroll_bottom = self.rows - 1;
                             self.cursor_row = row.min(self.rows - 1);
                             self.cursor_col = col.min(self.cols - 1);
                         }
@@ -641,6 +739,14 @@ impl Perform for Screen {
             'J' => self.erase_in_display(param(params, 0, 0)),
             'K' => self.erase_in_line(param(params, 0, 0)),
             'S' => self.scroll_up(param(params, 0, 1)),
+            'T' => self.scroll_down(param(params, 0, 1)),
+            'L' => self.insert_lines(param(params, 0, 1)),
+            'M' => self.delete_lines(param(params, 0, 1)),
+            '@' => self.insert_chars(param(params, 0, 1)),
+            'P' => self.delete_chars(param(params, 0, 1)),
+            'X' => self.erase_chars(param(params, 0, 1)),
+            'E' => self.next_line(param(params, 0, 1)),
+            'F' => self.previous_line(param(params, 0, 1)),
             'm' => self.sgr(params),
             'r' => {
                 let top = param(params, 0, 1).saturating_sub(1);
@@ -807,6 +913,108 @@ mod tests {
         let mut screen = Screen::new(20, 1);
         feed(&mut screen, b"a\tb");
         assert_eq!(text(&screen, 0), "a       b");
+    }
+
+    #[test]
+    fn delete_lines_shifts_content_up_and_blanks_the_bottom() {
+        let mut screen = Screen::new(6, 4);
+        feed(&mut screen, b"a\r\nb\r\nc\r\nd");
+        // 光标在第 2 行（b），从该行起删掉 b、c 两行：d 上移，底部补空。
+        feed(&mut screen, b"\x1b[2;1H\x1b[2M");
+        assert_eq!(text(&screen, 0), "a");
+        assert_eq!(text(&screen, 1), "d");
+        assert_eq!(text(&screen, 2), "");
+        assert_eq!(text(&screen, 3), "");
+        assert_eq!(screen.cursor(), (1, 0));
+    }
+
+    #[test]
+    fn insert_lines_pushes_content_down_from_the_cursor() {
+        let mut screen = Screen::new(6, 4);
+        feed(&mut screen, b"a\r\nb\r\nc\r\nd");
+        feed(&mut screen, b"\x1b[2;1H\x1b[2L");
+        assert_eq!(text(&screen, 0), "a");
+        assert_eq!(text(&screen, 1), "");
+        assert_eq!(text(&screen, 2), "");
+        assert_eq!(text(&screen, 3), "b");
+        assert_eq!(screen.cursor(), (1, 0));
+    }
+
+    #[test]
+    fn insert_and_delete_chars_shift_the_rest_of_the_line() {
+        let mut screen = Screen::new(8, 1);
+        feed(&mut screen, b"abcdef");
+        // 光标在 c 处插入 2 个空位，ef 被挤出。
+        feed(&mut screen, b"\x1b[1;3H\x1b[2@");
+        assert_eq!(text(&screen, 0), "ab  cdef");
+        // 再从第 2 列删掉 2 个字符（光标移动后删空位）。
+        feed(&mut screen, b"\x1b[1;3H\x1b[2P");
+        assert_eq!(text(&screen, 0), "abcdef");
+    }
+
+    #[test]
+    fn erase_chars_blanks_without_shifting() {
+        let mut screen = Screen::new(8, 1);
+        feed(&mut screen, b"abcdef");
+        feed(&mut screen, b"\x1b[1;2H\x1b[3X");
+        assert_eq!(text(&screen, 0), "a   ef");
+    }
+
+    #[test]
+    fn next_and_previous_line_move_the_cursor_to_column_zero() {
+        let mut screen = Screen::new(10, 5);
+        feed(&mut screen, b"abc");
+        feed(&mut screen, b"\x1b[2E");
+        assert_eq!(screen.cursor(), (2, 0));
+        feed(&mut screen, b"\x1b[F");
+        assert_eq!(screen.cursor(), (1, 0));
+    }
+
+    #[test]
+    fn scroll_down_makes_room_at_the_top_of_the_region() {
+        let mut screen = Screen::new(6, 4);
+        feed(&mut screen, b"a\r\nb\r\nc\r\nd");
+        feed(&mut screen, b"\x1b[T");
+        assert_eq!(text(&screen, 0), "");
+        assert_eq!(text(&screen, 1), "a");
+        assert_eq!(text(&screen, 2), "b");
+        assert_eq!(text(&screen, 3), "c");
+    }
+
+    #[test]
+    fn ctrl_e_ctrl_y_scroll_semantics_via_insert_lines_match_vim() {
+        // vim 的 ctrl-e（向下滚一行）在区域顶部用 CSI M 删行，
+        // ctrl-y 用 CSI L 插入行；两者必须让内容与重画结果一致。
+        let mut screen = Screen::new(12, 4);
+        feed(&mut screen, b"1\r\n2\r\n3\r\n4");
+        feed(&mut screen, b"\x1b[1;4r"); // 滚动区域全屏
+        feed(&mut screen, b"\x1b[1;1H\x1b[M");
+        // ctrl-e 后第 1 行应为 2。
+        assert_eq!(text(&screen, 0), "2");
+        assert_eq!(text(&screen, 1), "3");
+        assert_eq!(text(&screen, 2), "4");
+        assert_eq!(text(&screen, 3), "");
+        // ctrl-y：顶部插入空行，内容下移。
+        feed(&mut screen, b"\x1b[1;1H\x1b[L");
+        assert_eq!(text(&screen, 0), "");
+        assert_eq!(text(&screen, 1), "2");
+        assert_eq!(text(&screen, 2), "3");
+        assert_eq!(text(&screen, 3), "4");
+    }
+
+    #[test]
+    fn vim_style_diff_repaint_does_not_leave_stale_rows() {
+        // 模拟 vim 差量刷新的典型动作：在滚动区域里先删行再重画，
+        // 旧内容不能残留。
+        let mut screen = Screen::new(10, 5);
+        feed(&mut screen, b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        feed(&mut screen, b"\x1b[1;1H\x1b[M"); // 删掉第一行
+        feed(&mut screen, b"\x1b[5;1Hfresh");
+        assert_eq!(text(&screen, 0), "two");
+        assert_eq!(text(&screen, 1), "three");
+        assert_eq!(text(&screen, 2), "four");
+        assert_eq!(text(&screen, 3), "five");
+        assert_eq!(text(&screen, 4), "fresh");
     }
 }
 
