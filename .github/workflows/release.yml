@@ -230,7 +230,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SUPERLINK_DRIVER_RELEASE_TOKEN: ${{ secrets.SUPERLINK_DRIVER_RELEASE_TOKEN }}
-          SUPERLINK_PUBLISH: ${{ inputs.publish || 'false' }}
+          # tag 推送代表正式发版：两个仓库的 Release 构建校验后直接公开。
+          # 手动触发仍按输入决定，留出先出草稿再检查的余地。
+          SUPERLINK_PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
         run: |
           python tools/publish_release.py \
             --version "${{ needs.prepare.outputs.version }}" \
