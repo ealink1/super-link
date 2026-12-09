@@ -578,7 +578,8 @@ impl SqlTextEditor {
             }
             "a" if modifiers.platform => self.select_all(cx),
             "c" if modifiers.platform => self.copy(cx),
-            "x" if modifiers.platform => {
+            // ⇧⌘X 留给上层（笔记页的删除线），剪切只响应 ⌘X。
+            "x" if modifiers.platform && !modifiers.shift => {
                 self.copy(cx);
                 self.replace_text_in_range(None, "", window, cx);
             }

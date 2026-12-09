@@ -67,8 +67,8 @@ impl NotePage {
                                         note.group_id.clear();
                                     }
                                 }
-                                if this.active_group == id {
-                                    this.active_group.clear();
+                                if this.group_filter.as_deref() == Some(id.as_str()) {
+                                    this.group_filter = None;
                                 }
                                 this.changed(cx);
                             })),
@@ -121,7 +121,7 @@ impl NotePage {
                             note.updated_at = Some(chrono::Utc::now());
                         }
                         this.move_open = false;
-                        this.active_group.clear();
+                        this.group_filter = None;
                         this.changed(cx);
                     }))
             }))

@@ -80,3 +80,13 @@ fn multi_byte_identifiers_stay_on_char_boundaries() {
     assert_eq!(char_to_byte(text, 4), 6);
     assert!(text.is_char_boundary(char_to_byte(text, 5)));
 }
+
+#[test]
+fn probe_user_line_keeps_every_character() {
+    let src = "下***载地址***前缀： https://ott-appdown-test.buzo123.com/app/";
+    let line = super::markdown::MarkdownLine::parse(src);
+    assert_eq!(
+        line.text,
+        "下载地址前缀： https://ott-appdown-test.buzo123.com/app/"
+    );
+}

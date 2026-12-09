@@ -18,7 +18,8 @@ impl SuperLinkApp {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(28.0))
+                    .h(px(34.0))
+                    .gap_1()
                     .flex_shrink_0()
                     .pl(px(6.))
                     .pr_2()
@@ -57,7 +58,10 @@ impl SuperLinkApp {
                     .items_center()
                     .justify_between()
                     .px(px(6.))
-                    .h(px(28.))
+                    .h(px(34.))
+                    .mb_1()
+                    .border_b_1()
+                    .border_color(theme.border)
                     .flex_shrink_0()
                     .child(self.sidebar_icon_button(
                         "filter-all",
@@ -125,11 +129,28 @@ impl SuperLinkApp {
         if self.profiles.is_empty() {
             column = column.child(
                 div()
-                    .px_3()
-                    .py_2()
+                    .mx_2()
+                    .my_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .text_size(px(crate::theme::TEXT_SIZE))
-                    .text_color(theme.muted)
-                    .child("还没有连接。点击上方「新建连接」开始。"),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("创建第一个连接"),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .child("点击上方「新建连接」，连接数据库并开始查询。"),
+                    ),
             );
         }
 
@@ -189,7 +210,7 @@ impl SuperLinkApp {
                     .rounded_md()
                     .cursor_pointer()
                     .bg(gpui::transparent_black())
-                    .hover(move |style| style.bg(theme.border.opacity(0.22)))
+                    .hover(move |style| style.bg(theme.hover))
                     .on_click(
                         cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
                             if event.click_count() != 2 {
@@ -257,19 +278,19 @@ impl SuperLinkApp {
                         // 之前只有极淡的灰底，几乎看不出选中。
                         .border_l_2()
                         .border_color(if active {
-                            gpui::Hsla::from(gpui::rgb(0x188038))
+                            theme.success
                         } else {
                             gpui::transparent_black()
                         })
                         .cursor_pointer()
                         .bg(if active {
-                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.12)
+                            theme.success_soft
                         } else {
                             theme.sidebar
                         })
                         .hover(move |style| {
                             style.bg(if active {
-                                gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                                theme.success.opacity(0.18)
                             } else {
                                 theme.border.opacity(0.22)
                             })
@@ -340,11 +361,7 @@ impl SuperLinkApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_size(px(tree_style::FONT))
-                                .text_color(if active {
-                                    gpui::Hsla::from(gpui::rgb(0x188038))
-                                } else {
-                                    theme.text
-                                })
+                                .text_color(if active { theme.success } else { theme.text })
                                 .font_weight(if active {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -360,7 +377,7 @@ impl SuperLinkApp {
                                     div()
                                         .size(px(6.0))
                                         .rounded_full()
-                                        .bg(gpui::rgb(0x188038))
+                                        .bg(theme.success)
                                         .into_any_element()
                                 }),
                         ),
@@ -386,7 +403,7 @@ impl SuperLinkApp {
                 .px_2()
                 .rounded_md()
                 .cursor_pointer()
-                .hover(move |style| style.bg(theme.border.opacity(0.22)))
+                .hover(move |style| style.bg(theme.hover))
                 .on_click(cx.listener(|this, _event, window, cx| {
                     if !this.park_workbench(cx) {
                         return;
@@ -508,7 +525,7 @@ impl SuperLinkApp {
             .px_2()
             .rounded_md()
             .cursor_pointer()
-            .hover(move |style| style.bg(theme.border.opacity(0.22)))
+            .hover(move |style| style.bg(theme.hover))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(icon, 14.0, theme.text))
             .child(
@@ -538,7 +555,7 @@ impl SuperLinkApp {
             .h(px(30.0))
             .rounded_md()
             .cursor_pointer()
-            .hover(move |style| style.bg(theme.border.opacity(0.22)))
+            .hover(move |style| style.bg(theme.hover))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(icon, 16.0, theme.muted))
     }

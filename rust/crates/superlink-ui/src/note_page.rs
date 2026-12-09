@@ -1,7 +1,8 @@
 //! Encrypted notebook workspace. Edits are debounced and persisted off the UI thread.
 use crate::{editor::SqlEditor, icons, multiline_editor::SqlTextEditor, theme::Theme};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Render, SharedString, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, Focusable, FontWeight, KeyDownEvent, Render, SharedString, Window,
+    div, prelude::*, px,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ mod groups;
 mod persistence;
 mod preview;
 mod sidebar;
+mod toolbar;
 use preview::{markdown_blocks, snippet, stamp, trimmed};
 const PREVIEW_BYTES: usize = 256 << 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +38,9 @@ pub struct NotePage {
     query: String,
     selected: Option<SharedString>,
     view: NoteView,
-    active_group: String,
+    /// 当前分组筛选。`None` 是「全部笔记」，`Some("")` 是默认分组，
+    /// 这样才能单独筛选默认分组——旧实现用空串同时表示两者，点了没反应。
+    group_filter: Option<String>,
     collapsed: HashSet<String>,
     notice: Option<SharedString>,
     error: Option<SharedString>,
@@ -160,7 +164,7 @@ impl NotePage {
             query: String::new(),
             selected: None,
             view: NoteView::Read,
-            active_group: String::new(),
+            group_filter: None,
             collapsed: HashSet::new(),
             notice: None,
             error: None,
@@ -195,15 +199,79 @@ impl NotePage {
         self.body_editor.update(cx, |e, cx| e.set_theme(theme, cx));
         cx.notify();
     }
-    fn matches(&self, note: &Note) -> bool {
+    /// 只看视图（阅读/回收站）与搜索词，不看分组，用于分组计数。
+    fn in_view(&self, note: &Note) -> bool {
         let needle = self.query.to_lowercase();
         note.deleted == (self.view == NoteView::Trash)
-            && (self.active_group.is_empty() || note.group_id == self.active_group)
             && (needle.is_empty()
                 || format!("{} {} {}", note.title, note.body, note.tags)
                     .to_lowercase()
                     .contains(&needle))
     }
+
+    fn in_group_filter(&self, note: &Note) -> bool {
+        match self.group_filter.as_deref() {
+            None => true,
+            Some("") => note.group_id.is_empty(),
+            Some(id) => note.group_id == id,
+        }
+    }
+
+    fn matches(&self, note: &Note) -> bool {
+        self.in_view(note) && self.in_group_filter(note)
+    }
+
+    /// 当前可见的笔记，最近修改的排在前面。
+    fn visible_notes(&self) -> Vec<&Note> {
+        let mut notes: Vec<&Note> = self
+            .notebook
+            .notes
+            .iter()
+            .filter(|note| self.matches(note))
+            .collect();
+        notes.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        notes
+    }
+
+    /// 分组计数跟随当前视图与搜索词，但不受分组筛选影响，
+    /// 否则选中一个分组后其余分组会全部显示 0。
+    fn counted(&self, group: Option<&str>) -> usize {
+        self.notebook
+            .notes
+            .iter()
+            .filter(|note| self.in_view(note))
+            .filter(|note| match group {
+                None => true,
+                Some("") => note.group_id.is_empty(),
+                Some(id) => note.group_id == id,
+            })
+            .count()
+    }
+
+    /// 新建笔记与导入落到的分组。
+    fn target_group(&self) -> String {
+        self.group_filter.clone().unwrap_or_default()
+    }
+
+    fn select_group(&mut self, group: Option<String>, cx: &mut Context<Self>) {
+        if self.group_filter == group {
+            return;
+        }
+        self.group_filter = group;
+        // 筛选后原选中项可能已不可见，落到列表第一篇。
+        if !self.current().is_some_and(|note| self.matches(note)) {
+            self.selected = self.visible_notes().first().map(|n| n.id.clone().into());
+            self.bind_note(cx);
+        }
+        self.notice = None;
+        self.delete_confirm = false;
+        cx.notify();
+    }
+
     fn group_name(&self, id: &str) -> String {
         self.notebook
             .groups
@@ -219,15 +287,15 @@ impl NotePage {
         self.bind_note(cx);
         cx.notify();
     }
-    fn new_note(&mut self, cx: &mut Context<Self>) {
+    fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.loaded {
             return;
         }
         let id = uuid::Uuid::new_v4().to_string();
         self.notebook.notes.push(Note {
             id: id.clone(),
-            title: "无标题笔记".into(),
-            group_id: self.active_group.clone(),
+            title: String::new(),
+            group_id: self.target_group(),
             updated_at: Some(chrono::Utc::now()),
             ..Default::default()
         });
@@ -235,7 +303,14 @@ impl NotePage {
         self.view = NoteView::Read;
         self.query.clear();
         self.search.update(cx, |e, cx| e.set_text("", cx));
+        if self.collapsed.contains("default") && self.target_group().is_empty() {
+            self.collapsed.remove("default");
+        }
         self.bind_note(cx);
+        // 新建后直接进标题输入，省掉「先点一下标题框」这一步。
+        self.title_editor
+            .update(cx, |editor, cx| editor.select_all_text(cx));
+        self.title_editor.read(cx).focus_handle(cx).focus(window);
         self.changed(cx);
     }
     fn toggle_trash(&mut self, cx: &mut Context<Self>) {
@@ -244,15 +319,37 @@ impl NotePage {
         } else {
             NoteView::Trash
         };
-        self.active_group.clear();
+        self.group_filter = None;
         self.selected = self
-            .notebook
-            .notes
-            .iter()
-            .find(|n| n.deleted == (self.view == NoteView::Trash))
-            .map(|n| n.id.clone().into());
+            .visible_notes()
+            .first()
+            .map(|note| note.id.clone().into());
+        self.notice = None;
         self.bind_note(cx);
         cx.notify();
+    }
+    /// 移到回收站，并把选中项落到相邻的一篇，避免编辑区突然空白。
+    fn delete_current(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.as_ref().map(|id| id.to_string()) else {
+            return;
+        };
+        let index = self
+            .visible_notes()
+            .iter()
+            .position(|note| note.id == id)
+            .unwrap_or(0);
+        if let Some(note) = self.notebook.notes.iter_mut().find(|n| n.id == id) {
+            note.deleted = true;
+            note.updated_at = Some(chrono::Utc::now());
+        }
+        self.selected = {
+            let remaining = self.visible_notes();
+            remaining
+                .get(index.min(remaining.len().saturating_sub(1)))
+                .map(|note| note.id.clone().into())
+        };
+        self.bind_note(cx);
+        self.changed(cx);
     }
     fn set_deleted(&mut self, deleted: bool, cx: &mut Context<Self>) {
         if let Some(note) = self.current_mut() {
@@ -280,6 +377,9 @@ impl Render for NotePage {
             .flex()
             .size_full()
             .bg(theme.surface)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_shortcut(event, window, cx);
+            }))
             .child(self.sidebar(cx))
             .child(
                 div()
@@ -317,14 +417,6 @@ impl Render for NotePage {
                             )
                             .child(div().flex_1())
                             .child(self.action(
-                                "note-save",
-                                "保存",
-                                |this, cx| {
-                                    this.save(cx);
-                                },
-                                cx,
-                            ))
-                            .child(self.action(
                                 "note-export",
                                 "导出",
                                 |this, cx| this.export_markdown(cx),
@@ -347,7 +439,7 @@ impl Render for NotePage {
                                         this.delete_confirm = true;
                                         cx.notify();
                                     } else {
-                                        this.set_deleted(true, cx);
+                                        this.delete_current(cx);
                                     }
                                 },
                                 cx,

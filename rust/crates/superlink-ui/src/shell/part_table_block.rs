@@ -46,16 +46,16 @@ impl SuperLinkApp {
                 .h(px(tree_style::ROW))
                 .flex_shrink_0()
                 .bg(if active {
-                    gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.18)
+                    theme.success.opacity(0.18)
                 } else {
                     gpui::transparent_black()
                 })
                 .rounded_md()
                 .hover(move |style| {
                     style.bg(if active {
-                        gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                        theme.success.opacity(0.18)
                     } else {
-                        gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                        theme.hover
                     })
                 })
                 .child(
@@ -253,9 +253,7 @@ impl SuperLinkApp {
                             .pr_2()
                             .rounded_md()
                             .cursor_pointer()
-                            .hover(move |style| {
-                                style.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10))
-                            })
+                            .hover(move |style| style.bg(theme.hover))
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                 if event.click_count() == 2 {
                                     this.toggle_db(index, toggle_db.clone(), cx);
@@ -342,32 +340,28 @@ impl SuperLinkApp {
             .flex()
             .items_center()
             .justify_center()
-            .w(px(26.0))
-            .h(px(24.0))
+            .w(px(28.0))
+            .h(px(28.0))
             .flex_shrink_0()
             .rounded_md()
             .cursor_pointer()
             .bg(if active {
-                gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.12)
+                theme.success_soft
             } else {
                 theme.sidebar
             })
             .hover(move |style| {
                 style.bg(if active {
-                    gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                    theme.success.opacity(0.18)
                 } else {
-                    gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                    theme.hover
                 })
             })
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(
                 icon,
                 12.0,
-                if active {
-                    gpui::Hsla::from(gpui::rgb(0x17823b))
-                } else {
-                    theme.muted
-                },
+                if active { theme.success } else { theme.muted },
             ))
     }
 

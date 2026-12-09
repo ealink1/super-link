@@ -79,28 +79,28 @@ mod tests {
     }
 
     #[test]
-    fn light_matches_the_fyne_overrides() {
+    fn light_uses_the_shared_workspace_palette() {
         let theme = Theme::light();
         assert_eq!(theme.success_soft, rgb(0xe8f5ec).into());
-        assert_eq!(theme.canvas, rgb(0xfafaf8).into());
+        assert_eq!(theme.canvas, rgb(0xf8fafc).into());
         assert_eq!(theme.surface, rgb(0xffffff).into());
-        assert_eq!(theme.button, rgb(0xf7f8f6).into());
-        assert_eq!(theme.accent, rgb(0x337aff).into());
-        assert_eq!(theme.accent_soft, rgb(0xe9f0ff).into());
-        assert_eq!(theme.text, rgb(0x1f2937).into());
-        assert_eq!(theme.border, rgba(0x0f172a1c).into());
+        assert_eq!(theme.button, rgb(0xf1f5f9).into());
+        assert_eq!(theme.accent, rgb(0x2563eb).into());
+        assert_eq!(theme.accent_soft, rgb(0xeaf1ff).into());
+        assert_eq!(theme.text, rgb(0x243247).into());
+        assert_eq!(theme.border, rgba(0x0f172a26).into());
     }
 
     #[test]
-    fn dark_matches_the_fyne_overrides() {
+    fn dark_uses_the_shared_workspace_palette() {
         let theme = Theme::dark();
-        assert_eq!(theme.canvas, rgb(0x1b1f27).into());
-        assert_eq!(theme.surface, rgb(0x0f1217).into());
-        assert_eq!(theme.button, rgb(0x1a1a21).into());
+        assert_eq!(theme.canvas, rgb(0x171e29).into());
+        assert_eq!(theme.surface, rgb(0x111722).into());
+        assert_eq!(theme.button, rgb(0x202a38).into());
         assert_eq!(theme.accent, rgb(0x699bff).into());
         assert_eq!(theme.accent_soft, rgb(0x263752).into());
-        assert_eq!(theme.text, rgb(0xf5f5f5).into());
-        assert_eq!(theme.border, rgba(0xffffff19).into());
+        assert_eq!(theme.text, rgb(0xe8edf5).into());
+        assert_eq!(theme.border, rgba(0xffffff24).into());
     }
 
     #[test]
@@ -120,6 +120,7 @@ mod tests {
 /// and third_party/fyne/theme/color.go), so both front ends share one visual
 /// language.
 ///
+/// Refined with distinct navigation surfaces and readable semantic colors.
 /// Both variants keep the same contrast structure so widgets never hardcode a
 /// color.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,9 +131,9 @@ pub struct Theme {
     pub surface: Hsla,
     /// Fyne ColorNameButton（framed control 的底色）。
     pub button: Hsla,
-    /// 外壳侧栏与画布同色，仅以边框分隔。
+    /// 侧栏使用独立的中性色阶，与工作内容形成层次。
     pub sidebar: Hsla,
-    /// Fyne ColorNameInputBorder：浅色 #0F172A@0x1C，深色 #FFFFFF@0x19。
+    /// 主题感知的控件与面板边界。
     pub border: Hsla,
     /// Fyne ColorNameForeground（应用覆盖值）。
     pub text: Hsla,
@@ -178,20 +179,20 @@ pub const HAIRLINE: f32 = 0.5;
 impl Theme {
     pub fn light() -> Self {
         Self {
-            canvas: rgb(0xfafaf8).into(),
+            canvas: rgb(0xf8fafc).into(),
             surface: rgb(0xffffff).into(),
-            button: rgb(0xf7f8f6).into(),
-            sidebar: rgb(0xfafaf8).into(),
-            border: rgba(0x0f172a1c).into(),
-            text: rgb(0x1f2937).into(),
-            muted: rgb(0x6b7280).into(),
-            accent: rgb(0x337aff).into(),
-            accent_soft: rgb(0xe9f0ff).into(),
+            button: rgb(0xf1f5f9).into(),
+            sidebar: rgb(0xf0f3f7).into(),
+            border: rgba(0x0f172a26).into(),
+            text: rgb(0x243247).into(),
+            muted: rgb(0x526176).into(),
+            accent: rgb(0x2563eb).into(),
+            accent_soft: rgb(0xeaf1ff).into(),
             hover: rgba(0x0000000f).into(),
-            danger: rgb(0xf44336).into(),
-            success: rgb(0x43f436).into(),
+            danger: rgb(0xdc3545).into(),
+            success: rgb(0x188038).into(),
             success_soft: rgb(0xe8f5ec).into(),
-            placeholder: rgb(0x888888).into(),
+            placeholder: rgb(0x64748b).into(),
             warning_bg: rgb(0xfff1d6).into(),
             warning_border: rgb(0xe0a94a).into(),
             warning_text: rgb(0x7a4a00).into(),
@@ -200,20 +201,20 @@ impl Theme {
 
     pub fn dark() -> Self {
         Self {
-            canvas: rgb(0x1b1f27).into(),
-            surface: rgb(0x0f1217).into(),
-            button: rgb(0x1a1a21).into(),
-            sidebar: rgb(0x1b1f27).into(),
-            border: rgba(0xffffff19).into(),
-            text: rgb(0xf5f5f5).into(),
-            muted: rgb(0x9ca3af).into(),
+            canvas: rgb(0x171e29).into(),
+            surface: rgb(0x111722).into(),
+            button: rgb(0x202a38).into(),
+            sidebar: rgb(0x1b2431).into(),
+            border: rgba(0xffffff24).into(),
+            text: rgb(0xe8edf5).into(),
+            muted: rgb(0xa5b2c5).into(),
             accent: rgb(0x699bff).into(),
             accent_soft: rgb(0x263752).into(),
             hover: rgba(0xffffff0f).into(),
-            danger: rgb(0xf44336).into(),
-            success: rgb(0x43f436).into(),
+            danger: rgb(0xdc3545).into(),
+            success: rgb(0x73d496).into(),
             success_soft: rgb(0x1f3327).into(),
-            placeholder: rgb(0xb2b2b2).into(),
+            placeholder: rgb(0x94a3b8).into(),
             warning_bg: rgb(0x3a2e1a).into(),
             warning_border: rgb(0x5c4a2a).into(),
             warning_text: rgb(0xe8c07a).into(),

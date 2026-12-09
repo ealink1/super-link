@@ -74,15 +74,17 @@ impl Block {
         }
         content = content.children(self.children.into_iter().map(|child| child.render(theme)));
         match self.kind {
+            // 标题层级要拉开差距但不能吃掉整屏：正文 14px 时 26/21/17/15 已足够。
             Kind::Heading(level) => content
                 .text_size(px(match level {
-                    1 => 32.,
-                    2 => 26.,
-                    3 => 22.,
-                    _ => 18.,
+                    1 => 26.,
+                    2 => 21.,
+                    3 => 17.,
+                    _ => 15.,
                 }))
-                .font_weight(FontWeight::BOLD)
-                .mt_3()
+                .line_height(gpui::relative(1.3))
+                .font_weight(FontWeight::SEMIBOLD)
+                .mt_4()
                 .mb_2()
                 .into_any_element(),
             Kind::Quote => content
