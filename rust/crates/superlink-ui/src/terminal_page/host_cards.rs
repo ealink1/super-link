@@ -1,42 +1,89 @@
 use super::*;
 
+mod widgets;
+
 impl TerminalPage {
-    /// Card grid shown while no session is open, mirroring the Go layout.
     pub(super) fn host_cards(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
-        let matches: Vec<(usize, &ShellHost)> = self
+        let matches: Vec<_> = self
             .host_list
             .iter()
             .enumerate()
             .filter(|(_, host)| self.host_matches(host))
             .collect();
-
         if matches.is_empty() {
+            let empty = self.host_list.is_empty();
             return div()
                 .id("host-cards")
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_h(px(0.))
                 .items_center()
                 .justify_center()
                 .gap_3()
                 .overflow_y_scroll()
-                .child(icons::icon("shell/server.svg", 44.0, theme.muted))
                 .child(
                     div()
-                        .text_size(px(15.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text)
-                        .child("暂无主机"),
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(64.))
+                        .rounded_xl()
+                        .bg(theme.accent_soft)
+                        .child(icons::icon("shell/server.svg", 28., theme.accent)),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(if empty {
+                            "添加第一台主机"
+                        } else {
+                            "没有匹配的主机"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
                         .text_color(theme.muted)
-                        .child("新建主机，或调整搜索与筛选条件"),
+                        .child(if empty {
+                            "保存 SSH 连接，集中管理你的远程服务器"
+                        } else {
+                            "试试其他关键词，或清除分组和标签筛选"
+                        }),
+                )
+                .child(
+                    div()
+                        .id("host-empty-action")
+                        .mt_2()
+                        .px_4()
+                        .py_2()
+                        .rounded_md()
+                        .bg(theme.accent)
+                        .text_color(theme.surface)
+                        .text_size(px(12.))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.88))
+                        .child(if empty {
+                            "新建主机"
+                        } else {
+                            "清除筛选"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if empty {
+                                this.open_host_form(cx);
+                            } else {
+                                this.filter.clear();
+                                this.group.clear();
+                                this.tag.clear();
+                                this.search.update(cx, |editor, cx| editor.set_text("", cx));
+                                cx.notify();
+                            }
+                        })),
                 );
         }
-
         div()
             .id("host-cards")
             .flex()
@@ -44,9 +91,10 @@ impl TerminalPage {
             .content_start()
             .items_start()
             .gap_4()
-            .p_4()
+            .p_5()
             .flex_1()
-            .min_h(px(0.0))
+            .min_h(px(0.))
+            .min_w(px(0.))
             .overflow_y_scroll()
             .children(
                 matches
@@ -62,246 +110,158 @@ impl TerminalPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = self.theme;
-        let name = SharedString::from(host.name.clone());
-        let address = SharedString::from(if self.privacy {
-            "••••@••••••".to_string()
+        let address = if self.privacy {
+            "••••@••••••".into()
         } else {
             format!("{}@{}:{}", host.user, host.host, host.port)
-        });
-        let notes = SharedString::from(
-            host.notes
-                .lines()
-                .next()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| line.to_string())
-                .unwrap_or_else(|| "暂无备注".into()),
-        );
-        let tags = SharedString::from(if host.tags.trim().is_empty() {
-            "无标签".to_string()
-        } else {
-            host.tags.clone()
-        });
+        };
+        let notes = host.notes.lines().next().unwrap_or_default().trim();
         let card = div()
             .id(("host-card", index))
             .relative()
             .flex()
             .flex_col()
+            .min_w(px(0.))
+            .flex_shrink_0()
             .p_4()
+            .line_height(px(18.))
             .rounded_lg()
             .bg(theme.surface)
             .border_1()
             .border_color(theme.border)
-            .hover(move |style| style.border_color(theme.accent))
-            .children((self.host_menu == Some(index)).then(|| self.host_actions_menu(index, cx)));
+            .hover(move |s| s.border_color(theme.accent.opacity(0.55)));
+        let title = div().flex().items_center().gap_2().min_w(px(0.)).child(
+            div()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(host.name.clone()),
+        );
+        let address = div()
+            .min_w(px(0.))
+            .truncate()
+            .font_family("monospace")
+            .text_size(px(11.5))
+            .text_color(theme.muted)
+            .child(address);
         if self.list_mode {
-            return card.w_full().h(px(120.0)).child(
+            return card
+                .w_full()
+                .h(px(88.))
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(self.host_identity_icon())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap_2()
+                                .child(title.child(protocol_badge(theme)))
+                                .child(address),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .max_w(relative(0.22))
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .child(if notes.is_empty() {
+                                    group_label(&host.group)
+                                } else {
+                                    notes.to_owned()
+                                }),
+                        )
+                        .children(self.latency_badge(host))
+                        .child(self.host_menu_button(index, cx))
+                        .child(self.host_connect_button(index, cx)),
+                )
+                .children(
+                    (self.host_menu == Some(index)).then(|| self.host_actions_menu(index, cx)),
+                );
+        }
+        card.w(px(300.))
+            .max_w_full()
+            .h(px(204.))
+            .gap_2()
+            .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(40.0))
-                            .rounded_md()
-                            .bg(theme.button)
-                            .child(icons::icon("shell/terminal.svg", 20.0, theme.text)),
-                    )
+                    .child(self.host_identity_icon())
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap_1()
                             .flex_1()
+                            .min_w(px(0.))
+                            .gap_1()
+                            .child(title)
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_size(px(14.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.text)
-                                            .child(name),
-                                    )
-                                    .child(protocol_badge(theme))
-                                    .children(self.latency_badge(host, theme)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(theme.muted)
-                                    .child(address),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme.muted)
-                                    .child(notes),
+                                div().text_size(px(11.)).text_color(theme.muted).child(
+                                    if host.operating_system.is_empty() {
+                                        "SSH 服务器"
+                                    } else {
+                                        &host.operating_system
+                                    }
+                                    .to_owned(),
+                                ),
                             ),
                     )
-                    .child(self.host_menu_button(index, cx))
-                    .child(
-                        div()
-                            .id(("quick-connect", index))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(120.0))
-                            .h(px(30.0))
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(theme.button)
-                            .border_1()
-                            .border_color(theme.border)
-                            .hover(move |style| style.bg(theme.accent_soft))
-                            .on_click(cx.listener(move |this, _event, window, cx| {
-                                this.connect_host_at(index, window, cx)
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text)
-                                    .child("快速连接"),
-                            ),
-                    ),
-            );
-        }
-        card.w(px(300.0))
-            .h(px(260.0))
+                    .child(self.host_menu_button(index, cx)),
+            )
             .child(
                 div()
                     .flex()
-                    .items_start()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap_2()
+                    .child(address)
+                    .when(!notes.is_empty(), |body| {
+                        body.child(
+                            div()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme.muted)
+                                .child(notes.to_owned()),
+                        )
+                    })
+                    .child(self.host_metadata(host)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(44.0))
-                            .rounded_md()
-                            .bg(theme.button)
-                            .child(icons::icon("shell/terminal.svg", 22.0, theme.text)),
-                    )
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(theme.border)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .children(self.latency_badge(host, theme))
-                            .child(self.host_menu_button(index, cx)),
-                    ),
-            )
-            .child(div().h(px(14.0)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text)
-                            .child(name),
+                            .child(protocol_badge(theme))
+                            .children(self.latency_badge(host)),
                     )
-                    .child(protocol_badge(theme)),
+                    .child(self.host_connect_button(index, cx)),
             )
-            .child(div().h(px(6.0)))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(theme.muted)
-                    .child(address),
-            )
-            .child(div().h(px(8.0)))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.muted)
-                    .child(notes),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.muted)
-                    .child(tags),
-            )
-            .child(div().h(px(14.0)))
-            .child(
-                div()
-                    .id(("quick-connect", index))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(30.0))
-                    .w_full()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(theme.button)
-                    .border_1()
-                    .border_color(theme.border)
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .on_click(cx.listener(move |this, _event, window, cx| {
-                        this.connect_host_at(index, window, cx)
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text)
-                            .child("快速连接"),
-                    ),
-            )
+            .children((self.host_menu == Some(index)).then(|| self.host_actions_menu(index, cx)))
     }
-}
 
-impl TerminalPage {
-    /// 主机延迟小标：绿 ≤100ms、黄 ≤200ms、红更慢，探测失败显示「不可达」。
-    fn latency_badge(&self, host: &ShellHost, theme: Theme) -> Option<gpui::AnyElement> {
-        let state = *self.host_latency.get(&host.id)?;
-        let (label, color) = match state {
-            LatencyState::Measuring(_) => ("测速中…".to_string(), theme.muted),
-            LatencyState::Measured(ms) if ms <= 100 => {
-                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0x16a34a)))
-            }
-            LatencyState::Measured(ms) if ms <= 200 => {
-                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0xd97706)))
-            }
-            LatencyState::Measured(ms) => {
-                (format!("{ms}ms"), gpui::Hsla::from(gpui::rgb(0xdc2626)))
-            }
-            LatencyState::Unreachable => {
-                ("不可达".to_string(), gpui::Hsla::from(gpui::rgb(0xdc2626)))
-            }
-        };
-        Some(
-            div()
-                .id(SharedString::from(format!("host-latency-{}", host.id)))
-                .flex()
-                .items_center()
-                .gap_1()
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded_md()
-                .bg(color.opacity(0.12))
-                .text_size(px(10.5))
-                .text_color(color)
-                .child(icons::icon("superlink/gauge.svg", 11.0, color))
-                .child(SharedString::from(label.to_string()))
-                .into_any_element(),
-        )
-    }
-}
-
-impl TerminalPage {
-    /// 卡片页可见期间周期性检查超时的延迟测量。
+    /// Refresh stale latency probes only while the hosts page is alive.
     pub(super) fn start_latency_sweeper(&mut self, cx: &mut Context<Self>) {
         if self.latency_sweeper_running {
             return;
@@ -310,7 +270,7 @@ impl TerminalPage {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(500))
+                    .timer(Duration::from_millis(500))
                     .await;
                 let keep_going = this
                     .update(cx, |this, cx| {

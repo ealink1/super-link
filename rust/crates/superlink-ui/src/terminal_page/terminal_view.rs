@@ -7,14 +7,17 @@ impl TerminalPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = self.theme;
+        let font_size = self.settings.shell_font_size() as f32;
         let mut area = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.0))
-            .bg(theme.canvas)
-            .p(px(8.))
-            .text_size(px(self.settings.shell_font_size() as f32))
+            .bg(theme.surface)
+            .px(px(typography::HORIZONTAL_PADDING))
+            .py(px(typography::VERTICAL_PADDING))
+            .text_size(px(font_size))
+            .line_height(typography::line_height(font_size))
             .track_focus(&self.focus)
             .key_context("Terminal")
             .cursor(CursorStyle::IBeam)
@@ -39,41 +42,39 @@ impl TerminalPage {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(
-                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, cx| {
-                    let delta = match event.delta {
-                        gpui::ScrollDelta::Lines(delta) => delta.y,
-                        gpui::ScrollDelta::Pixels(delta) => {
-                            delta.y / window.line_height().max(px(1.0))
-                        }
-                    };
-                    if delta == 0.0 {
-                        return;
+            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+                let delta = match event.delta {
+                    gpui::ScrollDelta::Lines(delta) => delta.y,
+                    gpui::ScrollDelta::Pixels(delta) => {
+                        delta.y / this.screen_line_height.max(px(1.0))
                     }
-                    // 全屏程序（vim / less）自己管理画面和滚动：
-                    // 把滚轮换成方向键发给它，而不是滚动主屏历史。
-                    if this.screen.alternate_screen() {
-                        let key: &[u8] = if delta > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
-                        let steps = delta.abs().round().clamp(1.0, 5.0) as usize;
-                        for _ in 0..steps {
-                            this.send(key, cx);
-                        }
-                        cx.stop_propagation();
-                        return;
+                };
+                if delta == 0.0 {
+                    return;
+                }
+                // 全屏程序（vim / less）自己管理画面和滚动：
+                // 把滚轮换成方向键发给它，而不是滚动主屏历史。
+                if this.screen.alternate_screen() {
+                    let key: &[u8] = if delta > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
+                    let steps = delta.abs().round().clamp(1.0, 5.0) as usize;
+                    for _ in 0..steps {
+                        this.send(key, cx);
                     }
-                    let lines = delta.round() as isize;
-                    if lines == 0 {
-                        return;
-                    }
-                    this.scroll_offset = if lines > 0 {
-                        (this.scroll_offset + lines as usize).min(this.screen.scrollback_len())
-                    } else {
-                        this.scroll_offset.saturating_sub((-lines) as usize)
-                    };
-                    this.selection = None;
-                    cx.notify();
-                }),
-            );
+                    cx.stop_propagation();
+                    return;
+                }
+                let lines = delta.round() as isize;
+                if lines == 0 {
+                    return;
+                }
+                this.scroll_offset = if lines > 0 {
+                    (this.scroll_offset + lines as usize).min(this.screen.scrollback_len())
+                } else {
+                    this.scroll_offset.saturating_sub((-lines) as usize)
+                };
+                this.selection = None;
+                cx.notify();
+            }));
 
         if let Some((host, fingerprint)) = self.pending.clone() {
             area =

@@ -2,9 +2,11 @@ use super::*;
 impl TerminalPage {
     fn selection_position(&self, position: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         let bounds = self.screen_bounds?;
-        let height = bounds.size.height / self.screen.rows() as f32;
-        let row = ((position.y - bounds.top()) / height).floor().max(0.0) as usize;
-        let row = row.min(self.screen.rows().saturating_sub(1));
+        let row = typography::row_at(
+            position.y - bounds.top(),
+            self.screen_line_height,
+            self.screen.rows(),
+        );
         let line = self.screen_lines.get(row)?;
         let column = line
             .index_for_x(position.x - bounds.left())
@@ -98,7 +100,7 @@ impl TerminalPage {
                         point(bounds.left() + left, bounds.top() + height * row as f32),
                         size(right - left, height),
                     ),
-                    gpui::rgba(0x5b8ec966),
+                    self.theme.accent.opacity(0.2),
                 ))
             })
             .collect()

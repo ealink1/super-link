@@ -155,3 +155,42 @@ fn transfer_limits_and_cancellation_leave_no_partial_files() {
     sftp.close().expect("close sftp");
     outcome.client.disconnect().expect("disconnect");
 }
+
+#[test]
+fn resolved_directory_drives_navigation_and_distinguishes_errors_from_empty() {
+    let fixture = FixtureServer::start_with_sftp();
+    std::fs::create_dir_all(fixture.root().join("configs/empty")).unwrap();
+    std::fs::write(fixture.root().join("configs/app.conf"), b"setting=true").unwrap();
+    for index in 0..40 {
+        std::fs::write(
+            fixture.root().join(format!("configs/file-{index}")),
+            b"value",
+        )
+        .unwrap();
+    }
+    let outcome = connect(&fixture);
+    let sftp = outcome.client.open_sftp().unwrap();
+    let cancel = CancelToken::new();
+    let (root, _) = sftp.list_resolved(".", &cancel).unwrap();
+    assert_eq!(root, "/");
+    let (path, files) = sftp.list_resolved("configs", &cancel).unwrap();
+    assert_eq!(path, "/configs");
+    assert_eq!(
+        files.len(),
+        42,
+        "all response batches are listed, excluding . and .."
+    );
+    assert!(files.iter().any(|f| f.name == "app.conf" && !f.directory));
+    assert!(files.iter().any(|f| f.name == "empty" && f.directory));
+    let empty = superlink_terminal::files::remote_join(&path, "empty");
+    assert!(sftp.list_resolved(&empty, &cancel).unwrap().1.is_empty());
+    assert!(sftp.list_resolved("/missing", &cancel).is_err());
+    assert!(sftp.list_resolved("/configs/app.conf", &cancel).is_err());
+    cancel.cancel();
+    assert!(matches!(
+        sftp.list_resolved("/", &cancel),
+        Err(TerminalError::Cancelled)
+    ));
+    sftp.close().unwrap();
+    outcome.client.disconnect().unwrap();
+}

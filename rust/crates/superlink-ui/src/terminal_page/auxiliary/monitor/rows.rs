@@ -1,118 +1,179 @@
 use super::*;
 use widgets::bytes;
 
-fn heading(title: &'static str, icon: &'static str, color: gpui::Hsla, theme: Theme) -> AnyElement {
+fn section_header(title: &'static str, icon: &'static str, theme: Theme) -> AnyElement {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .text_size(px(11.))
-        .text_color(theme.muted)
-        .child(icons::icon(icon, 13., color))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icons::icon(icon, 13., theme.muted))
         .child(title)
         .into_any_element()
 }
+
+fn container(theme: Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .min_w(px(0.))
+        .p_3()
+        .gap_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface)
+}
+
 impl TerminalPage {
     pub(super) fn monitor_partitions(&self, metrics: &Metrics) -> AnyElement {
         let theme = self.theme;
-        let orange = gpui::rgb(0xe68e13);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_shrink_0()
-            .child(heading(
-                "磁盘分区",
-                "shell/monitor-disk.svg",
-                orange.into(),
-                theme,
-            ))
-            .children(metrics.details.partitions.iter().take(100).map(|p| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .gap_2()
-                            .text_size(px(11.))
-                            .text_color(theme.muted)
-                            .child(p.mount.clone())
-                            .child(format!("{:.0}%", p.percent)),
-                    )
-                    .child(
-                        div().h(px(4.)).rounded_full().bg(theme.button).child(
+        container(theme)
+            .child(section_header("磁盘分区", "shell/monitor-disk.svg", theme))
+            .when(metrics.details.partitions.is_empty(), |body| {
+                body.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted)
+                        .child("未采集磁盘分区"),
+                )
+            })
+            .children(metrics.details.partitions.iter().take(100).enumerate().map(
+                |(index, partition)| {
+                    let percent = partition_percent(partition);
+                    let tint = if percent >= 90. {
+                        theme.danger
+                    } else if percent >= 80. {
+                        theme.warning_text
+                    } else {
+                        theme.accent
+                    };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .min_w(px(0.))
+                        .gap_2()
+                        .py_1()
+                        .when(index > 0, |row| {
+                            row.pt_2().border_t_1().border_color(theme.border)
+                        })
+                        .child(
                             div()
-                                .h_full()
-                                .rounded_full()
-                                .w(relative((p.percent / 100.).clamp(0., 1.) as f32))
-                                .bg(orange),
-                        ),
-                    )
-            }))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(11.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .child(partition.mount.clone()),
+                                )
+                                .child(div().flex_shrink_0().text_color(theme.muted).child(
+                                    format!(
+                                        "{} / {}",
+                                        bytes(partition.used),
+                                        bytes(partition.total)
+                                    ),
+                                ))
+                                .child(
+                                    div()
+                                        .w(px(32.))
+                                        .flex_shrink_0()
+                                        .text_right()
+                                        .font_family("monospace")
+                                        .text_color(if percent >= 90. {
+                                            theme.danger
+                                        } else {
+                                            theme.text
+                                        })
+                                        .child(format!("{percent:.0}%")),
+                                ),
+                        )
+                        .child(
+                            div().h(px(3.)).rounded_full().bg(theme.button).child(
+                                div().h_full().w(relative((percent / 100.) as f32)).bg(tint),
+                            ),
+                        )
+                },
+            ))
             .into_any_element()
     }
+
     pub(super) fn monitor_interfaces(&self, metrics: &Metrics) -> AnyElement {
         let theme = self.theme;
-        let green = gpui::rgb(0x4da331);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_shrink_0()
-            .child(heading(
-                "网络接口",
-                "shell/monitor-net.svg",
-                green.into(),
-                theme,
+        container(theme)
+            .child(section_header("网络接口", "shell/monitor-net.svg", theme))
+            .when(metrics.details.networks.is_empty(), |body| {
+                body.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.muted)
+                        .child("未采集网络接口"),
+                )
+            })
+            .children(metrics.details.networks.iter().take(100).enumerate().map(
+                |(index, network)| {
+                    let rate = self
+                        .auxiliary
+                        .monitor
+                        .rates
+                        .networks
+                        .iter()
+                        .find(|rate| rate.name == network.name);
+                    let speeds = rate
+                        .map(|rate| {
+                            format!(
+                                "↓ {}/s   ↑ {}/s",
+                                bytes(rate.received as u64),
+                                bytes(rate.sent as u64)
+                            )
+                        })
+                        .unwrap_or_else(|| "正在采样…".into());
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .min_w(px(0.))
+                        .gap_1()
+                        .py_1()
+                        .when(index > 0, |row| {
+                            row.pt_2().border_t_1().border_color(theme.border)
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(px(11.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .child(network.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family("monospace")
+                                        .text_color(theme.muted)
+                                        .child(speeds),
+                                ),
+                        )
+                        .children(metrics.details.addresses.get(&network.name).map(|address| {
+                            div()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(theme.muted)
+                                .child(address.clone())
+                        }))
+                },
             ))
-            .children(metrics.details.networks.iter().take(100).map(|n| {
-                let rate = self
-                    .auxiliary
-                    .monitor
-                    .rates
-                    .networks
-                    .iter()
-                    .find(|r| r.name == n.name);
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .p_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .text_color(theme.muted)
-                            .child(n.name.clone()),
-                    )
-                    .child(
-                        div().text_color(green).child(
-                            rate.map(|r| format!("↓ {}/s", bytes(r.received as u64)))
-                                .unwrap_or_else(|| "↓ —".into()),
-                        ),
-                    )
-                    .child(
-                        div().text_color(gpui::rgb(0x337aff)).child(
-                            rate.map(|r| format!("↑ {}/s", bytes(r.sent as u64)))
-                                .unwrap_or_else(|| "↑ —".into()),
-                        ),
-                    )
-            }))
             .into_any_element()
     }
 }

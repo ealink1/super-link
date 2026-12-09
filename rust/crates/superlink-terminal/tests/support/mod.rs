@@ -379,7 +379,10 @@ impl SftpHandlerTrait for SftpFixture {
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, StatusCode> {
         let path = self.local(&path)?;
-        let mut entries = Vec::new();
+        let mut entries = vec![
+            SftpFixture::entry(&path, ".")?,
+            SftpFixture::entry(&path, "..")?,
+        ];
         for entry in std::fs::read_dir(path).map_err(io_status)? {
             let entry = entry.map_err(io_status)?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -397,11 +400,9 @@ impl SftpHandlerTrait for SftpFixture {
         if *done {
             return Err(StatusCode::Eof);
         }
-        *done = true;
-        Ok(Name {
-            id,
-            files: std::mem::take(files),
-        })
+        let batch = files.drain(..files.len().min(32)).collect();
+        *done = files.is_empty();
+        Ok(Name { id, files: batch })
     }
 
     async fn rename(
@@ -436,7 +437,13 @@ impl SftpHandlerTrait for SftpFixture {
         let absolute = std::fs::canonicalize(path).map_err(io_status)?;
         Ok(Name {
             id,
-            files: vec![File::dummy(absolute.to_string_lossy().into_owned())],
+            files: vec![File::dummy(format!(
+                "/{}",
+                absolute
+                    .strip_prefix(std::fs::canonicalize(&self.root).map_err(io_status)?)
+                    .map_err(|_| StatusCode::PermissionDenied)?
+                    .to_string_lossy()
+            ))],
         })
     }
 }

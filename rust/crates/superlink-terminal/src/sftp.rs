@@ -97,6 +97,18 @@ impl SftpClient {
         Ok(files)
     }
 
+    /// Resolves server-relative paths before listing, so follow-up operations
+    /// always target the directory whose contents the user actually sees.
+    pub fn list_resolved(
+        &self,
+        directory: &str,
+        cancel: &CancelToken,
+    ) -> Result<(String, Vec<RemoteFile>)> {
+        let path = self.absolute_path(directory, cancel)?;
+        let files = self.list(&path, cancel)?;
+        Ok((path, files))
+    }
+
     /// Reads the metadata of one remote path without following symlinks.
     pub fn stat(&self, path: &str, cancel: &CancelToken) -> Result<RemoteFile> {
         validate_directory(path)?;

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use superlink_app::HostCredentials;
 type HostAction = fn(&mut TerminalPage, usize, &mut Context<TerminalPage>);
 
-fn tags(text: &str) -> BTreeSet<String> {
+pub(super) fn tags(text: &str) -> BTreeSet<String> {
     text.split([',', '，', ';', '；', '\n'])
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -166,6 +166,9 @@ impl TerminalPage {
         if self.form_busy {
             return;
         }
+        // Consume the previous challenge before validation so a new error or
+        // progress message cannot be hidden by the old fingerprint card.
+        let probe_pending = self.probe_pending.take();
         let port = Self::editor_text(&self.form_port, cx).trim().parse::<u16>();
         let Ok(port) = port else {
             self.form_error = Some("端口必须为 1–65535".into());
@@ -202,7 +205,7 @@ impl TerminalPage {
         let policy = if !host.fingerprint.is_empty() {
             HostKeyPolicy::Pinned(host.fingerprint.clone())
         } else if confirmed
-            && let Some((address, port, user, fingerprint)) = &self.probe_pending
+            && let Some((address, port, user, fingerprint)) = &probe_pending
             && (&host.host, host.port, &host.user) == (address, *port, user)
         {
             HostKeyPolicy::TrustOnce(fingerprint.clone())

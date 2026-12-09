@@ -63,10 +63,6 @@ impl TerminalPage {
     pub(crate) fn start_local_program(&mut self, program: String, cx: &mut Context<Self>) {
         self.begin(Target::Local(Some(program)), true, cx);
     }
-    pub(crate) fn open_terminal_settings(&mut self, cx: &mut Context<Self>) {
-        self.auxiliary.mode = auxiliary::Mode::Settings;
-        cx.notify();
-    }
     pub(crate) fn close_session(&mut self, cx: &mut Context<Self>) {
         self.disconnect(cx);
     }

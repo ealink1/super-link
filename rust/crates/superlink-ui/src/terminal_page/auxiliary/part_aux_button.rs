@@ -220,11 +220,17 @@ impl TerminalPage {
             return;
         }
         let Some(client) = self.transport.clone() else {
-            self.auxiliary.message = "请先连接远程主机".into();
+            self.auxiliary.file_error = Some("请先连接远程主机".into());
             cx.notify();
             return;
         };
         self.auxiliary.busy = true;
+        self.auxiliary.file_menu = None;
+        self.auxiliary.file_error = None;
+        self.auxiliary.file_warning = None;
+        self.auxiliary.edit = None;
+        self.auxiliary.remove_confirm = false;
+        self.auxiliary.progress.store(0, Ordering::Relaxed);
         self.auxiliary.file_job += 1;
         let job = self.auxiliary.file_job;
         self.auxiliary.cancel = CancelToken::new();
@@ -251,17 +257,33 @@ impl TerminalPage {
                                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                                 .then_with(|| a.name.cmp(&b.name))
                         });
+                        this.auxiliary
+                            .path
+                            .update(cx, |e, cx| e.set_text(path.clone(), cx));
                         this.auxiliary.loaded_path = path;
                         this.auxiliary.files = files;
                         this.auxiliary.page = 0;
                         this.auxiliary.selected = None;
-                        this.auxiliary.message = "目录已加载".into();
+                    }
+                    Ok(FileResult::Uploaded(report)) => {
+                        let (notice, warning) = file_upload_feedback::describe(&report);
+                        this.auxiliary.file_notice = Some(notice);
+                        this.auxiliary.path.update(cx, |e, cx| {
+                            e.set_text(this.auxiliary.loaded_path.clone(), cx)
+                        });
+                        this.list_files(cx);
+                        this.auxiliary.file_warning = warning;
                     }
                     Ok(FileResult::Done(message)) => {
-                        this.auxiliary.message = message;
+                        this.auxiliary.file_notice = Some(message);
+                        this.auxiliary.path.update(cx, |e, cx| {
+                            e.set_text(this.auxiliary.loaded_path.clone(), cx)
+                        });
                         this.list_files(cx);
                     }
-                    Err(error) => this.auxiliary.message = error.to_string(),
+                    Err(error) => {
+                        this.auxiliary.file_error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
@@ -291,11 +313,14 @@ impl TerminalPage {
         cx.notify();
     }
     pub(in crate::terminal_page) fn list_files(&mut self, cx: &mut Context<Self>) {
+        if !self.auxiliary.busy {
+            self.auxiliary.file_warning = None;
+        }
         let path = self.remote_path(cx);
         self.file_operation(
             move |sftp, cancel| {
-                sftp.list(&path, cancel)
-                    .map(|files| FileResult::List(path, files))
+                sftp.list_resolved(&path, cancel)
+                    .map(|(path, files)| FileResult::List(path, files))
             },
             cx,
         );
