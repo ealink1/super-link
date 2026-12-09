@@ -1,6 +1,7 @@
 //! Each terminal owns its own transport, screen and reconnection generation.
 //! Returning to the host list leaves all session entities alive.
 use crate::{terminal_page::TerminalPage, theme::Theme};
+mod tab_bar;
 mod tabs;
 mod welcome;
 use gpui::{App, Context, Entity, Render, SharedString, Window, div, prelude::*, px};
@@ -110,7 +111,7 @@ impl ShellWorkspace {
             .new(|cx| TerminalPage::new(self.hosts.clone(), self.settings.clone(), self.theme, cx));
         let title = host
             .as_ref()
-            .map(|h| format!("SSH · {}", h.name))
+            .map(|h| h.name.clone())
             .unwrap_or_else(|| "本地终端".into());
         let weak = cx.entity().downgrade();
         page.update(cx, |page, cx| {
@@ -227,137 +228,6 @@ impl Render for ShellWorkspace {
 
 impl ShellWorkspace {
     /// 标签栏只在有会话或首页时出现；主机管理页不显示，但图标栏始终固定。
-    fn tab_row(&mut self, _rail_width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = self.theme;
-        let visible = self.active.is_some() || self.home;
-        div()
-            .when(visible, |row| {
-                row.flex()
-                    .items_center()
-                    .gap_1()
-                    .h(px(34.0))
-                    .text_size(px(12.))
-                    .px_2()
-            })
-            .when(!visible, |row| row.h(px(0.)).overflow_hidden())
-            .when(visible, |row| {
-                row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .flex_1()
-                        .h_full()
-                        .min_w(px(0.))
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .id("shell-tabs-scroll")
-                                .flex()
-                                .items_center()
-                                .flex_1()
-                                .h_full()
-                                .min_w(px(0.))
-                                .overflow_x_scroll()
-                                .children(self.tabs.iter().enumerate().map(|(index, tab)| {
-                                    let active = self.active == Some(index);
-                                    let status = tab.page.read(cx).indicator_color();
-                                    div()
-                                        .id(SharedString::from(tab.id.clone()))
-                                        .group("shell-tab")
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .px_3()
-                                        .mr_2()
-                                        .h(px(28.))
-                                        .rounded_lg()
-                                        .flex_shrink_0()
-                                        .border_1()
-                                        .bg(if active {
-                                            status.opacity(0.10)
-                                        } else {
-                                            theme.muted.opacity(0.10)
-                                        })
-                                        .border_color(if active {
-                                            status.opacity(0.38)
-                                        } else {
-                                            gpui::transparent_black()
-                                        })
-                                        .text_size(px(12.0))
-                                        .text_color(if active { theme.text } else { theme.muted })
-                                        .cursor_pointer()
-                                        .hover(move |style| {
-                                            style.bg(if active {
-                                                status.opacity(0.14)
-                                            } else {
-                                                theme.muted.opacity(0.16)
-                                            })
-                                        })
-                                        .on_click(cx.listener(move |this, _event: &gpui::ClickEvent, _, cx| {
-                                            this.activate(index, cx);
-                                        }))
-                                        .on_mouse_down(
-                                            gpui::MouseButton::Right,
-                                            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                                this.menu_left = px(f32::from(event.position.x).clamp(64., f32::from(window.viewport_size().width) - 200.));
-                                                this.show_tab_menu(index, cx);
-                                            }),
-                                        )
-                                        .child(crate::icons::icon(
-                                            "shell/terminal.svg",
-                                            12.,
-                                            if active { theme.accent } else { theme.muted },
-                                        ))
-                                        .child(SharedString::from(tab.title.clone()))
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("close-{}", tab.id)))
-                                                .ml_1()
-                                                .opacity(if active { 1.0 } else { 0.0 })
-                                                .group_hover("shell-tab", |style| style.opacity(1.0))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.close(index, cx);
-                                                }))
-                                                .child(crate::icons::icon(
-                                                    "shell/x.svg",
-                                                    10.,
-                                                    theme.muted,
-                                                )),
-                                        )
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("shell-new-local")
-                                .cursor_pointer()
-                                .px_3()
-                                .text_color(theme.text)
-                                .child("+")
-                                .on_click(cx.listener(|this, _, _, cx| this.open(None, cx))),
-                        )
-                        .child(
-                            div()
-                                .id("shell-host-list")
-                                .cursor_pointer()
-                                .px_3()
-                                .py_1()
-                                .text_color(theme.text)
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(crate::icons::icon("shell/server.svg", 16., theme.muted))
-                                .child("主机")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.manage_hosts(cx);
-                                })),
-                        ),
-                )
-            })
-    }
-
     /// 工作区左侧图标栏，所有页面共用，位置恒定。
     fn rail(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = self.theme;
@@ -406,20 +276,6 @@ impl ShellWorkspace {
                 |this, cx| this.show_terminals(cx),
             ))
             .child(div().flex_1())
-            .child(self.rail_item(
-                "rail-settings",
-                "shell/settings.svg",
-                "设置",
-                false,
-                expanded,
-                cx,
-                |this, cx| {
-                    this.home = false;
-                    this.picker
-                        .update(cx, |page, cx| page.open_terminal_settings(cx));
-                    cx.notify();
-                },
-            ))
     }
 
     #[allow(clippy::too_many_arguments)]

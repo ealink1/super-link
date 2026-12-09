@@ -22,7 +22,12 @@ impl TerminalPage {
             (
                 "总负载",
                 format!("{:.1}%", cpu_total(rates)),
-                format!("核心数: {}", cores.len()),
+                format!(
+                    "核心数: {}",
+                    cpu_core_count(metrics, rates)
+                        .map(|count| count.to_string())
+                        .unwrap_or_else(|| "—".into())
+                ),
             ),
             (
                 "负载均值 (1M)",

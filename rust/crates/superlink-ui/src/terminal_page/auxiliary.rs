@@ -1,5 +1,12 @@
+mod file_actions;
+mod file_controls;
+mod file_menu;
+mod file_rows;
+mod file_transfers;
+mod file_upload_feedback;
 mod file_view;
 mod monitor;
+mod monitor_polling;
 mod part_aux_button;
 mod part_files_panel;
 use super::*;
@@ -28,6 +35,11 @@ pub(super) struct Auxiliary {
     local: Option<Arc<std::sync::Mutex<LocalMonitor>>>,
     progress: Arc<std::sync::atomic::AtomicU64>,
     remove_confirm: bool,
+    file_menu: Option<gpui::Point<Pixels>>,
+    file_error: Option<String>,
+    file_notice: Option<String>,
+    file_warning: Option<String>,
+    edit: Option<file_actions::Edit>,
     page: usize,
     filter: Entity<SqlEditor>,
     filter_text: String,
@@ -38,6 +50,22 @@ pub(super) struct Auxiliary {
     monitor_job: u64,
 }
 impl Auxiliary {
+    pub(in crate::terminal_page) fn reset_files(&mut self, cx: &mut Context<TerminalPage>) {
+        self.files.clear();
+        self.selected = None;
+        self.file_menu = None;
+        self.loaded_path.clear();
+        self.filter_text.clear();
+        self.filter.update(cx, |e, cx| e.set_text("", cx));
+        self.file_error = None;
+        self.file_notice = None;
+        self.file_warning = None;
+        self.edit = None;
+        self.remove_confirm = false;
+        self.page = 0;
+        self.path.update(cx, |e, cx| e.set_text(".", cx));
+        self.progress.store(0, Ordering::Relaxed);
+    }
     pub fn new(cx: &mut Context<TerminalPage>) -> Self {
         let path = cx.new(SqlEditor::new);
         path.update(cx, |e, cx| e.set_text(".", cx));
@@ -53,6 +81,7 @@ impl Auxiliary {
                         page.auxiliary.filter_text = text.to_string();
                         page.auxiliary.page = 0;
                         page.auxiliary.selected = None;
+                        page.auxiliary.file_menu = None;
                         cx.notify();
                     });
                 },
@@ -81,6 +110,11 @@ impl Auxiliary {
             local: None,
             progress: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             remove_confirm: false,
+            file_menu: None,
+            file_error: None,
+            file_notice: None,
+            file_warning: None,
+            edit: None,
             page: 0,
         }
     }
@@ -88,4 +122,5 @@ impl Auxiliary {
 enum FileResult {
     List(String, Vec<RemoteFile>),
     Done(String),
+    Uploaded(superlink_terminal::UploadReport),
 }

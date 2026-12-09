@@ -40,6 +40,33 @@ fn success_events() -> Vec<ConnectEvent> {
 }
 
 #[test]
+fn credential_probe_reports_identity_success_and_auth_failure_without_a_shell() {
+    let fixture = FixtureServer::start();
+    let mut host = fixture.host();
+    let cancel = CancelToken::new();
+    let pin = FixtureServer::pin();
+
+    match SshClient::probe(&host, HostKeyPolicy::Ask, &cancel) {
+        Err(TerminalError::HostKeyUnknown { fingerprint }) => assert_eq!(fingerprint, pin),
+        result => panic!("expected a fingerprint challenge, got {result:?}"),
+    }
+    let outcome = SshClient::probe(&host, HostKeyPolicy::TrustOnce(pin.clone()), &cancel)
+        .expect("confirmed credentials should pass the probe");
+    assert_eq!(outcome.fingerprint, pin);
+    assert!(!outcome.remember);
+
+    host.password = "wrong".into();
+    assert!(matches!(
+        SshClient::probe(&host, HostKeyPolicy::TrustOnce(pin), &cancel),
+        Err(TerminalError::Authentication)
+    ));
+    let shared = fixture.shared.lock().unwrap();
+    assert_eq!(shared.auth_attempts, 2);
+    assert_eq!(shared.channels, 0);
+    assert!(shared.terminals.is_empty());
+}
+
+#[test]
 fn unknown_and_changed_host_keys_are_refused() {
     let fixture = FixtureServer::start();
     let host = fixture.host();

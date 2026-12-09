@@ -175,6 +175,7 @@ impl TerminalPage {
         use superlink_app::HostCredentials;
 
         self.form_error = None;
+        self.probe_pending = None;
         let name = Self::editor_text(&self.form_name, cx);
         let host = Self::editor_text(&self.form_host, cx);
         let port_text = Self::editor_text(&self.form_port, cx);
@@ -302,8 +303,7 @@ impl TerminalPage {
         self.auxiliary.monitor.reset();
         self.auxiliary.busy = false;
         self.auxiliary.monitor_sampling = false;
-        self.auxiliary.files.clear();
-        self.auxiliary.selected = None;
+        self.auxiliary.reset_files(cx);
         self.transport = None;
         self.write_queue = None;
         self.running.store(false, Ordering::Release);
@@ -344,8 +344,7 @@ impl TerminalPage {
         self.auxiliary.busy = false;
         self.auxiliary.metrics = None;
         self.auxiliary.monitor_sampling = false;
-        self.auxiliary.files.clear();
-        self.auxiliary.selected = None;
+        self.auxiliary.reset_files(cx);
         self.transport = None;
         self.target = Some(target.clone());
         self.error = None;

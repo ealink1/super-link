@@ -58,8 +58,7 @@ impl Element for ScreenElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let style = window.text_style();
-        let mut font = style.font();
-        font.family = "Menlo".into();
+        let font = typography::terminal_font();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let cell_width = window
             .text_system()
@@ -129,7 +128,7 @@ impl Element for ScreenElement {
                         cell_color(cell.fg)
                     };
                     let background = if cell.bg == Color::Default {
-                        theme.canvas
+                        theme.surface
                     } else {
                         cell_color(cell.bg)
                     };
@@ -160,6 +159,7 @@ impl Element for ScreenElement {
                     .text_system()
                     .shape_line(SharedString::from(text), font_size, &runs, None);
             let cursor_on = self.focused
+                && self.page.read(cx).focus.is_focused(window)
                 && self.scroll_offset == 0
                 && screen.cursor_visible()
                 && self.page.read(cx).cursor_blink.visible(true);
@@ -167,15 +167,17 @@ impl Element for ScreenElement {
                 let (row_index, col) = screen.cursor();
                 if row_index == row {
                     let x = shaped.x_for_index(byte_index(screen, row, col));
+                    let (caret_top, caret_height) =
+                        typography::caret_metrics(font_size, window.line_height());
                     cursor = Some(fill(
                         Bounds::new(
                             point(
                                 bounds.left() + x,
-                                bounds.top() + window.line_height() * row as f32,
+                                bounds.top() + window.line_height() * row as f32 + caret_top,
                             ),
-                            size(px(1.0), window.line_height()),
+                            size(px(2.0), caret_height),
                         ),
-                        theme.muted.opacity(0.85),
+                        theme.accent,
                     ));
                 }
             }

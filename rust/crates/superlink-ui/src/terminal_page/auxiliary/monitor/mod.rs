@@ -4,9 +4,14 @@ mod controls;
 mod cpu_view;
 mod menu;
 mod overview;
+mod presentation;
 mod rows;
+mod summary;
+mod trend;
+mod trend_model;
 mod views;
 mod widgets;
+use presentation::{partition_percent, platform_caption};
 use std::collections::VecDeque;
 use std::time::Instant;
 #[derive(Clone)]
@@ -115,6 +120,42 @@ fn cpu_total(rates: &MonitorRates) -> f64 {
             rates.cpus.iter().map(|c| c.used).sum::<f64>() / rates.cpus.len().max(1) as f64
         })
 }
+fn cpu_core_count(metrics: &Metrics, rates: &MonitorRates) -> Option<usize> {
+    // Remote counters are available before rate deltas; local sysinfo hosts
+    // expose their cores only through rates. Neither includes the aggregate.
+    let sampled = metrics
+        .details
+        .cpus
+        .iter()
+        .filter(|c| c.name != "cpu")
+        .count();
+    let count = if sampled > 0 {
+        sampled
+    } else {
+        rates.cpus.iter().filter(|c| c.name != "cpu").count()
+    };
+    (count > 0).then_some(count)
+}
+fn cpu_caption(metrics: &Metrics, rates: &MonitorRates) -> String {
+    if let Some(cpu) = rates.cpus.iter().find(|c| rates.ready && c.name == "cpu") {
+        return format!("User: {:.1}% / Sys: {:.1}%", cpu.user, cpu.system);
+    }
+    let cores = cpu_core_count(metrics, rates)
+        .map(|count| format!("{count} 核"))
+        .unwrap_or_else(|| "核数未知".into());
+    // /proc/loadavg ends with runnable/total tasks and the latest PID.
+    // Only the first three fields are load averages.
+    let load = metrics
+        .load
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "{cores} / 负载 {}",
+        if load.is_empty() { "—" } else { &load }
+    )
+}
 fn host_totals(rates: &MonitorRates) -> (f64, f64) {
     rates
         .networks
@@ -130,6 +171,91 @@ fn host_interface(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use superlink_terminal::monitor::{parse_details, rates::CpuRate};
+
+    #[test]
+    fn first_remote_sample_shows_cores_and_only_load_averages() {
+        let metrics = Metrics {
+            load: "0.05 0.10 0.16 2/404 31206".into(),
+            details: parse_details(
+                "@CPU\ncpu 100 0 50 800 25 0 25 0\ncpu0 50 0 25 400 12 0 13 0\ncpu1 50 0 25 400 13 0 12 0\n",
+                "",
+            ),
+            ..Default::default()
+        };
+        let rates = MonitorRates::default();
+        assert!(!rates.ready);
+        assert_eq!(cpu_core_count(&metrics, &rates), Some(2));
+        assert_eq!(cpu_caption(&metrics, &rates), "2 核 / 负载 0.05 0.10 0.16");
+    }
+
+    #[test]
+    fn sampled_core_count_is_independent_of_available_rate_deltas() {
+        let metrics = Metrics {
+            details: parse_details(
+                "@CPU\ncpu 100 0 50 800 25 0 25 0\ncpu0 50 0 25 400 12 0 13 0\ncpu1 50 0 25 400 13 0 12 0\n",
+                "",
+            ),
+            ..Default::default()
+        };
+        // A newly online core may not have a previous counter for a delta yet.
+        let rates = MonitorRates {
+            ready: true,
+            cpus: vec![
+                CpuRate {
+                    name: "cpu".into(),
+                    user: 12.5,
+                    system: 3.0,
+                    ..Default::default()
+                },
+                CpuRate {
+                    name: "cpu0".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(cpu_core_count(&metrics, &rates), Some(2));
+        assert_eq!(cpu_caption(&metrics, &rates), "User: 12.5% / Sys: 3.0%");
+    }
+
+    #[test]
+    fn local_first_sample_uses_sysinfo_core_list() {
+        let metrics = Metrics {
+            load: "1.25 0.50 0.25".into(),
+            ..Default::default()
+        };
+        let rates = MonitorRates {
+            cpus: vec![
+                CpuRate {
+                    name: "cpu0".into(),
+                    ..Default::default()
+                },
+                CpuRate {
+                    name: "cpu1".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(cpu_core_count(&metrics, &rates), Some(2));
+        assert_eq!(cpu_caption(&metrics, &rates), "2 核 / 负载 1.25 0.50 0.25");
+    }
+
+    #[test]
+    fn missing_cpu_information_is_not_reported_as_zero_cores() {
+        let metrics = Metrics::default();
+        let rates = MonitorRates {
+            cpus: vec![CpuRate {
+                name: "cpu".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(cpu_core_count(&metrics, &rates), None);
+        assert_eq!(cpu_caption(&metrics, &rates), "核数未知 / 负载 —");
+    }
+
     #[test]
     fn local_cores_average_and_remote_aggregate_is_not_double_counted() {
         let mut r = MonitorRates {

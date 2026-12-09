@@ -128,9 +128,10 @@ def main():
         process = subprocess.Popen([str(executable)], cwd=ROOT, env=environment,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                    start_new_session=True)
-    # A busy workspace exits immediately; do not report a dead PID as a restart.
+    # Observe initial rendering as well as workspace lock acquisition: a GPUI
+    # render panic can happen several seconds after the process is spawned.
     try:
-        process.wait(timeout=1)
+        process.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
     else:

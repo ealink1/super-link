@@ -35,6 +35,7 @@ pub mod monitor;
 pub mod runtime;
 pub mod session;
 pub mod sftp;
+mod sftp_upload;
 pub mod ssh;
 pub use forward::TcpForward;
 pub mod transfer;
@@ -54,5 +55,6 @@ pub use monitor::{
 };
 pub use session::{Session, SessionState, ShellSession};
 pub use sftp::{MAX_DIRECTORY_ENTRIES, SftpClient};
+pub use sftp_upload::{MAX_UPLOAD_FILES, UploadFailure, UploadReport};
 pub use ssh::{ConnectOutcome, ProbeOutcome, SshClient, TerminalGeometry};
 pub use transfer::{CancelToken, DEFAULT_MAX_TRANSFER_BYTES, ProgressFn, TransferOptions};

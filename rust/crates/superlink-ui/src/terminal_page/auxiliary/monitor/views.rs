@@ -17,10 +17,10 @@ impl TerminalPage {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
-                    .px_1()
+                    .gap_1()
+                    .px_2()
                     .h(px(40.))
-                    .text_size(px(10.))
+                    .text_size(px(11.))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, _, _, cx| {
@@ -32,7 +32,7 @@ impl TerminalPage {
                     .border_b_1()
                     .border_color(theme.border)
                     .children(
-                        ["综合", "CPU", "GPU", "MEM", "DISK", "NET"]
+                        ["概览", "CPU", "GPU", "内存", "磁盘", "网络"]
                             .into_iter()
                             .enumerate()
                             .map(|(index, label)| {
@@ -50,22 +50,11 @@ impl TerminalPage {
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .child(icons::icon(
-                                        [
-                                            "shell/monitor-overview.svg",
-                                            "shell/monitor-cpu.svg",
-                                            "shell/monitor-gpu.svg",
-                                            "shell/monitor-mem.svg",
-                                            "shell/monitor-disk.svg",
-                                            "shell/monitor-net.svg",
-                                        ][index],
-                                        12.,
-                                        if state.view == index {
-                                            theme.accent
-                                        } else {
-                                            theme.muted
-                                        },
-                                    ))
+                                    .text_color(if state.view == index {
+                                        theme.accent
+                                    } else {
+                                        theme.muted
+                                    })
                                     .child(label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.auxiliary.monitor.view = index;
@@ -74,6 +63,17 @@ impl TerminalPage {
                             }),
                     )
                     .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(theme.muted)
+                            .child(if state.paused {
+                                "已暂停".into()
+                            } else {
+                                format!("{} 秒刷新", state.interval)
+                            }),
+                    )
                     .child(self.aux_button(
                         "monitor-collapse",
                         "›",

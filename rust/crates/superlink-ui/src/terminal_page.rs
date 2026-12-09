@@ -16,6 +16,7 @@ mod screen_element;
 mod session_chrome;
 use screen_element::ScreenElement;
 mod terminal_view;
+mod typography;
 use session_chrome::this_progress;
 
 use std::collections::BTreeMap;
