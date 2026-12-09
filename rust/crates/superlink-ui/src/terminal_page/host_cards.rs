@@ -1,5 +1,6 @@
 use super::*;
 
+mod list;
 mod widgets;
 
 impl TerminalPage {
@@ -84,6 +85,9 @@ impl TerminalPage {
                         })),
                 );
         }
+        if self.list_mode {
+            return self.host_list_view(matches, cx);
+        }
         div()
             .id("host-cards")
             .flex()
@@ -146,48 +150,6 @@ impl TerminalPage {
             .text_size(px(11.5))
             .text_color(theme.muted)
             .child(address);
-        if self.list_mode {
-            return card
-                .w_full()
-                .h(px(88.))
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(self.host_identity_icon())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap_2()
-                                .child(title.child(protocol_badge(theme)))
-                                .child(address),
-                        )
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .max_w(relative(0.22))
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(theme.muted)
-                                .child(if notes.is_empty() {
-                                    group_label(&host.group)
-                                } else {
-                                    notes.to_owned()
-                                }),
-                        )
-                        .children(self.latency_badge(host))
-                        .child(self.host_menu_button(index, cx))
-                        .child(self.host_connect_button(index, cx)),
-                )
-                .children(
-                    (self.host_menu == Some(index)).then(|| self.host_actions_menu(index, cx)),
-                );
-        }
         card.w(px(300.))
             .max_w_full()
             .h(px(204.))

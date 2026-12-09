@@ -147,21 +147,23 @@ impl TerminalPage {
                     .bg(theme.button)
                     .children(
                         [
-                            (false, "hosts-grid", "shell/layout-grid.svg"),
-                            (true, "hosts-list", "shell/list.svg"),
+                            (false, "hosts-grid", "shell/layout-grid.svg", "卡片"),
+                            (true, "hosts-list", "shell/list.svg", "列表"),
                         ]
                         .into_iter()
-                        .map(|(list, id, icon)| {
+                        .map(|(list, id, icon, label)| {
                             let selected = self.list_mode == list;
                             self.host_page_control(id, selected)
-                                .size(px(28.))
+                                .h(px(28.))
+                                .px_2()
+                                .gap_1()
                                 .border_color(if selected {
-                                    theme.border
+                                    theme.accent.opacity(0.3)
                                 } else {
                                     gpui::transparent_black()
                                 })
                                 .bg(if selected {
-                                    theme.surface
+                                    theme.accent_soft
                                 } else {
                                     theme.button
                                 })
@@ -170,6 +172,7 @@ impl TerminalPage {
                                     14.,
                                     if selected { theme.accent } else { theme.muted },
                                 ))
+                                .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.list_mode = list;
                                     this.settings.set("shell.listMode", serde_json::json!(list));

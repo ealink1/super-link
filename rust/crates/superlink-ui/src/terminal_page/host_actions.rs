@@ -93,7 +93,12 @@ impl TerminalPage {
             .border_1()
             .border_color(theme.border)
             .bg(theme.surface)
+            .shadow_md()
             .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.host_menu = None;
+                cx.notify();
+            }))
             .children(rows.into_iter().enumerate().map(|(i, (label, action))| {
                 div()
                     .id(("host-action", i))
