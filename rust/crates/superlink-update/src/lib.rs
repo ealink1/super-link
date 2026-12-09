@@ -23,6 +23,7 @@
 
 mod apply;
 mod archive;
+mod cleanup;
 mod copy;
 mod download;
 mod error;
@@ -41,6 +42,7 @@ pub use apply::{
     ApplyReport, ApplyRequest, StateRestore, apply_staged, apply_staged_with, validate_request,
 };
 pub use archive::{Limits, safe_archive_path, stage_archive, stage_archive_with};
+pub use cleanup::CleanupPlan;
 pub use download::receive_artifact;
 pub use error::{Result, UpdateError};
 pub use health::Health;

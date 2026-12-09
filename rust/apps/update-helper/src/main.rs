@@ -161,6 +161,9 @@ fn run() -> Result<(), String> {
     }
     let _ = std::fs::remove_file(&health_file);
     let _ = std::fs::remove_file(&request.backup);
+    // Snapshot before the new process can initiate another download. Consume
+    // only after the health check and success report have both completed.
+    let cleanup = superlink_update::CleanupPlan::capture(&root.join("updates"), &request.version);
     let report = superlink_update::apply_staged_with(&request, |request| {
         let package = superlink_update::read_package(&request.target)?;
         let executable = request.target.join(package.executable);
@@ -188,6 +191,15 @@ fn run() -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     if !report.success {
         return Err(report.message);
+    }
+    match cleanup {
+        Ok(plan) => {
+            let failures = plan.remove();
+            if failures > 0 {
+                eprintln!("SuperLink 更新成功，{failures} 项更新缓存未能清理");
+            }
+        }
+        Err(_) => eprintln!("SuperLink 更新成功，更新缓存清理暂未完成"),
     }
     Ok(())
 }
