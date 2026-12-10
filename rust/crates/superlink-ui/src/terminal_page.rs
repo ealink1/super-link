@@ -13,6 +13,7 @@ mod part_host_form;
 mod part_new;
 mod part_rail_button;
 mod screen_element;
+mod scroll;
 mod session_chrome;
 use screen_element::ScreenElement;
 mod terminal_view;
@@ -168,6 +169,7 @@ pub struct TerminalPage {
     focus: FocusHandle,
     running: Arc<AtomicBool>,
     scroll_offset: usize,
+    wheel: scroll::WheelAccumulator,
     filter: String,
     search: Entity<SqlEditor>,
     /// New-host form.

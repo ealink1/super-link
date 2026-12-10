@@ -42,39 +42,7 @@ impl TerminalPage {
                     cx.notify();
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
-                let delta = match event.delta {
-                    gpui::ScrollDelta::Lines(delta) => delta.y,
-                    gpui::ScrollDelta::Pixels(delta) => {
-                        delta.y / this.screen_line_height.max(px(1.0))
-                    }
-                };
-                if delta == 0.0 {
-                    return;
-                }
-                // 全屏程序（vim / less）自己管理画面和滚动：
-                // 把滚轮换成方向键发给它，而不是滚动主屏历史。
-                if this.screen.alternate_screen() {
-                    let key: &[u8] = if delta > 0.0 { b"\x1b[A" } else { b"\x1b[B" };
-                    let steps = delta.abs().round().clamp(1.0, 5.0) as usize;
-                    for _ in 0..steps {
-                        this.send(key, cx);
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                let lines = delta.round() as isize;
-                if lines == 0 {
-                    return;
-                }
-                this.scroll_offset = if lines > 0 {
-                    (this.scroll_offset + lines as usize).min(this.screen.scrollback_len())
-                } else {
-                    this.scroll_offset.saturating_sub((-lines) as usize)
-                };
-                this.selection = None;
-                cx.notify();
-            }));
+            .on_scroll_wheel(cx.listener(|this, event, _, cx| this.on_wheel(event, cx)));
 
         if let Some((host, fingerprint)) = self.pending.clone() {
             area =

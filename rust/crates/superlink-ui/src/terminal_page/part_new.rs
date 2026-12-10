@@ -80,6 +80,7 @@ impl TerminalPage {
             focus: cx.focus_handle(),
             running: Arc::new(AtomicBool::new(false)),
             scroll_offset: 0,
+            wheel: scroll::WheelAccumulator::default(),
             filter: String::new(),
             search,
             form_open: false,
@@ -360,6 +361,7 @@ impl TerminalPage {
             self.parser = vte::Parser::new();
             self.screen = Screen::new(GEOMETRY.cols as usize, GEOMETRY.rows as usize);
             self.scroll_offset = 0;
+            self.wheel = scroll::WheelAccumulator::default();
         }
         cx.notify();
 

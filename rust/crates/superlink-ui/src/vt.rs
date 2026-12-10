@@ -9,6 +9,8 @@ use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Perform};
 
+mod mouse;
+
 pub const SCROLLBACK_LIMIT: usize = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,6 +70,7 @@ pub struct Screen {
     cursor_visible: bool,
     application_cursor: bool,
     bracketed_paste: bool,
+    mouse: mouse::MouseModes,
     replies: Vec<u8>,
 }
 
@@ -90,6 +93,7 @@ impl Screen {
             cursor_visible: true,
             application_cursor: false,
             bracketed_paste: false,
+            mouse: mouse::MouseModes::default(),
             replies: Vec::new(),
         }
     }
@@ -677,6 +681,7 @@ impl Perform for Screen {
                     1 => self.application_cursor = enabled,
                     2004 => self.bracketed_paste = enabled,
                     25 => self.cursor_visible = enabled,
+                    1000 | 1002 | 1003 | 1006 => self.mouse.set(*mode, enabled),
                     47 | 1047 | 1049 if enabled && self.alternate.is_none() => {
                         let grid = std::mem::replace(
                             &mut self.grid,
