@@ -97,7 +97,7 @@ def main():
         plist = {'CFBundleIdentifier': 'io.github.ealink1.superlink.development',
                  'CFBundleName': 'SuperLink', 'CFBundleDisplayName': 'SuperLink',
                  'CFBundleExecutable': 'superlink', 'CFBundlePackageType': 'APPL',
-                 'CFBundleShortVersionString': '0.2.10', 'NSHighResolutionCapable': True}
+                 'CFBundleShortVersionString': '0.2.11', 'NSHighResolutionCapable': True}
         (bundle / 'Info.plist').write_bytes(plistlib.dumps(plist))
     pid_file = DEV / 'superlink.pid'
     if pid_file.exists():
