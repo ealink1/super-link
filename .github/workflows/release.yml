@@ -1,7 +1,11 @@
 name: Release SuperLink
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths:
+      - 'rust/**'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       tag:
@@ -15,27 +19,36 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'push' && github.ref_type == 'branch' && 'release-cache-main' || format('release-{0}', inputs.tag || github.ref_name) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 jobs:
   prepare:
     runs-on: ubuntu-22.04
+    env:
+      WARM_CACHE: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
     outputs:
+      warm_cache: ${{ steps.mode.outputs.warm_cache }}
       version: ${{ steps.source.outputs.version }}
       sha: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.source.outputs.tag }}
       signed: ${{ steps.keys.outputs.signed }}
     steps:
+      - name: Select workflow mode
+        id: mode
+        run: echo "warm_cache=$WARM_CACHE" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
+        if: env.WARM_CACHE == 'false'
         with:
           fetch-depth: 0
           # 手动触发时默认检出 default 分支，而发布 tag 可能在别的分支上；
           # 这里检出全部历史与 tag，后续按解析出的 tag 提交构建。
           ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v5
+        if: env.WARM_CACHE == 'false'
         with:
           python-version: '3.12'
       - name: Resolve immutable version tag
+        if: env.WARM_CACHE == 'false'
         id: source
         shell: bash
         env:
@@ -59,6 +72,7 @@ jobs:
               output.write(f'tag={tag}\nversion={version}\nsha={sha}\n')
           PY
       - name: Report signing availability
+        if: env.WARM_CACHE == 'false'
         id: keys
         env:
           SUPERLINK_RELEASE_PRIVATE_KEY: ${{ secrets.SUPERLINK_RELEASE_PRIVATE_KEY }}
@@ -96,40 +110,50 @@ jobs:
       # 四平台并行构建，每个 runner 用满核数；此前限制为 2 让矩阵最慢项
       # 从约 25 分钟涨到 54 分钟。
       PYTHONUTF8: '1'
-      # 依赖或工具链升级后改这个值，让所有平台重新建一份 target 缓存。
-      CACHE_EPOCH: '2026-12'
+      # 修改影响编译的配置后可提升版本，重新生成默认分支缓存。
+      CACHE_EPOCH: 'v2'
+      PROTOC_VERSION: '35.1'
+      WARM_CACHE: ${{ needs.prepare.outputs.warm_cache }}
       SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
       SUPERLINK_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ needs.prepare.outputs.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
       - uses: actions/setup-python@v5
+        if: env.WARM_CACHE == 'false'
         with:
           python-version: '3.12'
-      # key 里不放 Cargo.lock 的哈希：版本号一改锁文件就变，缓存整体失配，
-      # 四平台全部从零编译（实测最慢项从约 25 分钟涨到 54 分钟）。
-      # Actions 缓存不可变，因此用固定 key 保留首份 target，由 cargo 自身的
-      # fingerprint 做增量更新；依赖升级时用 CACHE_EPOCH 手动换代。
-      - uses: actions/cache@v4
+      # 标签可以读取 main 的缓存，但不能读取其他标签写入的缓存。
+      # 固定键避免每次发版重存数 GB；Cargo 按指纹重编发生变化的依赖。
+      - name: Restore release compiler cache
+        id: release-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ env.CACHE_EPOCH }}
-          restore-keys: release-${{ matrix.goos }}-${{ matrix.goarch }}-
+          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-${{ env.CACHE_EPOCH }}-${{ steps.rust.outputs.cachekey }}
       # `pulsar` 驱动在构建时用 prost-build 编译 .proto，需要 protoc。
-      # Windows 不用 choco：社区源经常 503，直接从官方 release 解压。
+      # 两个平台直接使用官方归档，避免包管理器更新拖慢启动。
       - name: Install protoc (macOS)
-        if: runner.os == 'macOS'
-        run: brew install protobuf
+        if: runner.os == 'macOS' && (env.WARM_CACHE == 'false' || steps.release-cache.outputs.cache-hit != 'true')
+        shell: bash
+        run: |
+          file="protoc-${PROTOC_VERSION}-osx-universal_binary.zip"
+          url="https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/$file"
+          curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 120 \
+            --output "$RUNNER_TEMP/$file" "$url"
+          unzip -q "$RUNNER_TEMP/$file" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
       - name: Install protoc (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (env.WARM_CACHE == 'false' || steps.release-cache.outputs.cache-hit != 'true')
         shell: pwsh
         run: |
-          $version = '35.1'
+          $version = $env:PROTOC_VERSION
           $url = "https://github.com/protocolbuffers/protobuf/releases/download/v$version/protoc-$version-win64.zip"
           $zip = Join-Path $env:RUNNER_TEMP 'protoc.zip'
           $dir = Join-Path $env:RUNNER_TEMP 'protoc'
@@ -138,18 +162,34 @@ jobs:
           # 官方压缩包把可执行文件放在 bin/ 下，只加根目录找不到 protoc。
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dir 'bin')
       - name: Verify protoc is usable
+        if: env.WARM_CACHE == 'false' || steps.release-cache.outputs.cache-hit != 'true'
         shell: bash
         run: protoc --version
       # libduckdb-sys 的 bundled 构建只声明 `-std=c++11`，而 MSVC 会跳过这个开关，
       # 于是 DuckDB 自带的 fmt 缺少 inline variable 支持。cc 会先应用 CXXFLAGS，
       # 这里补上 C++17；clang/GCC 不需要。
       - name: Select MSVC C++17
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (env.WARM_CACHE == 'false' || steps.release-cache.outputs.cache-hit != 'true')
         shell: bash
         run: echo 'CXXFLAGS=/std:c++17' >> "$GITHUB_ENV"
+      - name: Compile release dependencies on main
+        if: env.WARM_CACHE == 'true' && steps.release-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p superlink-driver-agent
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p superlink -p superlink-update-helper
+      - name: Save release compiler cache on main
+        if: env.WARM_CACHE == 'true' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
       # Inno Setup 生成 Windows 安装程序；macOS runner 自带 hdiutil。
       - name: Install Inno Setup (Windows)
-        if: runner.os == 'Windows'
+        if: env.WARM_CACHE == 'false' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -158,10 +198,11 @@ jobs:
           }
           if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is unavailable' }
       - name: Build application package and drivers
+        if: env.WARM_CACHE == 'false'
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist
       - name: Verify Windows application manifest
-        if: runner.os == 'Windows'
+        if: env.WARM_CACHE == 'false' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
@@ -179,11 +220,13 @@ jobs:
           $dependency = $xml.SelectSingleNode("/asm:assembly/asm:dependency/asm:dependentAssembly/asm:assemblyIdentity[@name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0' and @publicKeyToken='6595b64144ccf1df']", $ns)
           if (-not $dependency) { throw 'SuperLink is missing its Common Controls v6 dependency' }
       - name: Verify this platform's release inputs
+        if: env.WARM_CACHE == 'false'
         shell: bash
         run: |
           python tools/verify_release.py --version "$SUPERLINK_VERSION" \
             --platform "${{ matrix.goos }}/${{ matrix.goarch }}"
       - uses: actions/upload-artifact@v4
+        if: env.WARM_CACHE == 'false'
         with:
           name: dist-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/
@@ -192,6 +235,7 @@ jobs:
 
   release:
     needs: [prepare, build]
+    if: needs.prepare.outputs.warm_cache == 'false'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
