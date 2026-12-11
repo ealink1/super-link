@@ -160,6 +160,24 @@ jobs:
       - name: Build application package and drivers
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist
+      - name: Verify Windows application manifest
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $mt = Get-ChildItem -Path "$sdkBin\*\x64\mt.exe" -File |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (-not $mt) { throw 'Windows SDK manifest tool is unavailable' }
+          $app = (Resolve-Path 'bin/SuperLink/superlink.exe').Path
+          $manifest = Join-Path $env:RUNNER_TEMP 'SuperLink.manifest'
+          & $mt.FullName "-inputresource:$app;#1" "-out:$manifest" -nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the embedded application manifest' }
+          [xml]$xml = Get-Content -LiteralPath $manifest -Raw
+          $ns = [System.Xml.XmlNamespaceManager]::new($xml.NameTable)
+          $ns.AddNamespace('asm', 'urn:schemas-microsoft-com:asm.v1')
+          $dependency = $xml.SelectSingleNode("/asm:assembly/asm:dependency/asm:dependentAssembly/asm:assemblyIdentity[@name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0' and @publicKeyToken='6595b64144ccf1df']", $ns)
+          if (-not $dependency) { throw 'SuperLink is missing its Common Controls v6 dependency' }
       - name: Verify this platform's release inputs
         shell: bash
         run: |

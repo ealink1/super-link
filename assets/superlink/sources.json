@@ -588,12 +588,12 @@
     },
     {
       "file": "assets/superlink/play.svg",
-      "source": "local: hand-authored for SuperLink, parity with the GoNavi query toolbar run glyph",
+      "source": "local: hand-authored for SuperLink, query toolbar run glyph",
       "sha256": "48f15b2879ae80aefcdfa2a45b25ab6d558051a88943bbf730324ec774d040dc"
     },
     {
       "file": "assets/superlink/chevron-up-down.svg",
-      "source": "local: hand-authored for SuperLink, parity with the GoNavi combo-box stepper glyph",
+      "source": "local: hand-authored for SuperLink, combo-box stepper glyph",
       "sha256": "bbe8ff8c725cd8322f00bec11bba8b3f77f30c0b1393f7d1bb3a705db7715adb"
     }
   ],

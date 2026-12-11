@@ -6,6 +6,11 @@ no Go source files, Go modules, Go compiler requirement or Go child process.
 SQLite and DuckDB use their bundled native database engines through Rust crates;
 OS frameworks and Cargo dependencies retain their own licenses.
 
+## 2026-12-11 品牌名称清理
+
+中英文 README、设计与验收记录、代码注释和 QA 路径使用 SuperLink 或功能名称。
+原始资源的许可证、署名、来源和哈希继续保留在专用记录中。
+
 ## Historical attribution
 
 The original application and reviewed protocol behavior derive from
@@ -88,31 +93,31 @@ Lucide originals. No historical Go source was restored to the working tree.
 
 ## 2026-11-03 SQL 工作区交互参考
 
-按用户提供的 GoNavi 截图和已安装原生应用的只读界面观察，独立实现 Rust/GPUI
+按用户提供的参考截图和已安装原生应用的只读界面观察，独立实现 Rust/GPUI
 SQL 工作区：连接树常驻及类型分组、多表标签、可调整列宽的滚动网格、底部分页、
 字段类型、JSON 预览、单元格完整值查看/复制与暂存变更保护。
-未复制 GoNavi 代码、图标或打包资源；继续复用现有已归档资源与 SQL 安全构造器。
+未复制参考应用的代码、图标或打包资源；继续复用现有已归档资源与 SQL 安全构造器。
 
 ### SQL 表分类补充
 
-继续基于用户截图及 GoNavi 原生只读界面观察，独立实现列/索引/外键/触发器分类与
+继续基于用户截图及原生界面只读观察，独立实现列/索引/外键/触发器分类与
 右侧结构浏览联动、数据库范围已存查询与行数标注。分类复用既有已归档 SVG，未新增
-GoNavi 代码或二进制资源；外键和触发器编辑未声称已迁移。
+参考应用的代码或二进制资源；外键和触发器编辑未声称已迁移。
 
 ### 2026-11-03 可编辑字段设计器
 
-按用户提供的 GoNavi 字段设计器截图及已安装原生界面的只读观察，独立实现 Rust/GPUI
+按用户提供的字段设计器截图及已安装原生界面的只读观察，独立实现 Rust/GPUI
 字段草稿、类型候选、字段属性、多选、增删/插入/排序、字段复制粘贴、目标表复制与表备注。
 新增纯 SQL 变更计划与应用层完整元数据回读、保存前冲突检查。MySQL 字段变更合为一条
 ALTER TABLE，字段改名/排序保留已有复合主键顺序；提交时仅规范当前连接的字符串转义模式。
 修正原有 MySQL DDL COMMENT/DEFAULT 使用 CONVERT 表达式导致的语法错误；查询过滤字面量
-编码保持不变。无 GoNavi 源代码、图标或打包资源引入。
+编码保持不变。
 
 ### 2026-11-03 表格横向滚动条
 
-按用户标注的 GoNavi 底部滚动条独立实现常驻轨道、比例滑块、拖动和轨道定位，复用表头与数据
+按用户标注的底部滚动条独立实现常驻轨道、比例滑块、拖动和轨道定位，复用表头与数据
 共同的 ScrollHandle。补齐 SQL 工作区/滚动容器宽度约束，防止宽表撑开外层导致滚动范围为零；
-纵向区限制滚动轴并显式转发横向滚轮/Shift 滚轮。未引入 GoNavi 源代码或资源。
+纵向区限制滚动轴并显式转发横向滚轮/Shift 滚轮。
 
 ### 2026-11-03 滚轮方向修正
 
@@ -362,3 +367,7 @@ Shift+Y 只操作横向列；兼容平台已转换为 X 的 Shift 滚轮与触�
 Note 分组区及笔记列表、Shell 主机列表和 SQL 左侧对象树共用纵向滚动条组件。内容溢出时绘制轨道和滑块，支持滚轮、拖动滑块及点击轨道。
 
 四处滚动条的滑块最大高度均为 68 像素。
+
+### Windows 应用启动
+
+为 Windows MSVC 应用嵌入 Common Controls v6 清单，满足 GPUI 的 `TaskDialogIndirect` 导入。发布版采用 Windows GUI 子系统，发布流程校验打包用可执行文件中的清单资源。

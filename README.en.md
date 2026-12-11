@@ -102,6 +102,6 @@ Further reading (currently in Chinese):
 
 ## License and acknowledgments
 
-SuperLink is licensed under the [Apache License 2.0](LICENSE). The project preserves attribution to [GoNavi](https://github.com/Syngnat/GoNavi) and the original licenses and credits for its drivers, icons, fonts, and other third-party resources.
+SuperLink is licensed under the [Apache License 2.0](LICENSE). See the files below for the original licenses and credits for drivers, icons, fonts, and other third-party resources.
 
 See [NOTICE](NOTICE), [UPSTREAM.md](UPSTREAM.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.

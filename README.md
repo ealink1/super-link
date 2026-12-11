@@ -102,6 +102,6 @@ python3 tools/build.py --package
 
 ## 许可证与致谢
 
-SuperLink 采用 [Apache License 2.0](LICENSE)。项目保留 [GoNavi](https://github.com/Syngnat/GoNavi) 的历史归属，以及所使用的驱动、图标、字体和其他第三方资源的原始许可证与署名。
+SuperLink 采用 [Apache License 2.0](LICENSE)。驱动、图标、字体和其他第三方资源的许可证与署名见下方文件。
 
 详情见 [NOTICE](NOTICE)、[UPSTREAM.md](UPSTREAM.md) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

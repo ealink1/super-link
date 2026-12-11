@@ -12,7 +12,10 @@ use superlink_sql::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(std::env::args().nth(1).ok_or("QA root required")?).canonicalize()?;
-    if !root.to_string_lossy().contains("superlink-sql-gonavi-qa-") {
+    if !root
+        .to_string_lossy()
+        .contains("superlink-sql-workspace-qa-")
+    {
         return Err("isolated QA workspace required".into());
     }
     let port: u16 = std::env::args()
