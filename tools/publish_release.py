@@ -224,7 +224,7 @@ def create_draft(repo, tag, source, files, notes, title):
         pending = needs_upload(local, uploaded)
         for name in pending:
             if name in uploaded:
-                gh('release', 'delete-asset', tag, name, '--yes', repo=repo)
+                gh('release', 'delete-asset', tag, name, '--repo', repo, '--yes', repo=repo)
         if pending:
             gh('release', 'upload', tag, '--repo', repo, *(str(by_name[name]) for name in pending), repo=repo)
     info = find_draft(repo, tag)
