@@ -1,18 +1,9 @@
 use super::*;
 use crate::workbench::WorkbenchTab;
 
-pub(super) const ROW_HEIGHT: f32 = 27.;
+pub(super) const ROW_HEIGHT: f32 = 30.;
 pub(super) const COLUMN_PAGE_SIZE: usize = 40;
 pub(super) const INDEX_COLUMN_WIDTH: f32 = 70.;
-
-/// 与 `workbench_grid` 相同的列宽规则。
-fn column_width(bench: &crate::workbench::Workbench, index: usize) -> f32 {
-    bench
-        .column_widths
-        .get(&index)
-        .copied()
-        .unwrap_or(super::workbench_grid::DEFAULT_COLUMN_WIDTH)
-}
 
 impl SuperLinkApp {
     /// Cmd/Ctrl+F 在当前数据页打开查找框；已打开时重新聚焦并选中已有文本。
@@ -72,10 +63,10 @@ impl SuperLinkApp {
                 (bench.column_page * COLUMN_PAGE_SIZE).min(result.columns.len().saturating_sub(1));
             let mut left = INDEX_COLUMN_WIDTH;
             for index in page_start..column {
-                left += column_width(bench, index);
+                left += bench.column_width(index);
             }
-            let cell_width = column_width(bench, column);
-            let vertical = bench.vertical.clone();
+            let cell_width = bench.column_width(column);
+            let vertical = bench.vertical_scroll();
             let top = px(row as f32 * ROW_HEIGHT);
             let viewport = vertical.bounds().size.height;
             let visible_top = -vertical.offset().y;
@@ -165,7 +156,7 @@ impl SuperLinkApp {
                 spread_radius: px(0.),
             }])
             .occlude()
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .child(icons::icon("shell/search.svg", 13.0, muted))
             .child(div().w(px(180.)).child(self.wb_find.clone()))
             .child(div().w(px(48.)).text_color(muted).child(label))

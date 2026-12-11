@@ -64,7 +64,7 @@ impl ConnectionForm {
                     .w(px(80.0))
                     .flex_shrink_0()
                     .text_right()
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .text_color(theme.muted)
                     .child(label.to_string()),
             )
@@ -117,7 +117,7 @@ impl ConnectionForm {
             .items_center()
             .gap_2()
             .cursor_pointer()
-            .text_size(px(TEXT_SIZE))
+            .text_size(crate::ui_typography::size(TEXT_SIZE))
             .text_color(theme.text)
             .on_click(cx.listener(move |this, _, _, cx| this.apply_toggle(toggle, cx)))
             .child(
@@ -133,7 +133,7 @@ impl ConnectionForm {
                     .bg(if on { theme.accent } else { theme.canvas })
                     .children(on.then(|| {
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.surface)
                             .child("✓")
                     })),
@@ -169,7 +169,7 @@ impl ConnectionForm {
                     .on_click(cx.listener(move |this, _, _, cx| this.apply_choice(choice, key, cx)))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_typography::size(12.0))
                             .text_color(if active { theme.surface } else { theme.text })
                             .child(*label),
                     ),
@@ -226,7 +226,7 @@ impl ConnectionForm {
                             if on {
                                 boxed.child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(crate::ui_typography::size(11.0))
                                         .text_color(theme.surface)
                                         .child("✓"),
                                 )
@@ -246,14 +246,14 @@ impl ConnectionForm {
                             )
                             .child(
                                 div()
-                                    .text_size(px(TEXT_SIZE))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                                     .text_color(theme.text)
                                     .child(title.to_string()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_typography::size(11.0))
                                     .text_color(theme.muted)
                                     .child(description.to_string()),
                             ),
@@ -261,7 +261,7 @@ impl ConnectionForm {
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child(if on { "已启用" } else { "未启用" }),
                     ),
@@ -292,11 +292,11 @@ impl ConnectionForm {
             .hover(move |style| style.bg(theme.accent_soft))
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE))
-                    .font_weight(match kind {
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(match kind {
                         ButtonKind::Primary => FontWeight::SEMIBOLD,
                         ButtonKind::Ghost => FontWeight::NORMAL,
-                    })
+                    }))
                     .text_color(fg)
                     .child(label.to_string()),
             )

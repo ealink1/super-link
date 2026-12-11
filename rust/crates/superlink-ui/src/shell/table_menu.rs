@@ -1,11 +1,15 @@
 use super::*;
 
+const MENU_WIDTH: f32 = 204.;
+const MENU_MAX_HEIGHT: f32 = 420.;
+
 /// 对象右键菜单：树和对象页的行共用，记录目标表与弹出位置。
 pub(super) struct TableMenu {
     conn: usize,
     database: String,
-    table: String,
+    entry: superlink_drivers::TableEntry,
     position: gpui::Point<gpui::Pixels>,
+    max_height: gpui::Pixels,
 }
 
 /// 「复制建表语句」用到的列，来自已缓存的结构快照。
@@ -34,19 +38,21 @@ impl SuperLinkApp {
         &mut self,
         conn: usize,
         database: String,
-        table: String,
+        entry: superlink_drivers::TableEntry,
         position: gpui::Point<gpui::Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let bounds = window.viewport_size();
+        let max_height = px(MENU_MAX_HEIGHT).min(bounds.height);
         self.table_menu = Some(TableMenu {
+            max_height,
             conn,
             database,
-            table,
+            entry,
             position: gpui::point(
-                position.x.min((bounds.width - px(196.)).max(px(0.))),
-                position.y.min((bounds.height - px(300.)).max(px(0.))),
+                position.x.min((bounds.width - px(MENU_WIDTH)).max(px(0.))),
+                position.y.min((bounds.height - max_height).max(px(0.))),
             ),
         });
         cx.notify();
@@ -57,13 +63,15 @@ impl SuperLinkApp {
         let theme = self.theme;
         let conn = menu.conn;
         let database = menu.database.clone();
-        let table = menu.table.clone();
+        let table = menu.entry.name.clone();
         let mut panel = div()
             .id("table-action-menu")
             .absolute()
             .left(menu.position.x)
             .top(menu.position.y)
-            .w(px(194.))
+            .w(px(MENU_WIDTH))
+            .max_h(menu.max_height)
+            .overflow_y_scroll()
             .p_1()
             .rounded_md()
             .shadow_md()
@@ -73,48 +81,114 @@ impl SuperLinkApp {
             .border_color(theme.border)
             .flex()
             .flex_col()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.table_menu = None;
                 cx.notify();
             }));
-        for (index, (id, label)) in [
-            ("data", "打开数据"),
-            ("design", "设计表"),
-            ("ddl", "DDL"),
-            ("query", "新建查询"),
-            ("copy-name", "复制名称"),
-            ("copy-ddl", "复制建表语句"),
-            ("clear", "清空表"),
-            ("drop", "删除表"),
-            ("refresh", "刷新统计"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let danger = id == "drop";
-            let color = if danger { theme.danger } else { theme.text };
-            let database = database.clone();
-            let table = table.clone();
+        let can_export = self
+            .profiles
+            .get(conn)
+            .is_some_and(superlink_app::database_export::supported);
+        let can_truncate = matches!(menu.entry.kind.as_str(), "" | "table")
+            && self.profiles.get(conn).is_some_and(|profile| {
+                let dialect = profile.sql_dialect();
+                dialect != "sqlite" && superlink_sql::can_mutate_table(dialect)
+            });
+        for (group, actions) in [
+            (
+                "查看与查询",
+                &[
+                    ("data", "打开数据", "superlink/table.svg"),
+                    ("design", "设计表", "superlink/table-design.svg"),
+                    ("ddl", "查看 DDL", "shell/code.svg"),
+                    ("query", "新建查询", "superlink/new-query.svg"),
+                ][..],
+            ),
+            (
+                "复制与导出",
+                &[
+                    ("copy-name", "复制名称", "shell/copy.svg"),
+                    ("copy-ddl", "复制建表语句", "shell/copy.svg"),
+                    ("export-table", "导出表…", "shell/upload.svg"),
+                    ("export-structure", "导出表结构…", "shell/file-code.svg"),
+                ][..],
+            ),
+            (
+                "维护",
+                &[
+                    ("refresh", "刷新统计", "shell/refresh-cw.svg"),
+                    ("clear", "清空表", "shell/trash-2.svg"),
+                    ("truncate", "截断表", "shell/trash-2.svg"),
+                    ("drop", "删除表", "shell/trash-2.svg"),
+                ][..],
+            ),
+        ] {
             panel = panel.child(
                 div()
-                    .id(("table-menu-action", index))
-                    .h(px(28.))
-                    .px_3()
+                    .h(px(23.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .text_color(color)
-                    .hover(move |style| style.bg(theme.accent_soft))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.table_menu = None;
-                        this.run_table_action(id, conn, database.clone(), table.clone(), cx);
-                    })),
+                    .px_3()
+                    .when(group != "查看与查询", |heading| {
+                        heading
+                            .border_t_1()
+                            .border_color(theme.border.opacity(0.65))
+                    })
+                    .text_size(crate::ui_typography::size(11.))
+                    .text_color(theme.muted)
+                    .child(group),
             );
+            for &(id, label, icon) in actions {
+                if (id.starts_with("export-") && !can_export) || (id == "truncate" && !can_truncate)
+                {
+                    continue;
+                }
+                let danger = matches!(id, "clear" | "truncate" | "drop");
+                let color = if danger { theme.danger } else { theme.text };
+                let database = database.clone();
+                let table = table.clone();
+                panel = panel.child(
+                    div()
+                        .id(id)
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .gap_2()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_color(color)
+                        .hover(move |style| {
+                            style.bg(if danger {
+                                theme.danger.opacity(0.10)
+                            } else {
+                                theme.accent_soft
+                            })
+                        })
+                        .child(icons::icon(
+                            icon,
+                            14.,
+                            if danger { theme.danger } else { theme.muted },
+                        ))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.table_menu = None;
+                            this.run_table_action(
+                                id,
+                                conn,
+                                database.clone(),
+                                table.clone(),
+                                window,
+                                cx,
+                            );
+                        })),
+                );
+            }
         }
         Some(panel.into_any_element())
     }
@@ -125,6 +199,7 @@ impl SuperLinkApp {
         conn: usize,
         database: String,
         table: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
@@ -160,8 +235,17 @@ impl SuperLinkApp {
                 self.notice = Some(format!("已复制表名 {table}").into());
             }
             "copy-ddl" => self.copy_table_ddl(conn, &database, &table, cx),
-            "clear" => self.preview_table_mutation(conn, &database, &table, "clear", cx),
-            "drop" => self.preview_table_mutation(conn, &database, &table, "drop", cx),
+            "export-table" | "export-structure" => {
+                let mode = if action == "export-structure" {
+                    superlink_app::database_export::Mode::Structure
+                } else {
+                    superlink_app::database_export::Mode::StructureAndData
+                };
+                self.choose_table_export(conn, database, table, mode, window, cx);
+            }
+            "clear" | "truncate" | "drop" => {
+                self.preview_table_mutation(conn, &database, &table, action, cx)
+            }
             "refresh" => {
                 self.table_counts
                     .retain(|(index, db, _), _| *index != conn || db != &database);

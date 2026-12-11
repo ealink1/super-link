@@ -16,7 +16,7 @@ impl TerminalPage {
             .min_h(px(0.))
             .min_w(px(0.))
             .text_color(theme.text)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .child(
                 div()
                     .flex()
@@ -26,7 +26,7 @@ impl TerminalPage {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child("远程目录"),
                     )
@@ -112,7 +112,7 @@ impl TerminalPage {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child(if loaded {
                                 format!("{} 项 · 可拖入文件上传", files.len())
@@ -151,7 +151,7 @@ impl TerminalPage {
                     .border_y_1()
                     .border_color(theme.border)
                     .bg(theme.surface)
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(div().flex_1().child("名称 / 修改时间"))
                     .child(div().w(px(72.)).text_right().child("大小")),

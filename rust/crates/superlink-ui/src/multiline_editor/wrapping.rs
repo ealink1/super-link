@@ -113,6 +113,7 @@ pub(super) fn prepaint(
         editor.source_revision,
         f32::from(width).to_bits(),
         f32::from(font_size).to_bits(),
+        style.font_weight.0.to_bits(),
         rich,
     );
     let mut rows = editor.wrapped_rows.clone();

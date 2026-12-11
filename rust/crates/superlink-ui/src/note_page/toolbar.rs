@@ -1,10 +1,10 @@
 //! 笔记格式工具栏：图标按钮 + 模式切换。
 //!
 //! 旧版本把 13 个中文文字按钮和 4 个模式按钮挤在一行，窗口略窄就直接溢出到
-//! 右边缘之外。这里改成固定 26px 的图标按钮，悬停显示说明，窄窗口自动换行。
+//! 右边缘之外。这里改成固定 28px 的图标按钮，悬停显示说明，窄窗口自动换行。
 use super::*;
 
-const TOOL: f32 = 26.0;
+const TOOL: f32 = 28.0;
 
 /// 图标按钮的悬停说明。
 struct Hint {
@@ -31,7 +31,7 @@ impl Render for Hint {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
             .text_color(self.theme.text)
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .shadow_md()
             .child(self.text.clone())
     }
@@ -46,12 +46,14 @@ impl NotePage {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_6()
+            .px_5()
             .py_2()
+            .flex_shrink_0()
+            .border_t_1()
             .border_b_1()
             .border_color(theme.border);
 
-        // 标题没有对应图标，用短文字按钮，仍保持 26px 方块的节奏。
+        // 标题没有对应图标，用短文字按钮，仍保持 28px 方块的节奏。
         for (spec, prefix) in [
             (Tool::label("note-h1", "H1", "一级标题"), "# "),
             (Tool::label("note-h2", "H2", "二级标题"), "## "),
@@ -164,16 +166,16 @@ impl NotePage {
                 div()
                     .id(id)
                     .px(px(10.0))
-                    .h(px(22.0))
+                    .h(px(26.0))
                     .flex()
                     .items_center()
                     .rounded_sm()
                     .cursor_pointer()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_typography::size(11.0))
                     .bg(if active { theme.surface } else { theme.button })
                     .text_color(if active { theme.accent } else { theme.muted })
                     .when(active, |item| {
-                        item.font_weight(FontWeight::SEMIBOLD)
+                        item.font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .shadow_sm()
                             .border_1()
                             .border_color(theme.border)
@@ -258,8 +260,8 @@ impl NotePage {
             } else {
                 theme.surface
             })
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(crate::ui_typography::size(12.0))
+            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
             .text_color(if active { theme.accent } else { theme.muted })
             .hover(move |style| style.bg(theme.accent_soft))
             .tooltip(move |_, cx| cx.new(|_| Hint::new(spec.tip, theme)).into())

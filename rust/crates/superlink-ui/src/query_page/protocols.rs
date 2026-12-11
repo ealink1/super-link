@@ -119,7 +119,7 @@ impl QueryPage {
             .gap_2()
             .px_3()
             .py_2()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(self.theme.text)
             .border_b_1()
             .border_color(self.theme.border);

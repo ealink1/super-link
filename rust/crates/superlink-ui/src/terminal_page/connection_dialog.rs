@@ -50,7 +50,7 @@ impl TerminalPage {
                     .border_1()
                     .border_color(theme.border)
                     .text_color(theme.text)
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .child(
                         div()
                             .flex()
@@ -71,8 +71,8 @@ impl TerminalPage {
                             .child(
                                 div()
                                     .flex_1()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(15.))
+                                    .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
+                                    .text_size(crate::ui_typography::size(15.))
                                     .child(if self.connecting {
                                         "SSH 连接中…"
                                     } else {
@@ -218,7 +218,7 @@ impl TerminalPage {
                                                 .flex()
                                                 .flex_col()
                                                 .gap_2()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui_typography::size(11.))
                                                 .text_color(theme.muted)
                                                 .child(format!("已保存指纹：{expected}"))
                                                 .child(format!("服务器指纹：{observed}"))
@@ -240,7 +240,7 @@ impl TerminalPage {
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui_typography::size(11.))
                                     .text_color(theme.muted)
                                     .child(if self.connecting {
                                         "连接日志仅显示阶段说明"

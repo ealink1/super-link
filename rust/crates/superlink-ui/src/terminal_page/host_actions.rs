@@ -105,7 +105,7 @@ impl TerminalPage {
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(if i == 3 { theme.danger } else { theme.text })
                     .hover(move |s| s.bg(theme.accent_soft))
                     .child(label.to_string())
@@ -168,7 +168,7 @@ impl TerminalPage {
         .detach();
     }
     pub(super) fn test_host(&mut self, confirmed: bool, cx: &mut Context<Self>) {
-        if self.form_busy {
+        if self.form_busy || self.form_credentials_loading {
             return;
         }
         // Consume the previous challenge before validation so a new error or

@@ -7,6 +7,7 @@ mod connection_dialog;
 mod events;
 mod host_actions;
 mod host_cards;
+mod host_secrets;
 mod input;
 mod keyboard;
 mod part_host_form;
@@ -159,6 +160,7 @@ pub struct TerminalPage {
     settings: Arc<superlink_app::SettingsService>,
     hosts: Arc<HostService>,
     theme: Theme,
+    host_rows_scroll: crate::vertical_scrollbar::VerticalScrollbar,
     host_list: Vec<ShellHost>,
     selected: usize,
     status: SharedString,
@@ -179,6 +181,9 @@ pub struct TerminalPage {
     form_port: Entity<SqlEditor>,
     form_user: Entity<SqlEditor>,
     form_password: Entity<SqlEditor>,
+    form_credentials_loading: bool,
+    form_show_password: bool,
+    form_show_passphrase: bool,
     form_notes: Entity<SqlEditor>,
     form_group: Entity<SqlEditor>,
     form_tags: Entity<SqlEditor>,
@@ -631,7 +636,7 @@ fn protocol_badge(theme: Theme) -> impl IntoElement {
         .px_1()
         .rounded_sm()
         .bg(theme.accent_soft)
-        .text_size(px(10.0))
+        .text_size(crate::ui_typography::size(10.0))
         .text_color(theme.accent)
         .child("SSH")
 }

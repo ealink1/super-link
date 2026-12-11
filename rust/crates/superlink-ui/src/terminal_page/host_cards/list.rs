@@ -43,22 +43,35 @@ impl TerminalPage {
                             .child(list_header(theme))
                             .child(
                                 div()
-                                    .id("host-list-rows")
+                                    .relative()
                                     .flex()
                                     .flex_col()
                                     .flex_1()
                                     .min_h(px(0.))
-                                    .overflow_y_scroll()
-                                    .children(hosts.into_iter().enumerate().map(
-                                        |(position, (index, host))| {
-                                            self.host_list_row(
-                                                index,
-                                                host,
-                                                position + 1 < count,
-                                                cx,
-                                            )
-                                        },
-                                    )),
+                                    .child(
+                                        div()
+                                            .id("host-list-rows")
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_h(px(0.))
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.host_rows_scroll.handle)
+                                            .children(hosts.into_iter().enumerate().map(
+                                                |(position, (index, host))| {
+                                                    self.host_list_row(
+                                                        index,
+                                                        host,
+                                                        position + 1 < count,
+                                                        cx,
+                                                    )
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        self.host_rows_scroll
+                                            .render("shell-host-list-scrollbar", theme),
+                                    ),
                             ),
                     ),
             )
@@ -88,7 +101,7 @@ impl TerminalPage {
             .h(px(72.))
             .px_4()
             .gap_4()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .line_height(px(18.))
             .when(separator, |row| {
                 row.border_b_1().border_color(theme.border.opacity(0.55))
@@ -122,8 +135,10 @@ impl TerminalPage {
                                         div()
                                             .min_w(px(0.))
                                             .truncate()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(crate::ui_typography::size(13.))
+                                            .font_weight(crate::ui_typography::weight(
+                                                FontWeight::SEMIBOLD,
+                                            ))
                                             .text_color(theme.text)
                                             .child(host.name.clone()),
                                     )
@@ -141,7 +156,7 @@ impl TerminalPage {
                                             .min_w(px(0.))
                                             .truncate()
                                             .font_family("monospace")
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui_typography::size(11.5))
                                             .child(address),
                                     )
                                     .when(!notes.is_empty(), |line| {
@@ -226,8 +241,8 @@ fn list_header(theme: Theme) -> Div {
         .bg(theme.button)
         .border_b_1()
         .border_color(theme.border)
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(crate::ui_typography::size(11.))
+        .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
         .text_color(theme.muted)
         .child(
             div()

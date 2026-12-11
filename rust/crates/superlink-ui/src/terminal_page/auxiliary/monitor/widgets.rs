@@ -41,20 +41,20 @@ pub(super) fn card(
         .bg(theme.surface)
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(crate::ui_typography::size(12.))
                 .text_color(theme.muted)
                 .child(title.to_string()),
         )
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(crate::ui_typography::size(14.))
                 .whitespace_nowrap()
-                .font_weight(gpui::FontWeight::BOLD)
+                .font_weight(crate::ui_typography::weight(gpui::FontWeight::BOLD))
                 .child(value),
         )
         .child(
             div()
-                .text_size(px(11.))
+                .text_size(crate::ui_typography::size(11.))
                 .text_color(theme.muted)
                 .child(caption),
         )
@@ -88,7 +88,7 @@ pub(super) fn section(
         .gap_2()
         .child(
             div()
-                .font_weight(gpui::FontWeight::BOLD)
+                .font_weight(crate::ui_typography::weight(gpui::FontWeight::BOLD))
                 .text_color(theme.muted)
                 .child(title.to_string()),
         )

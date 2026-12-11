@@ -77,7 +77,7 @@ impl SuperLinkApp {
                 .pl(px(tree_style::object_indent(database)
                     + 12.
                     + tree_style::GAP))
-                .text_size(px(tree_style::FONT))
+                .text_size(crate::ui_typography::size(tree_style::FONT))
                 .text_color(theme.muted)
                 .cursor_pointer()
                 .hover(move |s| s.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)))
@@ -114,7 +114,7 @@ impl SuperLinkApp {
                     .gap(px(tree_style::GAP))
                     .pl(px(tree_style::object_indent(database)))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(theme.muted)
                     .child(self.tree_fold_button(
                         SharedString::from(format!("fold-object-group-{key}")),
@@ -143,7 +143,7 @@ impl SuperLinkApp {
                             .px(px(4.))
                             .rounded_full()
                             .bg(theme.border.opacity(0.3))
-                            .text_size(px(9.))
+                            .text_size(crate::ui_typography::size(9.))
                             .child(entries.len().to_string()),
                     )
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
@@ -167,7 +167,7 @@ impl SuperLinkApp {
                     tree = tree.child(
                         div()
                             .pl(px(40.))
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child("已显示前 200 个对象，请使用类型过滤缩小范围"),
                     );

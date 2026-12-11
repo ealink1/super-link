@@ -5,6 +5,7 @@
 
 pub mod catalog;
 pub mod data_changes;
+pub mod database_export;
 pub mod documents;
 pub mod drafts;
 pub mod driver_install;

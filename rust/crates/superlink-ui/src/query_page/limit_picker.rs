@@ -70,10 +70,11 @@ impl QueryPage {
                             .flex()
                             .items_center()
                             .rounded_sm()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(if selected { theme.accent } else { theme.text })
                             .when(selected, |row| {
-                                row.bg(theme.accent_soft).font_weight(FontWeight::SEMIBOLD)
+                                row.bg(theme.accent_soft)
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             })
                             .cursor_pointer()
                             .hover(move |row| row.bg(theme.hover))

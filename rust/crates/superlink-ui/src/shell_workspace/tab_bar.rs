@@ -14,7 +14,7 @@ impl ShellWorkspace {
                     .items_center()
                     .gap_1()
                     .h(px(34.0))
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .px_2()
             })
             .when(!visible, |row| row.h(px(0.)).overflow_hidden())
@@ -63,7 +63,7 @@ impl ShellWorkspace {
                                         } else {
                                             gpui::transparent_black()
                                         })
-                                        .text_size(px(12.0))
+                                        .text_size(crate::ui_typography::size(12.0))
                                         .text_color(if active { theme.text } else { theme.muted })
                                         .cursor_pointer()
                                         .hover(move |style| {

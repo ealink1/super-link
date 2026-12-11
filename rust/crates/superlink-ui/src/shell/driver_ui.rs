@@ -1,7 +1,14 @@
 use super::*;
+mod picker;
+mod status;
+mod view;
 pub(super) struct DriverUi {
     kind: String,
     checksum: Entity<SqlEditor>,
+    search: Entity<SqlEditor>,
+    filter: String,
+    expanded: bool,
+    local_open: bool,
     release: Option<superlink_app::updates::Release>,
     pub(super) cancel: Option<superlink_app::QueryCancel>,
     message: SharedString,
@@ -12,9 +19,32 @@ impl DriverUi {
         checksum.update(cx, |editor, cx| {
             editor.set_placeholder("官方发布文件的 SHA256 校验和", cx)
         });
+        let shell = cx.entity().downgrade();
+        let search = cx.new(|cx| {
+            let mut editor = SqlEditor::new(cx);
+            editor.set_placeholder("搜索数据源名称…", cx);
+            editor.set_on_change(
+                move |text, app| {
+                    let text = text.to_string();
+                    let shell = shell.clone();
+                    app.defer(move |app| {
+                        let _ = shell.update(app, |this, cx| {
+                            this.drivers.filter = text;
+                            cx.notify();
+                        });
+                    });
+                },
+                cx,
+            );
+            editor
+        });
         Self {
             kind: "postgres".into(),
             checksum,
+            search,
+            filter: String::new(),
+            expanded: false,
+            local_open: false,
             release: None,
             cancel: None,
             message: "选择数据源后，从签名发布下载或从本地文件安装驱动。".into(),
@@ -22,136 +52,6 @@ impl DriverUi {
     }
 }
 impl SuperLinkApp {
-    pub(super) fn drivers_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        let installed = self.queries.installed_drivers();
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_color(theme.text)
-            .text_size(px(12.))
-            .child(div().font_weight(FontWeight::BOLD).child("驱动管理"))
-            .child(
-                div()
-                    .id("driver-type-list")
-                    .max_h(px(120.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(superlink_domain::catalog().iter().map(|descriptor| {
-                        let kind = descriptor.key.to_string();
-                        let active = kind == self.drivers.kind;
-                        let available = installed
-                            .iter()
-                            .any(|d| d.kind == kind && d.problem.is_none());
-                        div()
-                            .id(SharedString::from(format!("install-driver-{kind}")))
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(if active {
-                                theme.accent_soft
-                            } else {
-                                theme.canvas
-                            })
-                            .child(format!(
-                                "{}{}",
-                                descriptor.name,
-                                if available { " ✓" } else { "" }
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.drivers.cancel.is_none() {
-                                    this.drivers.kind = kind.clone();
-                                    cx.notify();
-                                }
-                            }))
-                    })),
-            )
-            .child(self.drivers.message.clone());
-        if let Some(driver) = installed.iter().find(|d| d.kind == self.drivers.kind) {
-            panel = panel.child(driver.problem.clone().unwrap_or_else(|| {
-                if driver.verified {
-                    "已校验并可用".into()
-                } else {
-                    "已发现，首次使用前校验".into()
-                }
-            }));
-        }
-        if self.drivers.cancel.is_some() {
-            return panel
-                .child(
-                    div()
-                        .id("stop-driver-install")
-                        .cursor_pointer()
-                        .child("取消驱动任务")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(cancel) = this.drivers.cancel.clone() {
-                                cx.background_executor()
-                                    .spawn(async move {
-                                        cancel.cancel();
-                                    })
-                                    .detach();
-                            }
-                        })),
-                )
-                .into_any_element();
-        }
-        panel = panel
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("check-driver-release")
-                            .cursor_pointer()
-                            .text_color(theme.accent)
-                            .child("检查驱动发布")
-                            .on_click(cx.listener(|this, _, _, cx| this.check_driver_release(cx))),
-                    )
-                    .children(self.drivers.release.as_ref().map(|_| {
-                        div()
-                            .id("download-selected-driver")
-                            .cursor_pointer()
-                            .text_color(theme.accent)
-                            .child("下载并安装所选驱动")
-                            .on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.install_selected_driver(None, cx)
-                                }),
-                            )
-                    })),
-            )
-            .child(self.drivers.checksum.clone())
-            .child(
-                div()
-                    .id("choose-local-driver")
-                    .cursor_pointer()
-                    .child("从本地驱动文件安装…")
-                    .on_click(cx.listener(|_this, _, _, cx| {
-                        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
-                            files: true,
-                            directories: false,
-                            multiple: false,
-                            prompt: Some("选择与当前数据源对应的驱动代理文件".into()),
-                        });
-                        cx.spawn(async move |this, cx| {
-                            if let Ok(Ok(Some(paths))) = picker.await
-                                && let Some(path) = paths.into_iter().next()
-                            {
-                                let _ = this.update(cx, |this, cx| {
-                                    this.install_selected_driver(Some(path), cx)
-                                });
-                            }
-                        })
-                        .detach();
-                    })),
-            );
-        panel.into_any_element()
-    }
     fn check_driver_release(&mut self, cx: &mut Context<Self>) {
         if self.drivers.cancel.is_some() {
             return;
@@ -159,6 +59,7 @@ impl SuperLinkApp {
         let cancel = superlink_app::QueryCancel::new();
         self.drivers.cancel = Some(cancel.clone());
         self.drivers.message = "正在检查签名驱动发布…".into();
+        self.drivers.release = None;
         let task = cx
             .background_executor()
             .spawn(async move { superlink_app::updates::check_drivers(&cancel) });

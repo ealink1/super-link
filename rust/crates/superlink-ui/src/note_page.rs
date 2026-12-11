@@ -4,18 +4,24 @@ use gpui::{
     AnyElement, Context, Entity, Focusable, FontWeight, KeyDownEvent, Render, SharedString, Window,
     div, prelude::*, px,
 };
-use std::collections::HashSet;
 use std::sync::Arc;
 use superlink_app::NotebookService;
 use superlink_domain::{Note, Notebook};
+mod content;
+mod deletion;
 mod editing;
 mod files;
 mod groups;
+mod layout;
+mod navigation;
+mod note_list;
 mod persistence;
 mod preview;
+mod resize;
+pub(crate) mod settings;
 mod sidebar;
 mod toolbar;
-use preview::{markdown_blocks, snippet, stamp, trimmed};
+use preview::{markdown_blocks, stamp, trimmed};
 const PREVIEW_BYTES: usize = 256 << 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoteView {
@@ -41,7 +47,6 @@ pub struct NotePage {
     /// 当前分组筛选。`None` 是「全部笔记」，`Some("")` 是默认分组，
     /// 这样才能单独筛选默认分组——旧实现用空串同时表示两者，点了没反应。
     group_filter: Option<String>,
-    collapsed: HashSet<String>,
     notice: Option<SharedString>,
     error: Option<SharedString>,
     body_editor: Entity<SqlTextEditor>,
@@ -54,11 +59,20 @@ pub struct NotePage {
     pending_save: Option<persistence::PendingSave>,
     loaded: bool,
     change: u64,
+    sidebar_width: f32,
+    group_list_height: Option<f32>,
+    resize_drag: Option<resize::Drag>,
+    groups_scroll: crate::vertical_scrollbar::VerticalScrollbar,
+    notes_scroll: crate::vertical_scrollbar::VerticalScrollbar,
     groups_open: bool,
+    group_focus_pending: bool,
+    group_error: Option<SharedString>,
     group_editor: Entity<SqlEditor>,
     renaming_group: Option<String>,
     move_open: bool,
-    delete_confirm: bool,
+    delete_confirm: Option<SharedString>,
+    group_delete_confirm: Option<String>,
+    delete_focus: gpui::FocusHandle,
 }
 
 impl NotePage {
@@ -165,7 +179,6 @@ impl NotePage {
             selected: None,
             view: NoteView::Read,
             group_filter: None,
-            collapsed: HashSet::new(),
             notice: None,
             error: None,
             body_editor,
@@ -178,11 +191,24 @@ impl NotePage {
             pending_save: None,
             loaded: false,
             change: 0,
+            sidebar_width: 280.,
+            group_list_height: None,
+            resize_drag: None,
+            groups_scroll: Default::default(),
+            notes_scroll: Default::default(),
             groups_open: false,
-            group_editor: cx.new(SqlEditor::new),
+            group_focus_pending: false,
+            group_error: None,
+            group_editor: cx.new(|cx| {
+                let mut editor = SqlEditor::new(cx);
+                editor.set_placeholder("分组名称", cx);
+                editor
+            }),
             renaming_group: None,
             move_open: false,
-            delete_confirm: false,
+            delete_confirm: None,
+            group_delete_confirm: None,
+            delete_focus: cx.focus_handle(),
         }
     }
     pub(crate) fn save_document(&mut self, cx: &mut Context<Self>) {
@@ -268,7 +294,7 @@ impl NotePage {
             self.bind_note(cx);
         }
         self.notice = None;
-        self.delete_confirm = false;
+        self.delete_confirm = None;
         cx.notify();
     }
 
@@ -283,7 +309,7 @@ impl NotePage {
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_string().into());
         self.notice = None;
-        self.delete_confirm = false;
+        self.delete_confirm = None;
         self.bind_note(cx);
         cx.notify();
     }
@@ -303,9 +329,6 @@ impl NotePage {
         self.view = NoteView::Read;
         self.query.clear();
         self.search.update(cx, |e, cx| e.set_text("", cx));
-        if self.collapsed.contains("default") && self.target_group().is_empty() {
-            self.collapsed.remove("default");
-        }
         self.bind_note(cx);
         // 新建后直接进标题输入，省掉「先点一下标题框」这一步。
         self.title_editor
@@ -368,115 +391,5 @@ impl NotePage {
     fn current_mut(&mut self) -> Option<&mut Note> {
         let id = self.selected.as_ref()?.to_string();
         self.notebook.notes.iter_mut().find(|n| n.id == id)
-    }
-}
-impl Render for NotePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
-        div()
-            .flex()
-            .size_full()
-            .bg(theme.surface)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                this.handle_shortcut(event, window, cx);
-            }))
-            .child(self.sidebar(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .h(px(48.0))
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .text_size(px(12.0))
-                            .text_color(theme.muted)
-                            .child(
-                                self.error
-                                    .clone()
-                                    .or_else(|| self.notice.clone())
-                                    .unwrap_or_else(|| {
-                                        if !self.loaded {
-                                            "正在读取本地笔记…".into()
-                                        } else if self.saving {
-                                            "正在保存…".into()
-                                        } else if self.dirty {
-                                            "有未保存修改".into()
-                                        } else {
-                                            "本地笔记已保存".into()
-                                        }
-                                    }),
-                            )
-                            .child(div().flex_1())
-                            .child(self.action(
-                                "note-export",
-                                "导出",
-                                |this, cx| this.export_markdown(cx),
-                                cx,
-                            ))
-                            .child(self.action(
-                                "note-move",
-                                "移动到分组",
-                                |this, cx| {
-                                    this.move_open = !this.move_open;
-                                    cx.notify();
-                                },
-                                cx,
-                            ))
-                            .child(self.action(
-                                "note-delete",
-                                "删除",
-                                |this, cx| {
-                                    if this.view == NoteView::Trash {
-                                        this.delete_confirm = true;
-                                        cx.notify();
-                                    } else {
-                                        this.delete_current(cx);
-                                    }
-                                },
-                                cx,
-                            )),
-                    )
-                    .children(self.groups_open.then(|| self.groups_panel(cx)))
-                    .children(self.move_open.then(|| self.move_panel(cx)))
-                    .children(self.delete_confirm.then(|| {
-                        div()
-                            .flex()
-                            .gap_3()
-                            .p_3()
-                            .bg(theme.warning_bg)
-                            .child("永久删除后无法恢复。")
-                            .child(self.action(
-                                "note-delete-confirm",
-                                "永久删除",
-                                |this, cx| {
-                                    let id = this.selected.as_ref().map(|id| id.to_string());
-                                    this.notebook.notes.retain(|n| Some(&n.id) != id.as_ref());
-                                    this.selected = None;
-                                    this.delete_confirm = false;
-                                    this.changed(cx);
-                                },
-                                cx,
-                            ))
-                            .child(self.action(
-                                "note-delete-cancel",
-                                "取消",
-                                |this, cx| {
-                                    this.delete_confirm = false;
-                                    cx.notify();
-                                },
-                                cx,
-                            ))
-                    }))
-                    .child(self.content(cx)),
-            )
     }
 }

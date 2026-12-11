@@ -1,0 +1,227 @@
+use super::*;
+
+impl NotePage {
+    pub(super) fn note_list(&self, group_height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let visible = self.visible_notes();
+        let title = if self.view == NoteView::Trash {
+            "回收站".to_string()
+        } else {
+            self.group_filter
+                .as_deref()
+                .map(|id| self.group_name(id))
+                .unwrap_or_else(|| "全部笔记".into())
+        };
+        let mut list = div()
+            .id("note-list")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.notes_scroll.handle);
+        for note in &visible {
+            list = list.child(self.note_row(note, cx));
+        }
+        if visible.is_empty() {
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .py_8()
+                    .child(icons::icon("shell/file-code.svg", 26., theme.muted))
+                    .child(
+                        div()
+                            .text_size(crate::ui_typography::size(12.))
+                            .text_color(theme.muted)
+                            .child(if !self.query.is_empty() {
+                                "没有匹配的笔记"
+                            } else if self.view == NoteView::Trash {
+                                "回收站是空的"
+                            } else {
+                                "还没有笔记"
+                            }),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .pt_3()
+                    .pb_3()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icons::icon("shell/notebook-pen.svg", 17., theme.accent))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(crate::ui_typography::size(14.))
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                                    .text_color(theme.text)
+                                    .child("笔记"),
+                            )
+                            .child(
+                                div()
+                                    .id("note-new")
+                                    .h(px(30.))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1()
+                                    .rounded_md()
+                                    .bg(theme.accent)
+                                    .text_color(theme.surface)
+                                    .text_size(crate::ui_typography::size(12.))
+                                    .cursor_pointer()
+                                    .hover(|s| s.opacity(0.9))
+                                    .child(icons::icon("shell/plus.svg", 14., theme.surface))
+                                    .child("新建笔记")
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.new_note(window, cx)
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(34.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface)
+                            .child(icons::icon("shell/search.svg", 14., theme.muted))
+                            .child(div().flex_1().min_w(px(0.)).child(self.search.clone())),
+                    ),
+            )
+            .child(self.note_group_filters(group_height, cx))
+            .child(self.group_resize_handle(group_height, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pt_3()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(crate::ui_typography::size(12.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                            .text_color(theme.text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(crate::ui_typography::size(11.))
+                            .text_color(theme.muted)
+                            .child(format!("{} 篇", visible.len())),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(list)
+                    .child(self.notes_scroll.render("note-list-scrollbar", theme)),
+            )
+            .child(self.note_sidebar_actions(cx))
+            .into_any_element()
+    }
+
+    fn note_row(&self, note: &Note, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let active = self.selected.as_ref().map(|id| id.as_str()) == Some(note.id.as_str());
+        let id = note.id.clone();
+        let title = if note.title.trim().is_empty() {
+            "未命名笔记".into()
+        } else {
+            note.title.clone()
+        };
+        div()
+            .id(SharedString::from(format!("note-{}", note.id)))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .min_h(px(30.))
+            .flex_shrink_0()
+            .rounded_md()
+            .border_1()
+            .border_color(if active {
+                theme.accent.opacity(0.35)
+            } else {
+                gpui::transparent_black()
+            })
+            .bg(if active {
+                theme.accent_soft
+            } else {
+                gpui::transparent_black()
+            })
+            .cursor_pointer()
+            .hover(move |s| s.bg(theme.accent_soft))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(crate::ui_typography::size(13.))
+                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
+                    .text_color(theme.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .max_w(px(86.))
+                    .truncate()
+                    .text_size(crate::ui_typography::size(11.))
+                    .text_color(theme.muted)
+                    .child(self.group_name(&note.group_id)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(crate::ui_typography::size(11.))
+                    .text_color(theme.muted)
+                    .child(stamp(note)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.select(&id, cx)))
+            .into_any_element()
+    }
+}

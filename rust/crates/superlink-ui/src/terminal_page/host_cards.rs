@@ -36,8 +36,8 @@ impl TerminalPage {
                 )
                 .child(
                     div()
-                        .text_size(px(17.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(crate::ui_typography::size(17.))
+                        .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                         .text_color(theme.text)
                         .child(if empty {
                             "添加第一台主机"
@@ -47,7 +47,7 @@ impl TerminalPage {
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(crate::ui_typography::size(12.))
                         .text_color(theme.muted)
                         .child(if empty {
                             "保存 SSH 连接，集中管理你的远程服务器"
@@ -64,7 +64,7 @@ impl TerminalPage {
                         .rounded_md()
                         .bg(theme.accent)
                         .text_color(theme.surface)
-                        .text_size(px(12.))
+                        .text_size(crate::ui_typography::size(12.))
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.88))
                         .child(if empty {
@@ -138,8 +138,8 @@ impl TerminalPage {
             div()
                 .min_w(px(0.))
                 .truncate()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(crate::ui_typography::size(14.))
+                .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                 .text_color(theme.text)
                 .child(host.name.clone()),
         );
@@ -147,7 +147,7 @@ impl TerminalPage {
             .min_w(px(0.))
             .truncate()
             .font_family("monospace")
-            .text_size(px(11.5))
+            .text_size(crate::ui_typography::size(11.5))
             .text_color(theme.muted)
             .child(address);
         card.w(px(300.))
@@ -169,14 +169,17 @@ impl TerminalPage {
                             .gap_1()
                             .child(title)
                             .child(
-                                div().text_size(px(11.)).text_color(theme.muted).child(
-                                    if host.operating_system.is_empty() {
-                                        "SSH 服务器"
-                                    } else {
-                                        &host.operating_system
-                                    }
-                                    .to_owned(),
-                                ),
+                                div()
+                                    .text_size(crate::ui_typography::size(11.))
+                                    .text_color(theme.muted)
+                                    .child(
+                                        if host.operating_system.is_empty() {
+                                            "SSH 服务器"
+                                        } else {
+                                            &host.operating_system
+                                        }
+                                        .to_owned(),
+                                    ),
                             ),
                     )
                     .child(self.host_menu_button(index, cx)),
@@ -194,7 +197,7 @@ impl TerminalPage {
                             div()
                                 .min_w(px(0.))
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(crate::ui_typography::size(12.))
                                 .text_color(theme.muted)
                                 .child(notes.to_owned()),
                         )

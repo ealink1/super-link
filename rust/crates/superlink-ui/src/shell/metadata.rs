@@ -62,6 +62,7 @@ impl SuperLinkApp {
                 .unwrap_or(0);
             self.expanded_conns.clear();
             self.expanded_dbs.clear();
+            self.selected_table = None;
             self.expanded_tables.clear();
             self.conn_dbs.clear();
             self.conn_db_note.clear();

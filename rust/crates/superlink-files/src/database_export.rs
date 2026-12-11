@@ -20,6 +20,12 @@ use crate::export::{Encoder, ExportOptions, Format};
 use crate::limits::{MAX_DATABASE_OBJECTS, MAX_DUMP_BYTES};
 use crate::value::Cell;
 
+mod ddl;
+mod options;
+mod table;
+pub use options::{Options, supports_database_context, supports_drop_existing};
+pub use table::{TableOutput, save_table};
+
 /// Receives result columns and rows pushed by a database driver.
 pub trait RowConsumer {
     /// Declares the columns of the result set.
@@ -131,6 +137,7 @@ struct DumpJob<'a> {
     source: &'a dyn ExportSource,
     profile: &'a Profile,
     scope: &'a str,
+    options: Options,
 }
 
 impl DumpJob<'_> {
@@ -157,6 +164,34 @@ pub fn save_with_progress(
     include_data: bool,
     notify: Option<&mut dyn FnMut(&Progress)>,
 ) -> Result<ExportSummary> {
+    save_configured(
+        cancel,
+        source,
+        profile,
+        scope,
+        path,
+        Options {
+            include_data,
+            include_database_context: supports_database_context(profile.sql_dialect()),
+            drop_existing: false,
+            overwrite: false,
+        },
+        notify,
+    )
+}
+
+/// Writes a configurable SQL dump with atomic publication and bounded progress.
+pub fn save_configured(
+    cancel: &dyn Cancellation,
+    source: &dyn ExportSource,
+    profile: &Profile,
+    scope: &str,
+    path: impl AsRef<Path>,
+    options: Options,
+    notify: Option<&mut dyn FnMut(&Progress)>,
+) -> Result<ExportSummary> {
+    options.validate(profile.sql_dialect())?;
+    let include_data = options.include_data;
     let mut silent = |_: &Progress| {};
     let notify: &mut dyn FnMut(&Progress) = match notify {
         Some(callback) => callback,
@@ -177,6 +212,7 @@ pub fn save_with_progress(
         source,
         profile,
         scope,
+        options,
     };
     let objects = source.objects(cancel, &profile.id, scope)?;
     if objects.len() > MAX_DATABASE_OBJECTS {
@@ -208,7 +244,7 @@ pub fn save_with_progress(
     state.phase = "写入文件并校验".to_string();
     state.table.clear();
     state_report(&state, notify);
-    temp.commit(path, false)?;
+    temp.commit(path, options.overwrite)?;
     state.phase = "完成".to_string();
     state.done = true;
     state_report(&state, notify);
@@ -226,13 +262,17 @@ fn write_dump_body(
     let dialect = job.dialect();
     let mysql = matches!(normalize(dialect).as_str(), "mysql" | "mariadb");
     let mut summary = ExportSummary::default();
-    if mysql {
+    if job.options.include_database_context {
         let database = quote_identifier(dialect, job.scope)?;
         write_dump(
             output,
-            format!(
-                "USE {database};\nSET @SUPERLINK_OLD_FK=@@FOREIGN_KEY_CHECKS;\nSET FOREIGN_KEY_CHECKS=0;\n"
-            ),
+            format!("CREATE DATABASE IF NOT EXISTS {database};\nUSE {database};\n"),
+        )?;
+    }
+    if mysql {
+        write_dump(
+            output,
+            "SET @SUPERLINK_OLD_FK=@@FOREIGN_KEY_CHECKS;\nSET FOREIGN_KEY_CHECKS=0;\n".into(),
         )?;
     }
 
@@ -265,6 +305,20 @@ fn write_dump_body(
                 object.name
             )));
         }
+        if job.options.drop_existing {
+            write_dump(
+                output,
+                format!(
+                    "DROP TABLE IF EXISTS {};\n",
+                    options::output_name(job, &object)?
+                ),
+            )?;
+        }
+        let ddl = if !job.options.include_database_context && supports_database_context(dialect) {
+            ddl::retarget(ddl, &options::output_name(job, &object)?)?
+        } else {
+            ddl.to_owned()
+        };
         write_dump(output, format!("{};\n\n", ddl.trim_end_matches(';')))?;
         tables.push(object);
         summary.tables += 1;
@@ -324,7 +378,7 @@ fn export_table_data(
     }
     let mut options = ExportOptions::new(Format::InsertSql);
     options.dialect = dialect.to_string();
-    options.table = name.clone();
+    options.table = options::output_name(job, object)?;
     let mut encoder = Encoder::new(output, job.cancel, options)?;
     let execution = Execution {
         revision: job.profile.revision,

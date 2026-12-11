@@ -19,15 +19,38 @@ impl SuperLinkApp {
         let mut bar = div()
             .flex()
             .items_center()
+            .whitespace_nowrap()
             .gap_1()
-            .h(px(38.))
+            .h(px(42.))
             .flex_shrink_0()
             .px_2()
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(icons::icon("superlink/table.svg", 15., theme.accent))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                            .child(bench.table.clone()),
+                    )
+                    .children((!bench.selected.is_empty()).then(|| {
+                        div()
+                            .flex_shrink_0()
+                            .text_size(crate::ui_typography::size(11.))
+                            .text_color(theme.accent)
+                            .child(format!("已选 {} 行", bench.selected.len()))
+                    })),
+            )
             .child(self.edit_button(
                 "wb-refresh",
                 "刷新",
@@ -36,6 +59,18 @@ impl SuperLinkApp {
             ));
         if bench.tab == WorkbenchTab::Data {
             bar = bar
+                .child(self.edit_button(
+                    "wb-fit-columns",
+                    "适应列宽",
+                    |this, cx| {
+                        if let Some(bench) = this.workbench.as_mut() {
+                            bench.fit_columns();
+                        }
+                        this.wb_column_drag = None;
+                        cx.notify();
+                    },
+                    cx,
+                ))
                 .child(self.edit_button(
                     "wb-tools",
                     "筛选 / 导入",
@@ -47,10 +82,15 @@ impl SuperLinkApp {
                     },
                     cx,
                 ))
-                .child(self.edit_button("wb-new-row", "+ 行", |this, cx| this.add_data_row(cx), cx))
+                .child(self.edit_button(
+                    "wb-new-row",
+                    "新增行",
+                    |this, cx| this.add_data_row(cx),
+                    cx,
+                ))
                 .child(self.edit_button(
                     "wb-remove-row",
-                    "删行",
+                    "删除所选",
                     |this, cx| this.delete_data_rows(cx),
                     cx,
                 ))
@@ -86,7 +126,8 @@ impl SuperLinkApp {
             .px_2()
             .border_t_1()
             .border_color(theme.border)
-            .text_size(px(11.))
+            .bg(theme.canvas)
+            .text_size(crate::ui_typography::size(11.))
             .text_color(theme.muted);
         for tab in WorkbenchTab::ALL {
             bar = bar.child(
@@ -97,12 +138,12 @@ impl SuperLinkApp {
                     .py_1()
                     .rounded_md()
                     .bg(if b.tab == tab {
-                        gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.15)
+                        theme.accent_soft
                     } else {
                         theme.surface
                     })
                     .text_color(if b.tab == tab {
-                        gpui::Hsla::from(gpui::rgb(0x17823b))
+                        theme.accent
                     } else {
                         theme.muted
                     })

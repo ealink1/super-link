@@ -36,7 +36,7 @@ impl SuperLinkApp {
                         + tree_style::INDENT
                         + 12.
                         + tree_style::GAP))
-                    .text_size(px(tree_style::FONT))
+                    .text_size(crate::ui_typography::size(tree_style::FONT))
                     .text_color(theme.text)
                     .cursor_pointer()
                     .rounded_md()

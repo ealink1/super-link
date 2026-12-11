@@ -1,4 +1,6 @@
 use super::*;
+
+mod settings;
 use gpui::px;
 use std::sync::{
     Arc,
@@ -98,7 +100,7 @@ impl SuperLinkApp {
         let cancel = superlink_app::QueryCancel::new();
         self.updates.cancel = Some(cancel.clone());
         self.updates.release = None;
-        self.updates.message = "正在检测签名发布…".into();
+        self.updates.message = "正在检查更新…".into();
         let task = cx
             .background_executor()
             .spawn(async move { superlink_app::updates::check(&cancel) });
@@ -113,16 +115,22 @@ impl SuperLinkApp {
                         this.updates.release = Some(release);
                         this.updates.dialog = Dialog::Confirm;
                     }
-                    Ok(Some(_)) => this.show_update_message(
-                        "当前已是最新稳定版本",
-                        "当前已是最新稳定版本。",
-                        cx,
-                    ),
-                    Ok(None) => this.show_update_message(
-                        "暂无可用的公开稳定版本",
-                        "目标仓库尚未发布公开稳定版本；Release 草稿和预发布不会用于应用更新。",
-                        cx,
-                    ),
+                    Ok(Some(_)) => {
+                        this.updates.message = "当前已是最新稳定版本".into();
+                        this.show_update_message(
+                            "当前已是最新稳定版本",
+                            "当前已是最新稳定版本。",
+                            cx,
+                        );
+                    }
+                    Ok(None) => {
+                        this.updates.message = "暂无可用的公开稳定版本".into();
+                        this.show_update_message(
+                            "暂无可用的公开稳定版本",
+                            "目标仓库尚未发布公开稳定版本；Release 草稿和预发布不会用于应用更新。",
+                            cx,
+                        );
+                    }
                     Err(error) => {
                         this.updates.message = "更新检查失败".into();
                         this.show_update_message("更新检查失败", error, cx);
@@ -257,6 +265,13 @@ impl SuperLinkApp {
             .border_color(if primary { theme.accent } else { theme.border })
             .bg(if primary { theme.accent } else { theme.surface })
             .text_color(if primary { theme.surface } else { theme.text })
+            .hover(move |s| {
+                if primary {
+                    s.opacity(0.88)
+                } else {
+                    s.bg(theme.accent_soft)
+                }
+            })
             .child(label.into())
             .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
             .into_any_element()
@@ -272,7 +287,7 @@ impl SuperLinkApp {
             .border_1()
             .border_color(if fresh { theme.accent } else { theme.border })
             .text_color(if fresh { theme.surface } else { theme.muted })
-            .font_weight(FontWeight::BOLD)
+            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
             .child(value.to_string())
             .into_any_element()
     }
@@ -296,14 +311,14 @@ impl SuperLinkApp {
             .border_color(theme.border)
             .bg(theme.canvas)
             .text_color(theme.text)
-            .text_size(px(12.));
+            .text_size(crate::ui_typography::size(12.));
         match self.updates.dialog {
             Dialog::Message => {
                 card = card
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(crate::ui_typography::size(15.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                             .child(self.updates.card_title.clone()),
                     )
                     .child(self.updates.card_body.clone())
@@ -322,8 +337,8 @@ impl SuperLinkApp {
                 card = card
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(crate::ui_typography::size(15.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                             .child("正在下载更新包"),
                     )
                     .child(
@@ -357,8 +372,8 @@ impl SuperLinkApp {
                 card = card
                     .child(
                         div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(crate::ui_typography::size(15.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                             .child(if self.updates.prepared.is_some() {
                                 "更新已准备"
                             } else {
@@ -436,64 +451,6 @@ impl SuperLinkApp {
             .bg(gpui::rgba(0x00000044))
             .occlude()
             .child(card)
-            .into_any_element()
-    }
-
-    /// Version and update controls for the settings page, mirroring the Go
-    /// settings centre's "关于与更新" section.
-    pub(super) fn update_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        let busy = self.updates.cancel.is_some();
-        let mut actions = div().flex().items_center().gap_3();
-        actions = actions.child(
-            div()
-                .id("check-updates")
-                .cursor_pointer()
-                .text_color(if busy { theme.muted } else { theme.accent })
-                .child("检测更新")
-                .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
-        );
-        if busy {
-            actions = actions.child(
-                div()
-                    .id("cancel-update")
-                    .cursor_pointer()
-                    .child("取消更新任务")
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_update_task(cx))),
-            );
-        }
-        if let Some(release) = self.updates.release.as_ref()
-            && self.updates.prepared.is_none()
-        {
-            actions = actions.child(
-                div()
-                    .id("start-update")
-                    .cursor_pointer()
-                    .text_color(theme.accent)
-                    .child(format!("下载 {}", release.manifest.version))
-                    .on_click(cx.listener(|this, _, _, cx| this.download_update(cx))),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_size(px(12.))
-            .text_color(theme.text)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.version_chip(superlink_app::updates::current_version(), false))
-                    .child(
-                        div()
-                            .text_color(theme.muted)
-                            .child("更新仓库 ealink1/super-link"),
-                    ),
-            )
-            .child(self.updates.message.clone())
-            .child(actions)
             .into_any_element()
     }
 }

@@ -16,16 +16,16 @@ impl SuperLinkApp {
         div()
             .flex()
             .items_start()
-            .gap(px(1.))
-            .pt(px(6.))
-            .w(px(23.))
+            .gap(px(2.))
+            .pt(px(7.))
+            .w(px(34.))
             .h_full()
             .flex_shrink_0()
             .child(
                 div()
                     .id(("wb-column-filter", index))
-                    .w(px(12.))
-                    .h(px(14.))
+                    .w(px(16.))
+                    .h(px(18.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -34,12 +34,8 @@ impl SuperLinkApp {
                     .hover(move |s| s.bg(theme.accent_soft))
                     .child(icons::icon(
                         "superlink/filter.svg",
-                        9.,
-                        if filtered {
-                            theme.accent
-                        } else {
-                            theme.muted.opacity(0.7)
-                        },
+                        10.,
+                        if filtered { theme.accent } else { theme.muted },
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -55,8 +51,8 @@ impl SuperLinkApp {
             .child(
                 div()
                     .id(("wb-column-sort", index))
-                    .w(px(9.))
-                    .h(px(14.))
+                    .w(px(14.))
+                    .h(px(18.))
                     .rounded_sm()
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.accent_soft))
@@ -82,11 +78,7 @@ impl SuperLinkApp {
                                     if let Ok(path) = path.build() {
                                         window.paint_path(
                                             path,
-                                            if active {
-                                                theme.accent
-                                            } else {
-                                                theme.muted.opacity(0.55)
-                                            },
+                                            if active { theme.accent } else { theme.muted },
                                         );
                                     }
                                 }

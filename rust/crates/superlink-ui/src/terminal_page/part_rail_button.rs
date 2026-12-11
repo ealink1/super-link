@@ -62,8 +62,8 @@ impl TerminalPage {
                         div()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(13.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .child(if self.group.is_empty() {
                                 "全部主机".to_owned()
                             } else {
@@ -77,7 +77,7 @@ impl TerminalPage {
                             .py(px(2.))
                             .rounded_md()
                             .bg(theme.button)
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child(count.to_string()),
                     ),
@@ -95,7 +95,7 @@ impl TerminalPage {
                         .rounded_md()
                         .bg(theme.accent_soft)
                         .text_color(theme.accent)
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .cursor_pointer()
                         .child(div().min_w(px(0.)).truncate().child(self.tag.clone()))
                         .child(icons::icon("shell/x.svg", 11., theme.accent))
@@ -110,7 +110,7 @@ impl TerminalPage {
                     .max_w(px(180.))
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(theme.muted)
                     .child(notice.clone())
             }))

@@ -64,6 +64,7 @@ impl QueryPage {
             column_page: 0,
             column_widths: HashMap::new(),
             column_drag: None,
+            result_horizontal: gpui::ScrollHandle::new(),
             inspected: None,
             profiles,
             queries,
@@ -424,8 +425,8 @@ impl QueryPage {
             ))
             .child(
                 div()
-                    .text_size(px(crate::theme::TEXT_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
                     .text_color(theme.warning_text)
                     .child(format!(
                         "该语句来自历史记录，{count} 处字面量已被替换为 ?，执行前请手动补值"
@@ -467,8 +468,8 @@ impl QueryPage {
             ))
             .child(
                 div()
-                    .text_size(px(crate::theme::TEXT_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
                     .text_color(theme.warning_text)
                     .child(format!(
                         "执行前请检查语句：将修改数据或结构，或仍含 {placeholders} 处待填写的占位符。确认执行？"
@@ -487,7 +488,7 @@ impl QueryPage {
                     .on_click(cx.listener(|this, _event, _window, cx| this.cancel_execution(cx)))
                     .child(
                         div()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.warning_text)
                             .child("取消"),
                     ),
@@ -503,8 +504,8 @@ impl QueryPage {
                     .on_click(cx.listener(|this, _event, _window, cx| this.confirm_execution(cx)))
                     .child(
                         div()
-                            .text_size(px(crate::theme::TEXT_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                            .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
                             .text_color(theme.surface)
                             .child("仍然执行"),
                     ),
@@ -516,6 +517,12 @@ impl QueryPage {
         if self.history_open {
             self.reload_history(cx);
         }
+        cx.notify();
+    }
+
+    pub fn open_history(&mut self, cx: &mut Context<Self>) {
+        self.history_open = true;
+        self.reload_history(cx);
         cx.notify();
     }
 

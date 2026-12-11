@@ -183,8 +183,8 @@ pub(super) fn source_card(
                 .min_w(px(0.0))
                 .child(
                     div()
-                        .text_size(px(TEXT_SIZE))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(crate::ui_typography::size(TEXT_SIZE))
+                        .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                         .text_color(theme.text)
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -192,7 +192,7 @@ pub(super) fn source_card(
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_typography::size(11.0))
                         .text_color(theme.muted)
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -207,7 +207,12 @@ pub(super) fn step_strip(active: usize, theme: Theme) -> impl IntoElement {
     let mut strip = div().flex().items_center().gap_1();
     for (index, label) in labels.iter().enumerate() {
         if index > 0 {
-            strip = strip.child(div().text_size(px(11.0)).text_color(theme.muted).child("—"));
+            strip = strip.child(
+                div()
+                    .text_size(crate::ui_typography::size(11.0))
+                    .text_color(theme.muted)
+                    .child("—"),
+            );
         }
         let on = index == active;
         strip = strip.child(
@@ -215,7 +220,7 @@ pub(super) fn step_strip(active: usize, theme: Theme) -> impl IntoElement {
                 .px_2()
                 .py(px(2.0))
                 .rounded_full()
-                .text_size(px(11.0))
+                .text_size(crate::ui_typography::size(11.0))
                 .text_color(if on { theme.surface } else { theme.muted })
                 .bg(if on { theme.accent } else { theme.canvas })
                 .child(SharedString::from(*label)),

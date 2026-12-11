@@ -50,7 +50,7 @@ impl SuperLinkApp {
     pub(super) fn workbench_scrollbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let handle = self.workbench.as_ref().unwrap().horizontal.clone();
         let paint = handle.clone();
-        let vertical = self.workbench.as_ref().unwrap().vertical.clone();
+        let vertical = self.workbench.as_ref().unwrap().vertical_scroll();
         let theme = self.theme;
         div()
             .id("wb-horizontal-scrollbar")
@@ -101,10 +101,11 @@ impl SuperLinkApp {
                     move |bounds, _, window, _| {
                         let horizontal = paint.clone();
                         let vertical = vertical.clone();
+                        let current_view = window.current_view();
                         // Capture before GPUI's nested scrollers can remap Y to X,
                         // or apply Shift+wheel to both axes.
                         window.on_mouse_event(
-                            move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                            move |event: &gpui::ScrollWheelEvent, phase, _window, cx| {
                                 if phase != gpui::DispatchPhase::Capture
                                     || !horizontal.bounds().contains(&event.position)
                                 {
@@ -116,18 +117,30 @@ impl SuperLinkApp {
                                     f32::from(delta.y),
                                     event.modifiers.shift,
                                 );
-                                horizontal.set_offset(point(
-                                    (horizontal.offset().x + px(x))
-                                        .clamp(-horizontal.max_offset().width, px(0.)),
-                                    horizontal.offset().y,
-                                ));
-                                vertical.set_offset(point(
-                                    vertical.offset().x,
-                                    (vertical.offset().y + px(y))
-                                        .clamp(-vertical.max_offset().height, px(0.)),
-                                ));
+                                let old_x = horizontal.offset();
+                                let old_y = vertical.offset();
+                                let next_x = point(
+                                    px(wheel_offset(
+                                        f32::from(old_x.x),
+                                        x,
+                                        f32::from(horizontal.max_offset().width),
+                                    )),
+                                    old_x.y,
+                                );
+                                let next_y = point(
+                                    old_y.x,
+                                    px(wheel_offset(
+                                        f32::from(old_y.y),
+                                        y,
+                                        f32::from(vertical.max_offset().height),
+                                    )),
+                                );
+                                if next_x != old_x || next_y != old_y {
+                                    horizontal.set_offset(next_x);
+                                    vertical.set_offset(next_y);
+                                    cx.notify(current_view);
+                                }
                                 cx.stop_propagation();
-                                window.refresh();
                             },
                         );
                         let viewport = f32::from(paint.bounds().size.width);
@@ -189,9 +202,24 @@ fn wheel_axes(x: f32, y: f32, shift: bool) -> (f32, f32) {
     }
 }
 
+fn wheel_offset(current: f32, delta: f32, max: f32) -> f32 {
+    if !delta.is_finite() {
+        return current;
+    }
+    (current + delta).clamp(-max.max(0.), 0.)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Geometry, wheel_axes};
+    use super::{Geometry, wheel_axes, wheel_offset};
+    #[test]
+    fn pixel_scroll_keeps_fractional_motion_and_stops_at_edges() {
+        assert_eq!(wheel_offset(-10., -0.25, 100.), -10.25);
+        assert_eq!(wheel_offset(0., 20., 100.), 0.);
+        assert_eq!(wheel_offset(-100., -20., 100.), -100.);
+        assert_eq!(wheel_offset(-10., f32::NAN, 100.), -10.);
+        assert_eq!(wheel_offset(0., -20., 0.), 0.);
+    }
     #[test]
     fn ordinary_wheel_is_vertical_and_shift_wheel_is_horizontal_only() {
         assert_eq!(wheel_axes(0., -48., false), (0., -48.));

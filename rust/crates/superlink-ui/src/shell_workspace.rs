@@ -28,6 +28,14 @@ pub struct ShellWorkspace {
     last_active: Option<usize>,
 }
 impl ShellWorkspace {
+    pub(crate) fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
+        self.picker.update(cx, |_, cx| cx.notify());
+        for tab in &self.tabs {
+            tab.page.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
     pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) {
         self.open(None, cx);
     }
@@ -317,7 +325,7 @@ impl ShellWorkspace {
             } else {
                 Some(
                     div()
-                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.text)
                         .child(label),
                 )

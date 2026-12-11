@@ -13,12 +13,8 @@ impl SuperLinkApp {
         let table_indent = object_indent + tree_style::INDENT;
         let name = entry.name.clone();
         let is_view = entry.kind == "view";
-        let active = self.workbench.as_ref().is_some_and(|b| {
-            b.conn == index
-                && b.database == database
-                && b.table == entry.name
-                && b.tab == crate::workbench::WorkbenchTab::Data
-        });
+        let selection = (index, database.clone(), name.clone());
+        let active = self.selected_table.as_ref() == Some(&selection);
         let expanded = self
             .expanded_tables
             .contains(&(index, database.clone(), name.clone()));
@@ -26,9 +22,8 @@ impl SuperLinkApp {
         let edit_database = database.clone();
         let open_name = entry.name.clone();
         let open_database = database.clone();
-        let query_database = database.clone();
         let menu_database = database.clone();
-        let menu_name = entry.name.clone();
+        let menu_entry = entry.clone();
         let mut block = div()
             .flex()
             .flex_col()
@@ -92,42 +87,14 @@ impl SuperLinkApp {
                         .cursor_pointer()
                         .on_click(cx.listener(
                             move |this, event: &gpui::ClickEvent, _window, cx| {
-                                if event.click_count() >= 2 {
+                                this.selected_table = Some(selection.clone());
+                                if event.click_count() == 2 {
                                     this.open_workbench(
                                         index,
                                         open_database.clone(),
                                         open_name.clone(),
                                         cx,
                                     );
-                                    cx.notify();
-                                    return;
-                                }
-                                if this.open_protocol_object(index, &query_database, &name, cx) {
-                                    return;
-                                }
-                                if !this.park_workbench(cx) {
-                                    return;
-                                }
-                                if let Some(profile) = this.profiles.get(index).cloned() {
-                                    let object = crate::workbench::Workbench::new(
-                                        index,
-                                        query_database.clone(),
-                                        name.clone(),
-                                        Vec::new(),
-                                    );
-                                    if let Ok((sql, _)) =
-                                        object.page_statements(profile.sql_dialect())
-                                    {
-                                        this.workspace = Workspace::Sql;
-                                        this.query_page.update(cx, |page, cx| {
-                                            page.load_table_query(
-                                                profile,
-                                                query_database.clone(),
-                                                sql,
-                                                cx,
-                                            )
-                                        });
-                                    }
                                 }
                                 cx.notify();
                             },
@@ -139,7 +106,7 @@ impl SuperLinkApp {
                                 this.show_table_menu(
                                     index,
                                     menu_database.clone(),
-                                    menu_name.clone(),
+                                    menu_entry.clone(),
                                     event.position,
                                     window,
                                     cx,
@@ -157,14 +124,14 @@ impl SuperLinkApp {
                         ))
                         .child(
                             div()
-                                .text_size(px(tree_style::FONT))
+                                .text_size(crate::ui_typography::size(tree_style::FONT))
                                 .text_color(theme.text)
                                 .child(SharedString::from(entry.name.clone())),
                         )
                         .children(self.table_row_label(index, &database, &entry.name).map(
                             |count| {
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(crate::ui_typography::size(10.))
                                     .text_color(theme.muted)
                                     .child(count)
                             },
@@ -187,7 +154,7 @@ impl SuperLinkApp {
                 subtree = subtree.child(
                     div()
                         .pl(px(30.))
-                        .text_size(px(tree_style::FONT))
+                        .text_size(crate::ui_typography::size(tree_style::FONT))
                         .text_color(theme.muted)
                         .child("加载中…"),
                 );
@@ -197,7 +164,7 @@ impl SuperLinkApp {
                     subtree = subtree.child(
                         div()
                             .pl(px(30.))
-                            .text_size(px(tree_style::FONT))
+                            .text_size(crate::ui_typography::size(tree_style::FONT))
                             .text_color(theme.muted)
                             .child(note.clone()),
                     );
@@ -208,7 +175,7 @@ impl SuperLinkApp {
                             subtree = subtree.child(
                                 div()
                                     .pl(px(30.))
-                                    .text_size(px(tree_style::FONT))
+                                    .text_size(crate::ui_typography::size(tree_style::FONT))
                                     .text_color(theme.muted)
                                     .child("没有表"),
                             );
@@ -219,7 +186,7 @@ impl SuperLinkApp {
                         subtree = subtree.child(
                             div()
                                 .pl(px(30.))
-                                .text_size(px(tree_style::FONT))
+                                .text_size(crate::ui_typography::size(tree_style::FONT))
                                 .text_color(theme.muted)
                                 .child("加载中…"),
                         )
@@ -231,7 +198,7 @@ impl SuperLinkApp {
                     subtree = subtree.child(
                         div()
                             .pl(px(30.))
-                            .text_size(px(tree_style::FONT))
+                            .text_size(crate::ui_typography::size(tree_style::FONT))
                             .text_color(theme.muted)
                             .child(note.clone()),
                     );
@@ -289,7 +256,7 @@ impl SuperLinkApp {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(tree_style::FONT))
+                                    .text_size(crate::ui_typography::size(tree_style::FONT))
                                     .text_color(theme.text)
                                     .child(SharedString::from(database.clone())),
                             ),
@@ -303,7 +270,7 @@ impl SuperLinkApp {
                                 subtree = subtree.child(
                                     div()
                                         .pl(px(44.))
-                                        .text_size(px(tree_style::FONT))
+                                        .text_size(crate::ui_typography::size(tree_style::FONT))
                                         .text_color(theme.muted)
                                         .child("没有表"),
                                 );
@@ -315,7 +282,7 @@ impl SuperLinkApp {
                             subtree = subtree.child(
                                 div()
                                     .pl(px(44.))
-                                    .text_size(px(tree_style::FONT))
+                                    .text_size(crate::ui_typography::size(tree_style::FONT))
                                     .text_color(theme.muted)
                                     .child("加载中…"),
                             )

@@ -108,7 +108,7 @@ fn compact_card(
         .flex()
         .items_center()
         .gap_1()
-        .text_size(px(11.))
+        .text_size(crate::ui_typography::size(11.))
         .text_color(theme.muted)
         .child(icons::icon(
             match title {
@@ -145,7 +145,7 @@ fn compact_card(
                     .flex_col()
                     .gap_1()
                     .font_family("monospace")
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(theme.text)
                     .child(div().min_w(px(0.)).truncate().child(value))
                     .child(div().min_w(px(0.)).truncate().child(caption)),
@@ -165,9 +165,9 @@ fn compact_card(
                     .min_w(px(0.))
                     .truncate()
                     .font_family("monospace")
-                    .text_size(px(18.))
+                    .text_size(crate::ui_typography::size(18.))
                     .line_height(px(24.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     .text_color(if progress.is_some_and(|value| value >= 0.9) {
                         theme.danger
                     } else {
@@ -196,7 +196,7 @@ fn compact_card(
             .justify_between()
             .gap_1()
             .min_w(px(0.))
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .text_color(theme.muted)
             .children(
                 caption

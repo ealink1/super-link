@@ -17,6 +17,13 @@ use crate::scratch::Scratch;
 pub(crate) const STAGE_PREFIX: &str = ".superlink-stage-";
 const EXTRACT_PREFIX: &str = ".extract-";
 
+/// Use the verified incoming package's helper so updater fixes apply immediately.
+pub fn staged_helper(request: &ApplyRequest) -> Result<std::path::PathBuf> {
+    crate::validate_request(request)?;
+    let package = read_package(&request.stage)?;
+    Ok(request.stage.join(package.helper))
+}
+
 /// Extracts a downloaded package and stages it beside the installed one.
 ///
 /// `archive` must already have passed [`crate::verify_release`] or

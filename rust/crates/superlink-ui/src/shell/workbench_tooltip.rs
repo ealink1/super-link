@@ -56,7 +56,7 @@ impl Render for ColumnTooltip {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
             .text_color(self.theme.text)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .shadow_md()
             .children(self.lines.iter().cloned().map(|line| div().child(line)))
     }

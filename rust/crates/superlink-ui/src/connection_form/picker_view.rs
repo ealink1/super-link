@@ -35,18 +35,18 @@ impl ConnectionForm {
                     }))
                     .child(
                         div()
-                            .text_size(px(TEXT_SIZE))
-                            .font_weight(if on {
+                            .text_size(crate::ui_typography::size(TEXT_SIZE))
+                            .font_weight(crate::ui_typography::weight(if on {
                                 FontWeight::SEMIBOLD
                             } else {
                                 FontWeight::NORMAL
-                            })
+                            }))
                             .text_color(if on { theme.text } else { theme.muted })
                             .child(category),
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child(count.to_string()),
                     ),
@@ -92,14 +92,14 @@ impl ConnectionForm {
                     .py_8()
                     .child(
                         div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(15.0))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .text_color(theme.text)
                             .child("没有匹配的数据源"),
                     )
                     .child(
                         div()
-                            .text_size(px(TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(TEXT_SIZE))
                             .text_color(theme.muted)
                             .child("试试其他名称，或切换左侧分类"),
                     ),
@@ -144,7 +144,7 @@ impl ConnectionForm {
                         spread_radius: px(0.0),
                     }])
                     .text_color(theme.text)
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         // 页头：品牌、步骤条、关闭
@@ -171,16 +171,16 @@ impl ConnectionForm {
                                             .bg(theme.accent)
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
-                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_size(crate::ui_typography::size(11.0))
+                                                    .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                                                     .text_color(theme.surface)
                                                     .child("SL"),
                                             ),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(15.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(crate::ui_typography::size(15.0))
+                                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                                             .child("SuperLink"),
                                     ),
                             )
@@ -246,20 +246,20 @@ impl ConnectionForm {
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .text_size(px(15.0))
-                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_size(crate::ui_typography::size(15.0))
+                                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                                                     .child(selected_label),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(12.0))
+                                                    .text_size(crate::ui_typography::size(12.0))
                                                     .text_color(theme.muted)
                                                     .child(format!("{total} 个类型")),
                                             )
                                             .child(div().flex_1())
                                             .child(
                                                 div()
-                                                    .text_size(px(11.0))
+                                                    .text_size(crate::ui_typography::size(11.0))
                                                     .text_color(theme.muted)
                                                     .child(format!(
                                                         "单击进入配置表单 · 窗口 {:.0}×{:.0}",
@@ -280,7 +280,7 @@ impl ConnectionForm {
                             .h(px(42.0))
                             .border_t_1()
                             .border_color(theme.border)
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child("JVM 连接器不在本版本范围内；选中类型后可在「网络与安全」配置 SSH、代理与 TLS。"),
                     ),

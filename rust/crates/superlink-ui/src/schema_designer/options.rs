@@ -18,7 +18,7 @@ impl SchemaDesigner {
             .px_3()
             .py_2()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .child(div().text_color(theme.muted).child(if mysql {
                 "表级选项；修改后会在保存时生成 ALTER TABLE 语句"
             } else {
@@ -64,7 +64,7 @@ impl SchemaDesigner {
             .px_3()
             .py_2()
             .gap_2()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .child(
                 div()
                     .text_color(theme.muted)
@@ -100,7 +100,7 @@ impl SchemaDesigner {
             .overflow_y_scroll()
             .px_3()
             .py_2()
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .text_color(color)
             .child(text)
             .into_any_element()

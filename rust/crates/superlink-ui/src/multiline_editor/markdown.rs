@@ -103,7 +103,7 @@ impl MarkdownLine {
             .map(|(len, decoration)| {
                 let mut font = style.font();
                 if decoration.bold {
-                    font.weight = gpui::FontWeight::BOLD;
+                    font.weight = crate::ui_typography::weight(gpui::FontWeight::BOLD);
                 }
                 if decoration.italic {
                     font.style = gpui::FontStyle::Italic;

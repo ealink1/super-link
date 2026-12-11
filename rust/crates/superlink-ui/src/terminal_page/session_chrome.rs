@@ -40,7 +40,7 @@ impl TerminalPage {
             .border_t_1()
             .border_color(theme.border)
             .text_color(theme.text)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .child(
                 div()
                     .id("session-files")

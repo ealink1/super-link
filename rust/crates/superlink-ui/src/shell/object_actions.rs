@@ -325,7 +325,7 @@ impl SuperLinkApp {
             .border_color(theme.border)
             .flex()
             .flex_col()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.connection_actions = None;

@@ -89,12 +89,14 @@ impl SuperLinkApp {
         self.declared_groups = self.groups.declared();
         self.group_note = None;
         self.group_rename = None;
+        self.group_move = None;
         self.groups_open = true;
         cx.notify();
     }
 
     pub(super) fn close_groups(&mut self, cx: &mut Context<Self>) {
         self.groups_open = false;
+        self.group_move = None;
         self.group_rename = None;
         cx.notify();
     }
@@ -149,22 +151,8 @@ impl SuperLinkApp {
         );
     }
 
-    /// 把连接移到下一个分组（循环）。
-    pub(super) fn move_profile_next(&mut self, id: String, cx: &mut Context<Self>) {
-        let summaries = superlink_app::groups::summarize(&self.profiles, &self.declared_groups);
-        let Some(profile) = self.profiles.iter().find(|profile| profile.id == id) else {
-            return;
-        };
-        let current = superlink_app::groups::display_group(&profile.group);
-        let index = summaries
-            .iter()
-            .position(|group| group.name == current)
-            .map(|position| position + 1)
-            .unwrap_or(0);
-        let Some(next) = summaries.get(index % summaries.len().max(1)) else {
-            return;
-        };
-        let target = next.name.clone();
+    pub(super) fn move_profile_to(&mut self, id: String, target: String, cx: &mut Context<Self>) {
+        self.group_move = None;
         self.group_job(
             move |groups| {
                 groups.move_profile(&id, &target)?;

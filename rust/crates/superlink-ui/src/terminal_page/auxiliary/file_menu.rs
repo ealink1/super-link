@@ -21,7 +21,7 @@ impl TerminalPage {
             .bg(theme.surface)
             .border_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_file_menu(cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -80,7 +80,7 @@ impl TerminalPage {
                 )
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .text_color(theme.muted)
                         .child("文件夹必须为空"),
                 )

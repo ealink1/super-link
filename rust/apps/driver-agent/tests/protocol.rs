@@ -147,6 +147,24 @@ fn sqlite_bound_values_transaction_catalog_and_stream_share_one_connection() {
     }
     assert_eq!(rows, 10000);
 }
+
+#[test]
+fn export_catalog_distinguishes_tables_from_views() {
+    let mut agent = Agent::new("sqlite");
+    agent.connect("sqlite");
+    agent.call(json!({"method":"exec","query":"CREATE TABLE items(id INTEGER)"}));
+    agent.call(json!({"method":"exec","query":"CREATE VIEW summary AS SELECT id FROM items"}));
+    let value = agent.call(json!({"method":"getTableObjects"}));
+    assert_eq!(
+        value["data"],
+        json!([{"name":"items","kind":"table"},{"name":"summary","kind":"view"}])
+    );
+    // Existing callers retain the original names-only catalog contract.
+    assert_eq!(
+        agent.call(json!({"method":"getTables"}))["data"],
+        json!(["items", "summary"])
+    );
+}
 #[test]
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
 fn duckdb_table_structure_and_exact_decimal_work_without_external_services() {

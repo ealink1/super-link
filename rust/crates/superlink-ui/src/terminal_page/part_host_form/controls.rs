@@ -7,8 +7,8 @@ impl TerminalPage {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(12.))
-            .font_weight(FontWeight::BOLD)
+            .text_size(crate::ui_typography::size(12.))
+            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
             .child(icons::icon(icon, 14., self.theme.muted))
             .child(title.to_owned())
     }
@@ -21,7 +21,7 @@ impl TerminalPage {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(self.theme.muted)
                     .child(label.to_owned()),
             )
@@ -56,7 +56,7 @@ impl TerminalPage {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(self.theme.muted)
                     .child(label.to_owned()),
             )
@@ -104,11 +104,11 @@ impl TerminalPage {
                             theme.button
                         })
                         .text_color(if selected { theme.accent } else { theme.muted })
-                        .font_weight(if selected {
+                        .font_weight(crate::ui_typography::weight(if selected {
                             FontWeight::SEMIBOLD
                         } else {
                             FontWeight::NORMAL
-                        })
+                        }))
                         .hover(move |style| {
                             style.bg(if selected { theme.surface } else { theme.hover })
                         })
@@ -129,7 +129,7 @@ impl TerminalPage {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(theme.muted)
                     .child("操作系统"),
             )
@@ -156,7 +156,7 @@ impl TerminalPage {
                                     theme.surface
                                 })
                                 .text_color(if selected { theme.accent } else { theme.muted })
-                                .text_size(px(12.))
+                                .text_size(crate::ui_typography::size(12.))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(theme.accent_soft))
                                 .child(system)
@@ -201,11 +201,11 @@ impl TerminalPage {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .child("记住密码和私钥口令")
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child(if selected {
                                 "凭据将加密保存在本机"
@@ -241,7 +241,7 @@ impl TerminalPage {
             .border_color(if primary { theme.accent } else { theme.border })
             .bg(if primary { theme.accent } else { theme.surface })
             .text_color(if primary { theme.surface } else { theme.text })
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .when(disabled, |style| {
                 style.opacity(0.5).cursor(CursorStyle::OperationNotAllowed)
             })

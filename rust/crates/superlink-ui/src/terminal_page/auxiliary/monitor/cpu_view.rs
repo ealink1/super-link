@@ -111,14 +111,14 @@ impl TerminalPage {
                                 .bg(theme.surface)
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(crate::ui_typography::size(10.))
                                         .line_height(px(14.))
                                         .text_color(theme.muted)
                                         .child(title),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(20.))
+                                        .text_size(crate::ui_typography::size(20.))
                                         .line_height(px(24.))
                                         .font_family("monospace")
                                         .text_color(tint)
@@ -127,7 +127,7 @@ impl TerminalPage {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(crate::ui_typography::size(10.))
                                         .line_height(px(14.))
                                         .text_color(theme.muted)
                                         .child(caption),
@@ -139,7 +139,7 @@ impl TerminalPage {
             .child(
                 div()
                     .text_color(theme.muted)
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .child("核心详情"),
             )
             .child(
@@ -167,7 +167,7 @@ impl TerminalPage {
                                     .flex()
                                     .justify_between()
                                     .gap_1()
-                                    .text_size(px(10.))
+                                    .text_size(crate::ui_typography::size(10.))
                                     .text_color(theme.muted)
                                     .child(c.name.clone())
                                     .child(format!("{:.0}%", c.used)),

@@ -46,7 +46,7 @@ impl Render for TextTooltip {
             .border_color(self.theme.border)
             .bg(self.theme.surface)
             .text_color(self.theme.text)
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .shadow_md()
             .child(self.text.clone())
     }

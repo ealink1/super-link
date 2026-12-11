@@ -76,14 +76,14 @@ impl Block {
         match self.kind {
             // 标题层级要拉开差距但不能吃掉整屏：正文 14px 时 26/21/17/15 已足够。
             Kind::Heading(level) => content
-                .text_size(px(match level {
+                .text_size(crate::ui_typography::size(match level {
                     1 => 26.,
                     2 => 21.,
                     3 => 17.,
                     _ => 15.,
                 }))
                 .line_height(gpui::relative(1.3))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                 .mt_4()
                 .mb_2()
                 .into_any_element(),
@@ -99,7 +99,7 @@ impl Block {
                 .bg(theme.button)
                 .rounded_md()
                 .font_family("Menlo")
-                .text_size(px(12.))
+                .text_size(crate::ui_typography::size(12.))
                 .my_2()
                 .into_any_element(),
             Kind::Item(marker) => div()
@@ -122,7 +122,7 @@ impl Block {
                     .border_b_1()
                     .border_color(theme.border);
                 if header {
-                    row.font_weight(FontWeight::BOLD)
+                    row.font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                         .bg(theme.button)
                         .into_any_element()
                 } else {

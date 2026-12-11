@@ -6,8 +6,8 @@ fn section_header(title: &'static str, icon: &'static str, theme: Theme) -> AnyE
         .flex()
         .items_center()
         .gap_2()
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(crate::ui_typography::size(12.))
+        .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
         .child(icons::icon(icon, 13., theme.muted))
         .child(title)
         .into_any_element()
@@ -35,7 +35,7 @@ impl TerminalPage {
             .when(metrics.details.partitions.is_empty(), |body| {
                 body.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .text_color(theme.muted)
                         .child("未采集磁盘分区"),
                 )
@@ -65,7 +65,7 @@ impl TerminalPage {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(px(11.))
+                                .text_size(crate::ui_typography::size(11.))
                                 .child(
                                     div()
                                         .flex_1()
@@ -111,7 +111,7 @@ impl TerminalPage {
             .when(metrics.details.networks.is_empty(), |body| {
                 body.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .text_color(theme.muted)
                         .child("未采集网络接口"),
                 )
@@ -149,7 +149,7 @@ impl TerminalPage {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .text_size(px(11.))
+                                .text_size(crate::ui_typography::size(11.))
                                 .child(
                                     div()
                                         .flex_1()
@@ -168,7 +168,7 @@ impl TerminalPage {
                         .children(metrics.details.addresses.get(&network.name).map(|address| {
                             div()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(crate::ui_typography::size(11.))
                                 .text_color(theme.muted)
                                 .child(address.clone())
                         }))

@@ -491,7 +491,7 @@ impl Render for SqlTextEditor {
                     .min_h(px(0.))
                     .w_full()
                     .bg(if plain { theme.surface } else { theme.canvas })
-                    .text_size(px(if plain { 16.0 } else { 12.0 }))
+                    .text_size(crate::ui_typography::size(if plain { 16.0 } else { 12.0 }))
                     .cursor(if !self.enabled || self.popup_hover {
                         CursorStyle::Arrow
                     } else {
@@ -606,7 +606,7 @@ impl Render for SqlTextEditor {
                     .bg(theme.canvas)
                     .border_t_1()
                     .border_color(theme.border.opacity(0.6))
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(SharedString::from(format!(
                         "Line: {}  Col: {}",

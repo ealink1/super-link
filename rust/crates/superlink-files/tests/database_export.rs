@@ -206,3 +206,146 @@ fn cancelled_export_stops_before_publishing() {
     assert!(!path.exists());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn configurable_context_and_drop_change_sql_without_changing_source_scope() {
+    use database_export::Options;
+    for context in [false, true] {
+        for drop_existing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("options.sql");
+            let source = Fixture::new(false);
+            database_export::save_configured(
+                &NeverCancelled,
+                &source,
+                &profile(),
+                "de`mo",
+                &path,
+                Options {
+                    include_data: true,
+                    include_database_context: context,
+                    drop_existing,
+                    overwrite: false,
+                },
+                None,
+            )
+            .unwrap();
+            let sql = fs::read_to_string(path).unwrap();
+            assert_eq!(
+                sql.contains("CREATE DATABASE IF NOT EXISTS `de``mo`;"),
+                context
+            );
+            assert_eq!(sql.contains("USE `de``mo`;"), context);
+            assert_eq!(sql.contains("DROP TABLE IF EXISTS"), drop_existing);
+            let insert = if context {
+                "INSERT INTO `de``mo`.`items`"
+            } else {
+                "INSERT INTO `items`"
+            };
+            assert!(sql.contains(insert), "{sql}");
+            assert!(
+                source
+                    .request
+                    .borrow()
+                    .text
+                    .contains("FROM `de``mo`.`items`")
+            );
+            if drop_existing {
+                assert!(sql.find("DROP TABLE").unwrap() < sql.find("CREATE TABLE").unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_context_is_rejected_before_writing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("invalid.sql");
+    let mut profile = profile();
+    profile.config.kind = "postgres".into();
+    let error = database_export::save_configured(
+        &NeverCancelled,
+        &Fixture::new(false),
+        &profile,
+        "demo",
+        &path,
+        database_export::Options {
+            include_database_context: true,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("上下文"));
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn confirmed_replacement_publishes_only_a_complete_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replace.sql");
+    let options = database_export::Options {
+        include_data: true,
+        overwrite: true,
+        ..Default::default()
+    };
+    fs::write(&path, "original").unwrap();
+    let mut published = false;
+    database_export::save_configured(
+        &NeverCancelled,
+        &Fixture::new(false),
+        &profile(),
+        "demo",
+        &path,
+        options,
+        Some(&mut |p| {
+            let current = fs::read_to_string(&path).unwrap();
+            if p.done {
+                assert!(current.contains("INSERT INTO"));
+                published = true;
+            } else {
+                assert_eq!(current, "original");
+            }
+        }),
+    )
+    .unwrap();
+    assert!(published);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    fs::write(&path, "original").unwrap();
+    assert!(
+        database_export::save_configured(
+            &NeverCancelled,
+            &Fixture::new(true),
+            &profile(),
+            "demo",
+            &path,
+            options,
+            None
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let cancel = CancelFlag::new();
+    assert!(
+        database_export::save_configured(
+            &cancel,
+            &Fixture::new(false),
+            &profile(),
+            "demo",
+            &path,
+            options,
+            Some(&mut |p| {
+                if p.phase == "导出表数据" {
+                    cancel.cancel();
+                }
+            })
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}

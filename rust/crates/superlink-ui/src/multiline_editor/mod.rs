@@ -51,7 +51,7 @@ pub struct SqlTextEditor {
     /// First visible line.
     source_revision: u64,
     wrapped_rows: std::sync::Arc<Vec<wrapping::Row>>,
-    wrap_key: Option<(u64, u32, u32, bool)>,
+    wrap_key: Option<(u64, u32, u32, u32, bool)>,
     reveal_caret: bool,
     scroll_x: f32,
     scroll_line: usize,

@@ -50,7 +50,7 @@ impl SuperLinkApp {
                         spread_radius: px(0.0),
                     }])
                     .text_color(theme.text)
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .child(self.db_designer_title(cx))
                     .child(
                         div()
@@ -411,10 +411,11 @@ impl SuperLinkApp {
                     .rounded_sm()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .text_color(if selected { theme.accent } else { theme.text })
                     .when(selected, |row| {
-                        row.bg(theme.accent_soft).font_weight(FontWeight::SEMIBOLD)
+                        row.bg(theme.accent_soft)
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     })
                     .cursor_pointer()
                     .hover(move |row| row.bg(theme.hover))

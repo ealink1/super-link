@@ -82,6 +82,22 @@ fn apply_staged_replaces_the_application() {
 }
 
 #[test]
+fn incoming_helper_is_used_instead_of_the_installed_old_helper() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.2.9", platform());
+    let stage = staged(&temp, &target, "new-helper", "0.2.10");
+    fs::write(target.join("update-helper"), b"old helper without cleanup").unwrap();
+    fs::write(stage.join("update-helper"), b"new helper with cleanup").unwrap();
+    let mut request = request(&target, stage.clone(), "new-helper", "0.2.10");
+    let helper = superlink_update::staged_helper(&request).unwrap();
+    assert_eq!(helper, stage.join("update-helper"));
+    assert_eq!(fs::read(helper).unwrap(), b"new helper with cleanup");
+    request.version = "0.2.11".into();
+    assert!(superlink_update::staged_helper(&request).is_err());
+}
+
+#[test]
 fn apply_staged_refuses_an_existing_backup() {
     let temp = TempDir::new();
     let target = package_path(&temp);

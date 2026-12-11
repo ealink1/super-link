@@ -139,10 +139,10 @@ impl SuperLinkApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .text_color(theme.text)
                             .child("创建第一个连接"),
                     )
@@ -160,7 +160,9 @@ impl SuperLinkApp {
             .flex_col()
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scroll();
+            .pr(px(12.))
+            .overflow_y_scroll()
+            .track_scroll(&self.object_tree_scroll.handle);
         let needle = self.sql_search.read(cx).text().to_lowercase();
         let mut groups: BTreeMap<String, Vec<(usize, &Profile)>> = BTreeMap::new();
         for (index, profile) in self.profiles.iter().enumerate() {
@@ -240,13 +242,13 @@ impl SuperLinkApp {
                     ))
                     .child(
                         div()
-                            .text_size(px(tree_style::FONT))
+                            .text_size(crate::ui_typography::size(tree_style::FONT))
                             .text_color(theme.text)
                             .child(SharedString::from(group.clone())),
                     )
                     .child(
                         div()
-                            .text_size(px(9.0))
+                            .text_size(crate::ui_typography::size(9.0))
                             .px(px(4.))
                             .rounded_full()
                             .bg(theme.border.opacity(0.3))
@@ -360,13 +362,13 @@ impl SuperLinkApp {
                                 .min_w(px(0.0))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .text_size(px(tree_style::FONT))
+                                .text_size(crate::ui_typography::size(tree_style::FONT))
                                 .text_color(if active { theme.success } else { theme.text })
-                                .font_weight(if active {
+                                .font_weight(crate::ui_typography::weight(if active {
                                     FontWeight::SEMIBOLD
                                 } else {
                                     FontWeight::NORMAL
-                                })
+                                }))
                                 .child(name),
                         )
                         .children(
@@ -388,7 +390,16 @@ impl SuperLinkApp {
             }
         }
 
-        column = column.child(tree);
+        column = column.child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .child(tree)
+                .child(self.object_tree_scroll.render("sql-tree-scrollbar", theme)),
+        );
 
         column = column.child(
             div()
@@ -416,9 +427,9 @@ impl SuperLinkApp {
                 .child(icons::icon("superlink/folder-open.svg", 14.0, theme.muted))
                 .child(
                     div()
-                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.muted)
-                        .text_size(px(tree_style::FONT))
+                        .text_size(crate::ui_typography::size(tree_style::FONT))
                         .child("全部已存查询"),
                 ),
         );
@@ -435,7 +446,7 @@ impl SuperLinkApp {
             .px_2()
             .h(px(38.0))
             .w_full()
-            .bg(theme.canvas)
+            .bg(theme.toolbar)
             .border_b_1()
             .border_color(theme.border)
             .child(self.header_action(
@@ -481,7 +492,7 @@ impl SuperLinkApp {
             .pb(px(3.0))
             .border_b_2()
             .border_color(gpui::transparent_black())
-            .text_size(px(14.0))
+            .text_size(crate::ui_typography::size(14.0))
             .text_color(if active { theme.text } else { theme.muted })
             .child(workspace.label());
         if active {
@@ -530,7 +541,7 @@ impl SuperLinkApp {
             .child(icons::icon(icon, 14.0, theme.text))
             .child(
                 div()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
                     .whitespace_nowrap()
                     .child(label),
@@ -611,6 +622,7 @@ impl SuperLinkApp {
         self.notice = None;
         self.leave_overlays();
         self.settings_open = true;
+        self.settings_section = settings_view::Section::for_workspace(self.workspace);
         let task = cx
             .background_executor()
             .spawn(async { superlink_app::transfer::diagnostics() });

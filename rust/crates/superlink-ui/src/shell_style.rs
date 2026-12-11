@@ -26,6 +26,7 @@ mod tests {
         assert_eq!(shell.canvas, base.canvas);
         assert_eq!(shell.surface, base.surface);
         assert_eq!(shell.sidebar, base.sidebar);
+        assert_eq!(shell.toolbar, base.toolbar);
         assert_eq!(shell.button, base.button);
         assert_eq!(shell.border, base.border);
         assert_eq!(shell.text, base.text);

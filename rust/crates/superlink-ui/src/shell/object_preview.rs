@@ -98,7 +98,7 @@ impl SuperLinkApp {
             return div()
                 .flex_1()
                 .p_3()
-                .text_size(px(12.))
+                .text_size(crate::ui_typography::size(12.))
                 .text_color(self.theme.muted)
                 .child("请选择连接与数据库查看对象")
                 .into_any_element();
@@ -122,7 +122,7 @@ impl SuperLinkApp {
                     .px_3()
                     .border_b_1()
                     .border_color(theme.border)
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .child(format!(
                         "{} · {}",
                         self.profiles
@@ -201,7 +201,7 @@ impl SuperLinkApp {
                     div()
                         .px_3()
                         .py_1()
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .text_color(theme.muted)
                         .child(format!("{} 个表 · 双击打开数据", tables.len())),
                 );
@@ -226,7 +226,7 @@ impl SuperLinkApp {
             .flex_col()
             .w(px(object_grid_width()))
             .flex_shrink_0()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .child(self.object_header_row());
         if tables.is_empty() {
             body = body.child(
@@ -269,7 +269,7 @@ impl SuperLinkApp {
             .bg(theme.canvas)
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.muted)
             .child(
                 div()
@@ -302,9 +302,11 @@ impl SuperLinkApp {
         let name = entry.name.clone();
         let open_name = entry.name.clone();
         let open_db = database.to_owned();
-        let menu_name = entry.name.clone();
+        let menu_entry = entry.clone();
         let menu_db = database.to_owned();
         let stats = self.table_stats(conn, database, &name);
+        let selection = (conn, database.to_owned(), name.clone());
+        let selected = self.selected_table.as_ref() == Some(&selection);
         let striped = row % 2 == 1;
         let values = [
             "表".to_string(),
@@ -345,7 +347,9 @@ impl SuperLinkApp {
             .border_b_1()
             .border_color(theme.border.opacity(0.4))
             // 悬停用浅绿底，与侧栏选中/对象树一致；原来的灰底几乎看不见。
-            .bg(if striped {
+            .bg(if selected {
+                theme.success_soft
+            } else if striped {
                 theme.canvas.opacity(0.6)
             } else {
                 gpui::transparent_black()
@@ -379,9 +383,11 @@ impl SuperLinkApp {
             }))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
+                    this.selected_table = Some(selection.clone());
                     if event.click_count() == 2 {
                         this.open_workbench(conn, open_db.clone(), open_name.clone(), cx);
                     }
+                    cx.notify();
                 }),
             )
             .on_mouse_down(
@@ -391,7 +397,7 @@ impl SuperLinkApp {
                     this.show_table_menu(
                         conn,
                         menu_db.clone(),
-                        menu_name.clone(),
+                        menu_entry.clone(),
                         event.position,
                         window,
                         cx,

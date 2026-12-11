@@ -21,13 +21,13 @@ impl TerminalPage {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .child(icons::icon("shell/shield.svg", 15., theme.warning_text))
                             .child("首次连接 · 核对主机指纹"),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui_typography::size(12.))
                             .child("请通过可信渠道核对以下指纹，确认后继续测试。"),
                     )
                     .child(
@@ -41,7 +41,7 @@ impl TerminalPage {
                             .rounded_md()
                             .bg(theme.surface)
                             .font_family("monospace")
-                            .text_size(px(12.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(theme.text)
                             .whitespace_nowrap()
                             .child(fingerprint.clone()),
@@ -77,7 +77,7 @@ impl TerminalPage {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.canvas)
-                .text_size(px(12.))
+                .text_size(crate::ui_typography::size(12.))
                 .text_color(color)
                 .child(icons::icon("shell/circle-help.svg", 15., color))
                 .child(div().flex_1().min_w(px(0.)).child(message.clone()))
@@ -113,7 +113,7 @@ impl TerminalPage {
                                 "测试连接"
                             },
                             false,
-                            self.form_busy,
+                            self.form_busy || self.form_credentials_loading,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.test_host(false, cx))),
                     )
@@ -126,7 +126,7 @@ impl TerminalPage {
                             .h(px(34.))
                             .px_2()
                             .rounded_md()
-                            .text_size(px(12.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(theme.danger)
                             .cursor_pointer()
                             .hover(move |s| s.bg(theme.button))
@@ -149,9 +149,14 @@ impl TerminalPage {
                             .on_click(cx.listener(|this, _, _, cx| this.close_host_form(cx))),
                     )
                     .child(
-                        self.host_form_button("save-host", "保存主机", true, self.form_busy)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_click(cx.listener(|this, _, _, cx| this.save_host(cx))),
+                        self.host_form_button(
+                            "save-host",
+                            "保存主机",
+                            true,
+                            self.form_busy || self.form_credentials_loading,
+                        )
+                        .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                        .on_click(cx.listener(|this, _, _, cx| this.save_host(cx))),
                     ),
             )
     }

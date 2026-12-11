@@ -29,7 +29,7 @@ impl QueryPage {
                             .child(icons::icon("superlink/sql-doc.svg", 13.0, theme.muted))
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.muted)
                                     .child(if self.saved_context.is_some() {
                                         "已存查询 · 当前数据库"
@@ -80,7 +80,7 @@ impl QueryPage {
                             .rounded_md()
                             .cursor_pointer()
                             .bg(theme.accent)
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.surface)
                             .on_click(
                                 cx.listener(|this, _event, _window, cx| {
@@ -96,7 +96,7 @@ impl QueryPage {
                 div()
                     .px_3()
                     .pb_1()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_typography::size(12.0))
                     .text_color(theme.muted)
                     .child(note),
             );
@@ -116,7 +116,7 @@ impl QueryPage {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.muted)
                     .child("还没有已存查询。填写名称后点击「保存当前」。"),
             );
@@ -243,13 +243,13 @@ impl QueryPage {
                             .pr_1()
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.text)
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_typography::size(11.0))
                                     .text_color(theme.muted)
                                     .child(SharedString::from(meta)),
                             ),
@@ -279,7 +279,7 @@ impl QueryPage {
                             .rounded_md()
                             .cursor_pointer()
                             .bg(theme.button)
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_typography::size(12.0))
                             .text_color(theme.text)
                             .on_click(cx.listener(move |this, _event, _window, cx| {
                                 this.load_saved(open_id.clone(), cx)
@@ -333,7 +333,7 @@ impl QueryPage {
                             .child(icons::icon("superlink/history.svg", 13.0, theme.muted))
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.muted)
                                     .child("执行历史"),
                             ),
@@ -357,7 +357,7 @@ impl QueryPage {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.muted)
                     .child("还没有执行记录"),
             );
@@ -406,7 +406,7 @@ impl QueryPage {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(if entry.success {
                                         theme.accent
                                     } else {
@@ -416,14 +416,14 @@ impl QueryPage {
                             )
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.muted)
                                     .child(time),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.text)
                             .child(SharedString::from(text)),
                     ),

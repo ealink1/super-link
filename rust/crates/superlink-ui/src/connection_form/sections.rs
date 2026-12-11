@@ -17,7 +17,7 @@ impl ConnectionForm {
             .child(
                 div()
                     .ml(px(92.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_typography::size(11.0))
                     .text_color(theme.muted)
                     .child("精确库名与通配规则均为逗号分隔；留空表示显示全部可见库。"),
             );
@@ -139,7 +139,7 @@ impl ConnectionForm {
             ))
             .children((network.tunnel || network.proxy).then(|| {
                 div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_typography::size(11.0))
                     .text_color(theme.muted)
                     .child("代理与 HTTP 隧道互不影响，可同时启用；凭据只保存在本机密钥库。")
                     .into_any_element()
@@ -195,7 +195,7 @@ impl ConnectionForm {
                     }))
                     .children(on.then(|| {
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(gpui::white())
                             .child("✓")
                     })),
@@ -243,14 +243,14 @@ impl ConnectionForm {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(15.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(crate::ui_typography::size(15.0))
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                                     .text_color(theme.text)
                                     .child(preview_name),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_typography::size(11.0))
                                     .text_color(theme.muted)
                                     .child("预览"),
                             ),
@@ -258,15 +258,15 @@ impl ConnectionForm {
             )
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     .child("图标"),
             )
             .child(icons_grid)
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     .child("颜色"),
             )
             .child(swatches)
@@ -297,7 +297,7 @@ impl ConnectionForm {
                                     .py(px(3.0))
                                     .rounded_md()
                                     .cursor_pointer()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_typography::size(12.0))
                                     .text_color(theme.accent)
                                     .hover(move |style| style.bg(theme.accent_soft))
                                     .child(label)
@@ -313,7 +313,7 @@ impl ConnectionForm {
             .child(
                 div()
                     .ml(px(92.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_typography::size(11.0))
                     .text_color(theme.muted)
                     .child("URI / DSN query 参数，例如 charset=utf8mb4；认证密码请使用常规页的密码字段。"),
             )
@@ -329,7 +329,7 @@ impl ConnectionForm {
                     ))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child("秒，0 表示驱动默认"),
                     ),
@@ -346,7 +346,7 @@ impl ConnectionForm {
                     ))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child("秒，0 关闭自动停止"),
                     ),
@@ -359,8 +359,8 @@ impl ConnectionForm {
                     .child(
                         div()
                             .ml(px(92.0))
-                            .text_size(px(TEXT_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(TEXT_SIZE))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .child("协议扩展配置"),
                     )
                     .child(
@@ -378,7 +378,7 @@ impl ConnectionForm {
                     .child(
                         div()
                             .ml(px(92.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
                             .child("JSON 对象；未知字段原样保留，供其它工具读取。"),
                     ),
@@ -433,8 +433,8 @@ impl ConnectionForm {
             .bg(theme.canvas)
             .child(
                 div()
-                    .text_size(px(TEXT_SIZE))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     .child("生产连接保护"),
             )
             .children(

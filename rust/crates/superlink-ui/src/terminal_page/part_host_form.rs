@@ -15,7 +15,7 @@ impl TerminalPage {
             .items_center()
             .justify_center()
             .bg(theme.canvas)
-            .text_size(px(13.))
+            .text_size(crate::ui_typography::size(13.))
             .text_color(theme.text)
             .child(
                 div()
@@ -97,8 +97,8 @@ impl TerminalPage {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(crate::ui_typography::size(17.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                             .child(if self.editing_host.is_some() {
                                 "编辑主机"
                             } else {
@@ -107,7 +107,7 @@ impl TerminalPage {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(theme.muted)
                             .child("配置 SSH 连接，安全访问远程服务器"),
                     ),
@@ -151,7 +151,7 @@ impl TerminalPage {
                     .child(self.host_auth_selector(cx))
                     .child(self.host_form_field("用户名", &self.form_user))
                     .when(!self.form_key_mode, |form| {
-                        form.child(self.host_form_field("密码", &self.form_password))
+                        form.child(self.host_secret_field("密码", false, cx))
                     })
                     .when(self.form_key_mode, |form| {
                         form.child(self.host_form_field_with_action(
@@ -159,13 +159,21 @@ impl TerminalPage {
                             &self.form_key_path,
                             cx,
                         ))
-                        .child(self.host_form_field("私钥口令 · 可选", &self.form_passphrase))
+                        .child(self.host_secret_field(
+                            "私钥口令 · 可选",
+                            true,
+                            cx,
+                        ))
                     })
                     .children(self.editing_host.as_ref().map(|_| {
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(self.theme.muted)
-                            .child("留空则保留已保存的密码或私钥口令")
+                            .child(if self.form_credentials_loading {
+                                "正在读取已保存的凭据…"
+                            } else {
+                                "输入新值可修改凭据，留空则保留原值"
+                            })
                     }))
                     .child(self.host_remember_control(cx)),
             )

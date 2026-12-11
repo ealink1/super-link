@@ -108,7 +108,7 @@ impl SuperLinkApp {
                     .px_3()
                     .flex()
                     .items_center()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(if enabled { theme.text } else { theme.muted })
                     .when(enabled, |row| {
                         row.cursor_pointer()

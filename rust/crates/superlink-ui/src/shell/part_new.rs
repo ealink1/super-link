@@ -79,6 +79,12 @@ impl SuperLinkApp {
                 .detach();
         }
         let note_page = cx.new(|cx| NotePage::new(notebook, theme, cx));
+        cx.observe(&note_page, |this, _, cx| {
+            if this.settings_open && this.settings_section == settings_view::Section::Note {
+                cx.notify();
+            }
+        })
+        .detach();
         let terminal_page = cx.new(|cx| ShellWorkspace::new(hosts, settings.clone(), theme, cx));
         let root = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, app| {
@@ -101,6 +107,7 @@ impl SuperLinkApp {
             connection_menu_position: None,
             connection_delete_confirm: false,
             diagnostics: Vec::new(),
+            object_tree_scroll: Default::default(),
             sidebar_width: settings
                 .get("sql.sidebarWidth")
                 .and_then(|v| v.as_f64())
@@ -119,6 +126,7 @@ impl SuperLinkApp {
             mode,
             settings_open: false,
             settings_section: settings_view::Section::About,
+            settings_diagnostics_expanded: false,
             sql_search: sql_search.clone(),
             object_search: object_search.clone(),
             queries: queries.clone(),
@@ -127,6 +135,7 @@ impl SuperLinkApp {
             conn_db_note: HashMap::new(),
             expanded_dbs: HashSet::new(),
             db_tables: HashMap::new(),
+            selected_table: None,
             expanded_tables: HashSet::new(),
             table_counts: HashMap::new(),
             table_structures: HashMap::new(),
@@ -140,6 +149,7 @@ impl SuperLinkApp {
                 editor
             },
             group_rename: None,
+            group_move: None,
             declared_groups: Vec::new(),
             group_note: None,
             prefetching: HashSet::new(),
@@ -150,6 +160,7 @@ impl SuperLinkApp {
             sql_tab_menu: None,
             table_menu: None,
             database_menu: None,
+            database_export: database_export::ExportUi::default(),
             tab_overflow_position: None,
             workbench: None,
             parked_workbenches: Vec::new(),

@@ -10,6 +10,12 @@ use superlink_infra::Store;
 pub const DEFAULT_SHELL_FONT_SIZE: u64 = 14;
 pub const MIN_SHELL_FONT_SIZE: u64 = 10;
 pub const MAX_SHELL_FONT_SIZE: u64 = 24;
+pub const DEFAULT_UI_FONT_SIZE: u32 = 13;
+pub const MIN_UI_FONT_SIZE: u32 = 10;
+pub const MAX_UI_FONT_SIZE: u32 = 18;
+pub const DEFAULT_UI_FONT_WEIGHT: u32 = 400;
+pub const MIN_UI_FONT_WEIGHT: u32 = 300;
+pub const MAX_UI_FONT_WEIGHT: u32 = 700;
 
 pub struct SettingsService {
     values: RwLock<HashMap<String, Value>>,
@@ -161,6 +167,34 @@ impl SettingsService {
         self.set("theme", Value::String(mode.to_string()));
     }
 
+    pub fn ui_font_size(&self) -> u32 {
+        self.get("ui.fontSize")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(DEFAULT_UI_FONT_SIZE.into())
+            .clamp(MIN_UI_FONT_SIZE.into(), MAX_UI_FONT_SIZE.into()) as u32
+    }
+
+    pub fn set_ui_font_size(&self, size: u32) {
+        self.set(
+            "ui.fontSize",
+            Value::from(size.clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE)),
+        );
+    }
+
+    pub fn ui_font_weight(&self) -> u32 {
+        let weight =
+            self.get("ui.fontWeight")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(DEFAULT_UI_FONT_WEIGHT.into())
+                .clamp(MIN_UI_FONT_WEIGHT.into(), MAX_UI_FONT_WEIGHT.into()) as u32;
+        ((weight + 50) / 100) * 100
+    }
+
+    pub fn set_ui_font_weight(&self, weight: u32) {
+        let weight = weight.clamp(MIN_UI_FONT_WEIGHT, MAX_UI_FONT_WEIGHT);
+        self.set("ui.fontWeight", Value::from(((weight + 50) / 100) * 100));
+    }
+
     pub fn set_row_limit(&self, limit: u32) {
         let limit = limit.clamp(100, 100_000);
         self.set("rowLimit", Value::from(limit));
@@ -231,6 +265,37 @@ mod tests {
         assert!(!settings.shell_reconnect_enabled());
         settings.flush().unwrap();
         drop(settings);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn interface_typography_is_bounded_and_persists_independently_of_terminal_size() {
+        let (dir, settings) = service();
+        assert_eq!(settings.ui_font_size(), 13);
+        assert_eq!(settings.ui_font_weight(), 400);
+        settings.set_ui_font_size(u32::MAX);
+        settings.set_ui_font_weight(u32::MAX);
+        assert_eq!(settings.ui_font_size(), MAX_UI_FONT_SIZE);
+        assert_eq!(settings.ui_font_weight(), MAX_UI_FONT_WEIGHT);
+        settings.set_ui_font_size(0);
+        settings.set_ui_font_weight(0);
+        assert_eq!(settings.ui_font_size(), MIN_UI_FONT_SIZE);
+        assert_eq!(settings.ui_font_weight(), MIN_UI_FONT_WEIGHT);
+        settings.set("ui.fontSize", serde_json::json!(-5));
+        settings.set("ui.fontWeight", serde_json::json!("heavy"));
+        assert_eq!(settings.ui_font_size(), 13);
+        assert_eq!(settings.ui_font_weight(), 400);
+        settings.set_ui_font_size(15);
+        settings.set_ui_font_weight(575);
+        assert_eq!(settings.ui_font_weight(), 600);
+        assert_eq!(settings.shell_font_size(), 14);
+        settings.flush().unwrap();
+        drop(settings);
+        let reopened = SettingsService::new(Arc::new(Store::open(dir.join("state.db")).unwrap()));
+        assert_eq!(reopened.ui_font_size(), 15);
+        assert_eq!(reopened.ui_font_weight(), 600);
+        assert_eq!(reopened.shell_font_size(), 14);
+        drop(reopened);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

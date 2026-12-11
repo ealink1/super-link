@@ -50,8 +50,8 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(crate::ui_typography::size(12.))
+                        .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                         .child(if network {
                             "网络流量 · 60 秒"
                         } else {
@@ -61,7 +61,7 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                 .child(
                     div()
                         .font_family("monospace")
-                        .text_size(px(12.))
+                        .text_size(crate::ui_typography::size(12.))
                         .text_color(theme.text)
                         .child(status),
                 ),
@@ -83,7 +83,7 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                         .w(px(axis_width))
                         .h_full()
                         .text_right()
-                        .text_size(px(10.))
+                        .text_size(crate::ui_typography::size(10.))
                         .line_height(px(14.))
                         .text_color(theme.muted)
                         .children(ticks.map(|label| div().child(label))),
@@ -136,7 +136,7 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(11.))
+                                .text_size(crate::ui_typography::size(11.))
                                 .text_color(theme.muted)
                                 .child(empty_message)
                         })),
@@ -147,7 +147,7 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                 .flex()
                 .justify_between()
                 .pl(px(axis_width + 8.))
-                .text_size(px(10.))
+                .text_size(crate::ui_typography::size(10.))
                 .text_color(theme.muted)
                 .children(["60 秒前", "30 秒前", "现在"].map(|label| div().child(label))),
         )
@@ -157,7 +157,7 @@ pub(super) fn chart(history: &VecDeque<Sample>, network: bool, theme: Theme) -> 
                     .flex()
                     .items_center()
                     .gap_3()
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .child(div().text_color(theme.success).child("↓ 下载"))
                     .child(div().text_color(theme.accent).child("↑ 上传"))
                     .child(div().text_color(theme.muted).child(if samples == 0 {

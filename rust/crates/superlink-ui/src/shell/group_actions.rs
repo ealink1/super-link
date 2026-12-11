@@ -9,6 +9,7 @@ impl SuperLinkApp {
             return;
         }
         self.group_busy = true;
+        cx.notify();
         let groups = self.groups.clone();
         let profiles = self.service.clone();
         let task = cx.background_executor().spawn(async move {

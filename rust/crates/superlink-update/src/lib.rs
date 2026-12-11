@@ -53,7 +53,7 @@ pub use package::{
     APP_ID, MARKER, Package, read_package, read_package_for, running_root, running_root_for,
 };
 pub use platform::{Arch, Os, Platform};
-pub use prepare::prepare_update;
+pub use prepare::{prepare_update, staged_helper};
 pub use trusted_url::trusted_url;
 pub use verify::{
     Verification, VerifiedArtifact, sha256_file, verify_artifacts, verify_manifest, verify_release,

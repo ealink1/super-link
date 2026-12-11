@@ -17,7 +17,7 @@ impl SuperLinkApp {
             .min_w(px(0.))
             .min_h(px(0.))
             .bg(theme.surface)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .children(
                 (bench.tab != crate::workbench::WorkbenchTab::Structure)
@@ -31,7 +31,7 @@ impl SuperLinkApp {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.danger)
                     .child(error.clone()),
             );
@@ -52,7 +52,7 @@ impl SuperLinkApp {
                                 div()
                                     .id(SharedString::from(format!("wb-operation-{action}")))
                                     .cursor_pointer()
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui_typography::size(11.))
                                     .text_color(theme.muted)
                                     .child(label)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -95,7 +95,9 @@ impl SuperLinkApp {
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(crate::theme::TEXT_SIZE))
+                                            .text_size(crate::ui_typography::size(
+                                                crate::theme::TEXT_SIZE,
+                                            ))
                                             .text_color(theme.accent)
                                             .child(operator),
                                     ),
@@ -114,7 +116,9 @@ impl SuperLinkApp {
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(crate::theme::TEXT_SIZE))
+                                            .text_size(crate::ui_typography::size(
+                                                crate::theme::TEXT_SIZE,
+                                            ))
                                             .text_color(theme.muted)
                                             .child(if join_and { "且" } else { "或" }),
                                     ),
@@ -145,8 +149,12 @@ impl SuperLinkApp {
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(crate::theme::TEXT_SIZE))
-                                            .font_weight(FontWeight::BOLD)
+                                            .text_size(crate::ui_typography::size(
+                                                crate::theme::TEXT_SIZE,
+                                            ))
+                                            .font_weight(crate::ui_typography::weight(
+                                                FontWeight::BOLD,
+                                            ))
                                             .text_color(theme.surface)
                                             .child("添加条件"),
                                     ),
@@ -168,7 +176,9 @@ impl SuperLinkApp {
                                     .bg(theme.canvas)
                                     .child(
                                         div()
-                                            .text_size(px(crate::theme::TEXT_SIZE))
+                                            .text_size(crate::ui_typography::size(
+                                                crate::theme::TEXT_SIZE,
+                                            ))
                                             .text_color(theme.text)
                                             .child(SharedString::from(format!(
                                                 "{} {} {}",
@@ -186,7 +196,9 @@ impl SuperLinkApp {
                                             ))
                                             .child(
                                                 div()
-                                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                                    .text_size(crate::ui_typography::size(
+                                                        crate::theme::TEXT_SIZE,
+                                                    ))
                                                     .text_color(theme.muted)
                                                     .child("×"),
                                             ),
@@ -204,7 +216,7 @@ impl SuperLinkApp {
                             .px_3()
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.muted)
                                     .child("文件导入"),
                             )
@@ -245,7 +257,9 @@ impl SuperLinkApp {
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(crate::theme::TEXT_SIZE))
+                                            .text_size(crate::ui_typography::size(
+                                                crate::theme::TEXT_SIZE,
+                                            ))
                                             .text_color(theme.text)
                                             .child("导入"),
                                     ),
@@ -271,7 +285,7 @@ impl SuperLinkApp {
                             .flex_1()
                             .items_center()
                             .justify_center()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.muted)
                             .child("加载中…"),
                     );
@@ -284,7 +298,7 @@ impl SuperLinkApp {
                             .flex_1()
                             .items_center()
                             .justify_center()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.muted)
                             .child("选择条件后加载数据"),
                     );
@@ -318,7 +332,7 @@ impl SuperLinkApp {
                         .min_h(px(0.))
                         .overflow_y_scroll()
                         .p_3()
-                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.text)
                         .child(text),
                 );

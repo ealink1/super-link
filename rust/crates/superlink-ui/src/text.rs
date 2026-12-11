@@ -69,7 +69,11 @@ pub fn word_range(text: &str, offset: usize) -> std::ops::Range<usize> {
 
 /// 超过 `max_chars` 个字符时截断并追加省略号；未超出则原样返回。
 pub fn shorten(text: &str, max_chars: usize) -> String {
-    let mut result = String::with_capacity(text.len());
+    // A tiny cell preview must not reserve the size of a multi-megabyte value.
+    let mut result = String::with_capacity(
+        text.len()
+            .min(max_chars.saturating_mul(4).saturating_add(3)),
+    );
     for (index, ch) in text.chars().enumerate() {
         if index == max_chars {
             result.push('…');
@@ -83,6 +87,15 @@ pub fn shorten(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{shorten, word_range};
+
+    #[test]
+    fn preview_allocation_is_bounded_by_visible_characters() {
+        let text = "汉".repeat(1_000_000);
+        let preview = shorten(&text, 32);
+        assert_eq!(preview.chars().count(), 33);
+        assert!(preview.ends_with('…'));
+        assert!(preview.capacity() <= 32 * 4 + 3);
+    }
 
     #[test]
     fn word_range_covers_the_identifier_under_the_cursor() {

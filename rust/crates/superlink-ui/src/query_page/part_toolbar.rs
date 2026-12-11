@@ -27,7 +27,7 @@ impl QueryPage {
             .px_3()
             .h(px(BAR_HEIGHT))
             .flex_shrink_0()
-            .bg(theme.canvas)
+            .bg(theme.toolbar)
             // 连接下拉
             .child(self.chip_bounds_wrapper(
                 self.profile_bounds.clone(),
@@ -60,7 +60,7 @@ impl QueryPage {
                         .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                             this.toggle_limit(event, cx);
                         }))
-                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.text)
                         .child(SharedString::from(format!("{limit}")))
                         .child(icons::icon(
@@ -134,7 +134,7 @@ impl QueryPage {
                     .max_w(px(320.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.muted)
                     .child(self.status.clone()),
             )
@@ -186,7 +186,7 @@ impl QueryPage {
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
                     .child(SharedString::from(crate::text::shorten(label, 18))),
             )
@@ -227,7 +227,7 @@ impl QueryPage {
                         theme.muted.opacity(0.10)
                     })
                     .hover(move |style| style.bg(theme.muted.opacity(0.18)))
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
                     .child(icons::icon("superlink/database.svg", 13.0, theme.muted))
                     .child(
@@ -303,7 +303,7 @@ impl QueryPage {
                     .child(icons::icon("superlink/play.svg", 13.0, glyph))
                     .child(
                         div()
-                            .text_size(px(crate::theme::TEXT_SIZE))
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                             .text_color(theme.text)
                             .child("运行"),
                     ),
@@ -417,7 +417,7 @@ impl QueryPage {
             .flex()
             .items_center()
             .rounded_sm()
-            .text_size(px(crate::theme::TEXT_SIZE))
+            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
             .text_color(theme.text)
             .cursor_pointer()
             .hover(move |row| row.bg(theme.hover))
@@ -463,7 +463,7 @@ impl QueryPage {
                     .px_3()
                     .py(px(3.0))
                     .rounded_md()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(if active { gpui::white() } else { theme.muted })
                     .when(active, |style| style.bg(theme.accent))
                     .cursor_pointer()
@@ -559,13 +559,17 @@ impl QueryPage {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(crate::theme::TEXT_SIZE))
+                                        .text_size(crate::ui_typography::size(
+                                            crate::theme::TEXT_SIZE,
+                                        ))
                                         .text_color(theme.muted)
                                         .child("状态"),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(crate::theme::TEXT_SIZE))
+                                        .text_size(crate::ui_typography::size(
+                                            crate::theme::TEXT_SIZE,
+                                        ))
                                         .text_color(if error.is_some() {
                                             theme.danger
                                         } else {
@@ -576,7 +580,7 @@ impl QueryPage {
                         );
                         log = log.child(
                             div()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.muted)
                                 .child("语句"),
                         );
@@ -585,7 +589,7 @@ impl QueryPage {
                                 .p_2()
                                 .rounded_md()
                                 .bg(theme.canvas)
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.text)
                                 .child(SharedString::from(sql.clone())),
                         );
@@ -593,7 +597,7 @@ impl QueryPage {
                     _ => {
                         log = log.child(
                             div()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.muted)
                                 .child("还没有执行记录"),
                         );
@@ -616,7 +620,7 @@ impl QueryPage {
                             div()
                                 .flex_1()
                                 .p_3()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.muted)
                                 .child("执行查询后显示字段"),
                         )
@@ -632,13 +636,13 @@ impl QueryPage {
                             .child(
                                 div()
                                     .w(px(28.0))
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.muted)
                                     .child(format!("{}", position + 1)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(crate::theme::TEXT_SIZE))
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                     .text_color(theme.text)
                                     .child(SharedString::from(column.name.clone())),
                             ),
@@ -653,7 +657,7 @@ impl QueryPage {
                             div()
                                 .flex_1()
                                 .p_3()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.muted)
                                 .child("执行查询后显示语句"),
                         )
@@ -661,7 +665,7 @@ impl QueryPage {
                 };
                 div()
                     .p_3()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
                     .child(SharedString::from(sql.clone()))
                     .into_any_element()
@@ -673,7 +677,7 @@ impl QueryPage {
                             div()
                                 .px_3()
                                 .py_2()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.danger)
                                 .child(error),
                         )
@@ -687,7 +691,7 @@ impl QueryPage {
                                 .flex_1()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(crate::theme::TEXT_SIZE))
+                                .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                                 .text_color(theme.muted)
                                 .child("执行查询后显示结果"),
                         )

@@ -95,7 +95,7 @@ impl ShellWorkspace {
                             .id(("shell-tab-menu-action", i))
                             .px_3()
                             .py_2()
-                            .text_size(px(12.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(if enabled { theme.text } else { theme.muted })
                             .child(label)
                             .when(enabled, |row| {
@@ -122,7 +122,7 @@ impl ShellWorkspace {
                         .px_3()
                         .py_2()
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(crate::ui_typography::size(12.))
                         .text_color(theme.muted)
                         .child("取消")
                         .on_click(cx.listener(|this, _, _, cx| {

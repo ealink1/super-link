@@ -11,7 +11,7 @@ impl TerminalPage {
             .flex_col()
             .flex_1()
             .min_h(px(0.))
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .child(
                 div()
@@ -20,7 +20,7 @@ impl TerminalPage {
                     .gap_1()
                     .px_2()
                     .h(px(40.))
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, _, _, cx| {
@@ -66,7 +66,7 @@ impl TerminalPage {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(10.))
+                            .text_size(crate::ui_typography::size(10.))
                             .text_color(theme.muted)
                             .child(if state.paused {
                                 "已暂停".into()

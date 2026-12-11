@@ -42,6 +42,7 @@ pub(super) fn register(window: gpui::WindowHandle<SuperLinkApp>, cx: &mut App) {
     cx.on_action(move |_: &CheckUpdates, cx| {
         dispatch(window, cx, |this, _, cx| {
             this.settings_open = true;
+            this.settings_section = settings_view::Section::About;
             this.check_updates(cx);
         })
     });
@@ -146,6 +147,10 @@ impl SuperLinkApp {
             [
                 self.drivers.cancel.take(),
                 self.updates.cancel.take(),
+                self.database_export
+                    .active
+                    .as_ref()
+                    .map(|task| task.cancel.clone()),
                 self.workbench.as_mut().and_then(|b| b.operation.take()),
             ]
             .into_iter()

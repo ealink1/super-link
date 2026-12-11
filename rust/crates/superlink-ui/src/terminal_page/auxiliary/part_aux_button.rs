@@ -15,7 +15,7 @@ impl TerminalPage {
             .px_2()
             .py_1()
             .rounded_md()
-            .text_size(px(12.0))
+            .text_size(crate::ui_typography::size(12.0))
             .text_color(theme.text)
             .hover(move |s| s.bg(theme.accent_soft))
             .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
@@ -33,12 +33,12 @@ impl TerminalPage {
             .flex_shrink_0()
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .child(
                 div()
                     .flex_1()
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
                     .child(match self.auxiliary.mode {
                         Mode::Files => "SFTP 文件",
                         Mode::Monitor => "服务器监控",

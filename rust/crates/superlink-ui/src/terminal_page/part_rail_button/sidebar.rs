@@ -18,8 +18,8 @@ impl TerminalPage {
             .child(
                 div()
                     .px_2()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(crate::ui_typography::size(11.))
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     .text_color(theme.muted)
                     .child("主机分组"),
             )
@@ -65,8 +65,8 @@ impl TerminalPage {
                     .child(
                         div()
                             .px_2()
-                            .text_size(px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(11.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .text_color(theme.muted)
                             .child("标签筛选"),
                     )
@@ -126,12 +126,12 @@ impl TerminalPage {
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(px(12.))
-                    .font_weight(if selected {
+                    .text_size(crate::ui_typography::size(12.))
+                    .font_weight(crate::ui_typography::weight(if selected {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::NORMAL
-                    })
+                    }))
                     .child(label),
             )
             .child(
@@ -145,7 +145,7 @@ impl TerminalPage {
                     } else {
                         theme.button
                     })
-                    .text_size(px(10.5))
+                    .text_size(crate::ui_typography::size(10.5))
                     .child(count.to_string()),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -176,7 +176,7 @@ impl TerminalPage {
                 theme.surface
             })
             .text_color(if selected { theme.accent } else { theme.muted })
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .cursor_pointer()
             .hover(move |s| s.bg(theme.accent_soft))
             .child(if tag.is_empty() {

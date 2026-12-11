@@ -53,7 +53,7 @@ impl SchemaDesigner {
             .min_h(px(0.))
             .min_w(px(0.))
             .bg(theme.surface)
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text);
         panel = panel.child(
             div()
@@ -251,7 +251,7 @@ impl SchemaDesigner {
                             .min_h(px(0.))
                             .overflow_y_scroll()
                             .px_3()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .child(plan.statements.join(";\n")),
                     ),
             );

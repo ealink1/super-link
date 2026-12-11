@@ -82,13 +82,15 @@ mod tests {
     fn light_uses_the_shared_workspace_palette() {
         let theme = Theme::light();
         assert_eq!(theme.success_soft, rgb(0xe8f5ec).into());
-        assert_eq!(theme.canvas, rgb(0xf8fafc).into());
+        assert_eq!(theme.canvas, rgb(0xffffff).into());
         assert_eq!(theme.surface, rgb(0xffffff).into());
-        assert_eq!(theme.button, rgb(0xf1f5f9).into());
+        assert_eq!(theme.sidebar, rgb(0xfafafa).into());
+        assert_eq!(theme.toolbar, rgb(0xfafafa).into());
+        assert_eq!(theme.button, rgb(0xf3f3f3).into());
         assert_eq!(theme.accent, rgb(0x2563eb).into());
         assert_eq!(theme.accent_soft, rgb(0xeaf1ff).into());
         assert_eq!(theme.text, rgb(0x243247).into());
-        assert_eq!(theme.border, rgba(0x0f172a26).into());
+        assert_eq!(theme.border, rgba(0x0000001f).into());
     }
 
     #[test]
@@ -96,6 +98,7 @@ mod tests {
         let theme = Theme::dark();
         assert_eq!(theme.canvas, rgb(0x171e29).into());
         assert_eq!(theme.surface, rgb(0x111722).into());
+        assert_eq!(theme.toolbar, theme.canvas);
         assert_eq!(theme.button, rgb(0x202a38).into());
         assert_eq!(theme.accent, rgb(0x699bff).into());
         assert_eq!(theme.accent_soft, rgb(0x263752).into());
@@ -133,6 +136,8 @@ pub struct Theme {
     pub button: Hsla,
     /// 侧栏使用独立的中性色阶，与工作内容形成层次。
     pub sidebar: Hsla,
+    /// 工具栏中性底色，与编辑内容区分别设置。
+    pub toolbar: Hsla,
     /// 主题感知的控件与面板边界。
     pub border: Hsla,
     /// Fyne ColorNameForeground（应用覆盖值）。
@@ -179,11 +184,12 @@ pub const HAIRLINE: f32 = 0.5;
 impl Theme {
     pub fn light() -> Self {
         Self {
-            canvas: rgb(0xf8fafc).into(),
+            canvas: rgb(0xffffff).into(),
             surface: rgb(0xffffff).into(),
-            button: rgb(0xf1f5f9).into(),
-            sidebar: rgb(0xf0f3f7).into(),
-            border: rgba(0x0f172a26).into(),
+            button: rgb(0xf3f3f3).into(),
+            sidebar: rgb(0xfafafa).into(),
+            toolbar: rgb(0xfafafa).into(),
+            border: rgba(0x0000001f).into(),
             text: rgb(0x243247).into(),
             muted: rgb(0x526176).into(),
             accent: rgb(0x2563eb).into(),
@@ -205,6 +211,7 @@ impl Theme {
             surface: rgb(0x111722).into(),
             button: rgb(0x202a38).into(),
             sidebar: rgb(0x1b2431).into(),
+            toolbar: rgb(0x171e29).into(),
             border: rgba(0xffffff24).into(),
             text: rgb(0xe8edf5).into(),
             muted: rgb(0xa5b2c5).into(),

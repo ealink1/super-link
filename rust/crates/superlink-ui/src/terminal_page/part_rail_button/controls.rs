@@ -34,7 +34,7 @@ fn control(theme: Theme, id: &'static str, style: ControlStyle) -> Stateful<Div>
             _ => theme.border,
         })
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(crate::ui_typography::size(12.))
         .text_color(match style {
             ControlStyle::Normal => theme.text,
             ControlStyle::Selected => theme.accent,

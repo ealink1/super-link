@@ -36,14 +36,14 @@ impl TerminalPage {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(14.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .child(name),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.muted)
                             .child(format!("运行 {}", metrics.uptime)),
                     ),
@@ -54,7 +54,7 @@ impl TerminalPage {
                     .min_w(px(0.))
                     .truncate()
                     .font_family("monospace")
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .child(identity),
             )
             .child(
@@ -62,7 +62,7 @@ impl TerminalPage {
                     .w_full()
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(platform_caption(metrics)),
             )
@@ -92,7 +92,7 @@ impl TerminalPage {
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(directory.to_owned()),
             )
@@ -104,7 +104,7 @@ impl TerminalPage {
                         .px_2()
                         .py_1()
                         .rounded_md()
-                        .text_size(px(11.))
+                        .text_size(crate::ui_typography::size(11.))
                         .text_color(theme.accent)
                         .hover(move |s| s.bg(theme.accent_soft))
                         .child("SFTP ›")

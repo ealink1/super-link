@@ -13,9 +13,12 @@ mod shell;
 mod shell_style;
 mod shell_workspace;
 mod sql_highlight;
+mod table_layout;
 pub mod terminal_page;
 mod text;
 pub mod theme;
+mod ui_typography;
+mod vertical_scrollbar;
 pub mod vt;
 pub mod workbench;
 

@@ -45,66 +45,67 @@ impl TerminalPage {
             .on_scroll_wheel(cx.listener(|this, event, _, cx| this.on_wheel(event, cx)));
 
         if let Some((host, fingerprint)) = self.pending.clone() {
-            area =
-                area.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_4()
-                        .m_4()
-                        .rounded_md()
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::TEXT_SIZE))
-                                .text_color(theme.text)
-                                .child(format!("尚未信任 {} 的主机密钥", host.name)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::TEXT_SIZE))
-                                .text_color(theme.muted)
-                                .child(SharedString::from(fingerprint.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("trust-once")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .cursor_pointer()
-                                        .bg(theme.accent_soft)
-                                        .text_size(px(crate::theme::TEXT_SIZE))
-                                        .text_color(theme.accent)
-                                        .on_click(cx.listener(|this, _event, _window, cx| {
-                                            this.trust(false, cx)
-                                        }))
-                                        .child("仅本次信任"),
-                                )
-                                .child(
-                                    div()
-                                        .id("trust-remember")
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .cursor_pointer()
-                                        .bg(theme.accent)
-                                        .text_size(px(crate::theme::TEXT_SIZE))
-                                        .text_color(theme.surface)
-                                        .on_click(cx.listener(|this, _event, _window, cx| {
+            area = area.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_4()
+                    .m_4()
+                    .rounded_md()
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                            .text_color(theme.text)
+                            .child(format!("尚未信任 {} 的主机密钥", host.name)),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                            .text_color(theme.muted)
+                            .child(SharedString::from(fingerprint.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("trust-once")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(theme.accent_soft)
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                                    .text_color(theme.accent)
+                                    .on_click(cx.listener(|this, _event, _window, cx| {
+                                        this.trust(false, cx)
+                                    }))
+                                    .child("仅本次信任"),
+                            )
+                            .child(
+                                div()
+                                    .id("trust-remember")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(theme.accent)
+                                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+                                    .text_color(theme.surface)
+                                    .on_click(
+                                        cx.listener(|this, _event, _window, cx| {
                                             this.trust(true, cx)
-                                        }))
-                                        .child("记住并连接"),
-                                ),
-                        ),
-                );
+                                        }),
+                                    )
+                                    .child("记住并连接"),
+                            ),
+                    ),
+            );
             return area;
         }
 
@@ -113,7 +114,7 @@ impl TerminalPage {
                 div()
                     .px_3()
                     .py_2()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.danger)
                     .child(error),
             );

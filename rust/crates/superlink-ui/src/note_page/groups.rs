@@ -2,79 +2,280 @@ use super::*;
 use superlink_domain::NoteGroup;
 
 impl NotePage {
+    pub(super) fn open_group_manager(&mut self, cx: &mut Context<Self>) {
+        if !self.loaded {
+            return;
+        }
+        self.reset_group_editor(cx);
+        self.groups_open = true;
+        self.group_focus_pending = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_group_manager(&mut self, cx: &mut Context<Self>) {
+        self.groups_open = false;
+        self.group_delete_confirm = None;
+        self.group_focus_pending = false;
+        self.reset_group_editor(cx);
+        cx.notify();
+    }
+
+    fn reset_group_editor(&mut self, cx: &mut Context<Self>) {
+        self.renaming_group = None;
+        self.group_error = None;
+        self.group_editor
+            .update(cx, |editor, cx| editor.set_text("", cx));
+    }
+
     pub(super) fn groups_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        div()
+        let counts = self.notebook.notes.iter().fold(
+            std::collections::HashMap::<&str, usize>::new(),
+            |mut counts, note| {
+                *counts.entry(&note.group_id).or_default() += 1;
+                counts
+            },
+        );
+        let groups = div()
+            .id("note-group-manager-list")
             .flex()
             .flex_col()
             .gap_2()
-            .p_3()
-            .bg(theme.canvas)
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_1().child(self.group_editor.clone()))
-                    .child(self.action(
-                        "note-group-save",
-                        "保存分组",
-                        |this, cx| this.save_group(cx),
-                        cx,
-                    ))
-                    .child(self.action(
-                        "note-group-close",
-                        "关闭",
-                        |this, cx| {
-                            this.groups_open = false;
-                            this.renaming_group = None;
-                            cx.notify();
-                        },
-                        cx,
-                    )),
-            )
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .when(self.notebook.groups.is_empty(), |list| {
+                list.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(theme.canvas)
+                        .text_color(theme.muted)
+                        .child("暂无自定义分组"),
+                )
+            })
             .children(self.notebook.groups.iter().map(|group| {
                 let id = group.id.clone();
                 let rename = id.clone();
                 let name = group.name.clone();
-                let label = name.clone();
+                let count = counts.get(group.id.as_str()).copied().unwrap_or_default();
                 div()
                     .flex()
+                    .items_center()
+                    .flex_wrap()
                     .gap_3()
-                    .text_color(theme.text)
-                    .text_size(px(12.0))
-                    .child(SharedString::from(label))
+                    .p_3()
+                    .flex_shrink_0()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(if self.renaming_group.as_deref() == Some(id.as_str()) {
+                        theme.accent
+                    } else {
+                        theme.border.opacity(0.7)
+                    })
+                    .bg(theme.canvas)
+                    .child(
+                        div()
+                            .size(px(32.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .bg(theme.accent_soft)
+                            .child(icons::icon("shell/folder.svg", 16., theme.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(80.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(crate::ui_typography::size(11.))
+                                    .text_color(theme.muted)
+                                    .child(format!("{count} 篇笔记")),
+                            ),
+                    )
                     .child(
                         div()
                             .id(SharedString::from(format!("note-group-rename-{id}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
                             .cursor_pointer()
+                            .hover(move |style| style.bg(theme.accent_soft))
                             .child("重命名")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.renaming_group = Some(rename.clone());
+                                this.group_error = None;
                                 this.group_editor
-                                    .update(cx, |e, cx| e.set_text(name.clone(), cx));
+                                    .update(cx, |editor, cx| editor.set_text(name.clone(), cx));
+                                this.group_editor.read(cx).focus_handle(cx).focus(window);
                                 cx.notify();
                             })),
                     )
                     .child(
                         div()
                             .id(SharedString::from(format!("note-group-remove-{id}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
                             .cursor_pointer()
-                            .child("删除分组（笔记移到默认）")
+                            .text_color(theme.danger)
+                            .hover(move |style| style.bg(theme.danger.opacity(0.1)))
+                            .child("删除")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.notebook.groups.retain(|g| g.id != id);
-                                for note in &mut this.notebook.notes {
-                                    if note.group_id == id {
-                                        note.group_id.clear();
-                                    }
-                                }
-                                if this.group_filter.as_deref() == Some(id.as_str()) {
-                                    this.group_filter = None;
-                                }
-                                this.changed(cx);
+                                this.group_delete_confirm = Some(id.clone());
+                                cx.notify();
                             })),
                     )
+            }));
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .bg(gpui::rgba(0x00000044))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_group_manager(cx);
+                    cx.stop_propagation();
+                }
             }))
+            .child(
+                div()
+                    .id("note-group-manager")
+                    .w_full()
+                    .max_w(px(500.))
+                    .max_h(gpui::relative(0.9))
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_5()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .shadow_lg()
+                    .text_size(crate::ui_typography::size(13.))
+                    .text_color(theme.text)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .size(px(36.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .bg(theme.accent_soft)
+                                    .child(icons::icon("shell/folder.svg", 18., theme.accent)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                                    .text_size(crate::ui_typography::size(16.))
+                                    .child("管理分组"),
+                            )
+                            .child(self.action(
+                                "note-group-close",
+                                "关闭",
+                                Self::close_group_manager,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .flex_1()
+                                    .h(px(34.))
+                                    .flex()
+                                    .items_center()
+                                    .px_2()
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.canvas)
+                                    .child(self.group_editor.clone()),
+                            )
+                            .child(self.action(
+                                "note-group-save",
+                                if self.renaming_group.is_some() {
+                                    "保存名称"
+                                } else {
+                                    "新建分组"
+                                },
+                                Self::save_group,
+                                cx,
+                            ))
+                            .children(self.renaming_group.is_some().then(|| {
+                                self.action(
+                                    "note-group-cancel-rename",
+                                    "取消",
+                                    |this, cx| {
+                                        this.reset_group_editor(cx);
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )
+                            })),
+                    )
+                    .children(
+                        self.group_error
+                            .clone()
+                            .map(|error| div().text_color(theme.danger).child(error)),
+                    )
+                    .child(groups),
+            )
             .into_any_element()
+    }
+
+    pub(super) fn permanently_delete_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.notebook.groups.iter().any(|group| group.id == id) {
+            cx.notify();
+            return;
+        }
+        self.notebook.groups.retain(|group| group.id != id);
+        self.notebook.notes.retain(|note| note.group_id != id);
+        if self.renaming_group.as_deref() == Some(id) {
+            self.reset_group_editor(cx);
+        }
+        if self.group_filter.as_deref() == Some(id) {
+            self.group_filter = None;
+        }
+        if self.current().is_none() {
+            self.selected = self
+                .visible_notes()
+                .first()
+                .map(|note| note.id.clone().into());
+            self.bind_note(cx);
+        }
+        self.changed(cx);
+        self.save(cx);
+        self.group_focus_pending = true;
     }
 
     fn save_group(&mut self, cx: &mut Context<Self>) {
@@ -91,13 +292,12 @@ impl NotePage {
             });
         }
         if let Err(error) = book.validate() {
-            self.error = Some(error.to_string().into());
+            self.group_error = Some(error.to_string().into());
             cx.notify();
             return;
         }
         self.notebook = book;
-        self.renaming_group = None;
-        self.group_editor.update(cx, |e, cx| e.set_text("", cx));
+        self.reset_group_editor(cx);
         self.changed(cx);
     }
 

@@ -67,6 +67,7 @@ impl TerminalPage {
             cursor_blink_running: false,
             hosts,
             theme,
+            host_rows_scroll: Default::default(),
             host_list,
             host_latency: std::collections::HashMap::new(),
             latency_inflight: std::collections::HashSet::new(),
@@ -89,6 +90,9 @@ impl TerminalPage {
             form_port: cx.new(SqlEditor::new),
             form_user: cx.new(SqlEditor::new),
             form_password: cx.new(SqlEditor::new),
+            form_credentials_loading: false,
+            form_show_password: false,
+            form_show_passphrase: false,
             form_notes: cx.new(SqlEditor::new),
             form_group: cx.new(SqlEditor::new),
             form_tags: cx.new(SqlEditor::new),
@@ -149,10 +153,7 @@ impl TerminalPage {
                 editor.set_masked(false, cx);
             });
         }
-        self.form_password
-            .update(cx, |editor, cx| editor.set_masked(true, cx));
-        self.form_passphrase
-            .update(cx, |e, cx| e.set_masked(true, cx));
+        self.reset_host_secrets(cx);
         self.form_port
             .update(cx, |editor, cx| editor.set_text("22", cx));
         cx.notify();
@@ -163,14 +164,13 @@ impl TerminalPage {
         self.form_generation += 1;
         self.form_busy = false;
         self.probe_pending = None;
-        self.form_password.update(cx, |e, cx| e.set_text("", cx));
-        self.form_passphrase.update(cx, |e, cx| e.set_text("", cx));
+        self.reset_host_secrets(cx);
         self.form_open = false;
         cx.notify();
     }
 
     pub fn save_host(&mut self, cx: &mut Context<Self>) {
-        if self.form_busy {
+        if self.form_busy || self.form_credentials_loading {
             return;
         }
         use superlink_app::HostCredentials;
@@ -237,7 +237,7 @@ impl TerminalPage {
                 this.form_busy = false;
                 match result {
                     Ok(saved) => {
-                        this.form_open = false;
+                        this.close_host_form(cx);
                         this.editing_host = None;
                         this.status = format!("已保存主机「{}」", saved.name).into();
                         this.refresh_hosts(cx);

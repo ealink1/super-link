@@ -7,6 +7,7 @@ pub fn request(driver: &mut Sql, request: &Value) -> Result<Value, String> {
     match method {
         "getDatabases"=>Ok(json!(driver.databases()?)),
         "getTables"=>Ok(json!(driver.tables(database)?.into_iter().map(|t|t.name).collect::<Vec<_>>())),
+        "getTableObjects"=>Ok(json!(driver.tables(database)?.into_iter().map(|t|json!({"name":t.name,"kind":t.kind})).collect::<Vec<_>>())),
         "tableExists"=>Ok(json!(driver.tables(database)?.iter().any(|t|t.name==table))),
         "getAllColumns"=>{
             let mut output=Vec::new();

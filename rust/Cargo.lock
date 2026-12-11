@@ -7906,6 +7906,7 @@ dependencies = [
 name = "superlink-app"
 version = "0.2.11"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "hex",
  "reqwest",

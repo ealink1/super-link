@@ -1,4 +1,5 @@
 mod field_designer;
+mod group_rows;
 mod object_preview;
 mod object_tree;
 mod part_groups_panel;
@@ -20,6 +21,7 @@ mod workbench_controls;
 mod workbench_find;
 mod workbench_grid;
 mod workbench_header_actions;
+mod workbench_rows;
 mod workbench_scrollbar;
 mod workbench_structure;
 mod workbench_tooltip;
@@ -39,6 +41,7 @@ use superlink_drivers::TableStats;
 
 use crate::editor::SqlEditor;
 mod data_edit;
+mod database_export;
 mod database_menu;
 mod db_designer;
 mod desktop;
@@ -93,6 +96,7 @@ pub struct SuperLinkApp {
     /// 连接右键菜单的弹出位置。
     connection_menu_position: Option<gpui::Point<gpui::Pixels>>,
     connection_delete_confirm: bool,
+    object_tree_scroll: crate::vertical_scrollbar::VerticalScrollbar,
     sidebar_width: f32,
     sidebar_drag: Option<(gpui::Pixels, f32)>,
     quitting: bool,
@@ -108,6 +112,7 @@ pub struct SuperLinkApp {
     settings_open: bool,
     /// 设置中心当前分区；默认停在「关于与更新」，与 Fyne 版一致。
     settings_section: settings_view::Section,
+    settings_diagnostics_expanded: bool,
     sql_search: Entity<SqlEditor>,
     /// 对象页表头搜索框，只过滤当前对象的表列表。
     object_search: Entity<SqlEditor>,
@@ -117,6 +122,7 @@ pub struct SuperLinkApp {
     conn_db_note: HashMap<usize, SharedString>,
     expanded_dbs: HashSet<(usize, String)>,
     db_tables: HashMap<(usize, String), Option<Vec<superlink_drivers::TableEntry>>>,
+    selected_table: Option<(usize, String, String)>,
     expanded_tables: HashSet<(usize, String, String)>,
     table_counts: HashMap<(usize, String, String), TableStats>,
     table_structures: HashMap<(usize, String, String), superlink_drivers::TableStructure>,
@@ -126,6 +132,7 @@ pub struct SuperLinkApp {
     group_busy: bool,
     group_new: Entity<SqlEditor>,
     group_rename: Option<(String, Entity<SqlEditor>)>,
+    group_move: Option<String>,
     declared_groups: Vec<String>,
     group_note: Option<SharedString>,
     /// 正在后台预取结构的（连接, 库），避免重复排队。
@@ -139,6 +146,7 @@ pub struct SuperLinkApp {
     table_menu: Option<table_menu::TableMenu>,
     /// 库节点右键菜单：目标连接与库名，弹出位置。
     database_menu: Option<DatabaseMenu>,
+    database_export: database_export::ExportUi,
     tab_overflow_position: Option<gpui::Point<gpui::Pixels>>,
     workbench: Option<crate::workbench::Workbench>,
     parked_workbenches: Vec<crate::workbench::Workbench>,
@@ -182,6 +190,10 @@ fn missing_structures(
 
 impl Render for SuperLinkApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui_typography::set_preferences(
+            self.settings.ui_font_size(),
+            self.settings.ui_font_weight(),
+        );
         let theme = self.theme;
         let mut tabs = Vec::with_capacity(3);
         for workspace in [Workspace::Sql, Workspace::Shell, Workspace::Note] {
@@ -194,6 +206,8 @@ impl Render for SuperLinkApp {
             .size_full()
             .bg(theme.canvas)
             .font_family("PingFang SC")
+            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
+            .font_weight(crate::ui_typography::weight(FontWeight::NORMAL))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 this.drag_workbench_scrollbar(event, cx);
                 if let Some((column, origin, width)) = this.wb_column_drag
@@ -201,7 +215,10 @@ impl Render for SuperLinkApp {
                 {
                     bench.column_widths.insert(
                         column,
-                        (width + f32::from(event.position.x - origin)).clamp(80., 640.),
+                        (width + f32::from(event.position.x - origin)).clamp(
+                            crate::workbench::COLUMN_WIDTH_MIN,
+                            crate::workbench::COLUMN_DRAG_MAX,
+                        ),
                     );
                     cx.notify();
                 }
@@ -341,7 +358,7 @@ impl Render for SuperLinkApp {
                         .bg(theme.surface)
                         .border_t_1()
                         .border_color(theme.border)
-                        .text_size(px(crate::theme::TEXT_SIZE))
+                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.muted)
                         .child(format!("本地工作区 · {} 个连接", self.profiles.len()))
                         .child(div().w(px(12.0)))
@@ -367,6 +384,7 @@ impl Render for SuperLinkApp {
             .children(self.connection_actions_panel(cx))
             .children(self.db_dropdown_panel(cx))
             .children(self.tab_overflow_panel(cx))
+            .children(self.database_export_panel(cx))
             .children(
                 (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),
             )
@@ -431,10 +449,14 @@ pub fn run(
         if let Some(health) = health {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| {
-                    window.on_next_frame(move |_, _| {
-                        if let Err(error) = health.write() {
-                            eprintln!("update health: {error}");
-                        }
+                    window.on_next_frame(move |_, cx| {
+                        cx.background_executor()
+                            .spawn(async move {
+                                if let Err(error) = health.write() {
+                                    eprintln!("update health: {error}");
+                                }
+                            })
+                            .detach();
                     });
                 });
             });

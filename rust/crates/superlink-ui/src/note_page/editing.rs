@@ -45,11 +45,21 @@ impl NotePage {
         div()
             .id(id)
             .cursor_pointer()
-            .px_2()
-            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(32.))
+            .px_3()
+            .flex_shrink_0()
+            .border_1()
+            .border_color(theme.border.opacity(0.6))
             .rounded_md()
-            .text_size(px(12.0))
-            .text_color(theme.text)
+            .text_size(crate::ui_typography::size(12.0))
+            .text_color(if id == "note-delete" || id == "note-delete-confirm" {
+                theme.danger
+            } else {
+                theme.text
+            })
             .hover(move |s| s.bg(theme.accent_soft))
             .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
             .child(label)
@@ -92,157 +102,5 @@ impl NotePage {
         cx.stop_propagation();
         self.body_editor
             .update(cx, |editor, cx| editor.format(prefix, suffix, cx));
-    }
-
-    pub(super) fn content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        let Some(note) = self.current() else {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_color(theme.muted)
-                .child(div().text_size(px(14.0)).child("选择或新建一篇笔记"))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .child("笔记保存在本地工作区，正文使用 Markdown"),
-                )
-                .into_any_element();
-        };
-        let preview = div()
-            .id("note-preview")
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .px_6()
-            .py_4()
-            .text_size(px(14.))
-            .line_height(gpui::relative(1.55))
-            .text_color(theme.text)
-            .children(markdown_blocks(&trimmed(&note.body), theme))
-            .into_any_element();
-        let group = self.group_name(&note.group_id);
-        let toolbar = self.toolbar(cx);
-        let words = note.body.chars().filter(|c| !c.is_whitespace()).count();
-        let body = match self.editor_mode {
-            EditorMode::Preview => preview,
-            EditorMode::Split => div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(14.0))
-                        .line_height(gpui::relative(1.55))
-                        .border_r_1()
-                        .border_color(theme.border)
-                        .child(self.body_editor.clone()),
-                )
-                .child(preview)
-                .into_any_element(),
-            _ => div()
-                .flex_1()
-                .min_h(px(0.0))
-                .px_6()
-                .py_4()
-                .text_size(px(14.0))
-                .line_height(gpui::relative(1.55))
-                .child(self.body_editor.clone())
-                .into_any_element(),
-        };
-
-        // 阅读列宽：窗口再宽也不让正文铺满，行宽保持在可读范围。
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .w_full()
-            .max_w(px(980.0))
-            .child(
-                div()
-                    .px_6()
-                    .pt_5()
-                    .pb_1()
-                    .text_size(px(26.0))
-                    .line_height(gpui::relative(1.25))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title_editor.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_6()
-                    .pb_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .flex_shrink_0()
-                            .text_size(px(12.0))
-                            .text_color(theme.muted)
-                            .child(icons::icon("shell/folder.svg", 13.0, theme.muted))
-                            .child(div().max_w(px(140.0)).truncate().child(group)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(12.0))
-                            .text_color(theme.muted)
-                            .child(self.tags_editor.clone()),
-                    ),
-            )
-            .child(toolbar)
-            .children(note.deleted.then(|| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .mx_6()
-                    .my_2()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(theme.warning_bg)
-                    .text_color(theme.warning_text)
-                    .text_size(px(12.0))
-                    .child("此笔记在回收站中")
-                    .child(self.action(
-                        "note-restore",
-                        "恢复",
-                        |this, cx| this.set_deleted(false, cx),
-                        cx,
-                    ))
-            }))
-            .child(body)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_6()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .text_size(px(11.0))
-                    .text_color(theme.muted)
-                    .child(format!("{words} 字"))
-                    .child(SharedString::from(stamp(note)))
-                    .child(div().flex_1())
-                    .children(self.dirty.then(|| div().child("修改会在停顿后自动保存"))),
-            )
-            .into_any_element()
     }
 }

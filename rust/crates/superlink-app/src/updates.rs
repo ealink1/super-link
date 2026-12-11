@@ -178,7 +178,17 @@ pub use superlink_update::Health;
 
 /// Writes the first-launch handshake the update helper waited for.
 pub fn mark_healthy(path: &std::path::Path, token: &str) -> Result<(), String> {
-    superlink_update::health::write(path, &Health::current(token, current_version()))
+    let updates = path.parent().ok_or("健康确认文件缺少目录")?;
+    let cleanup = superlink_update::CleanupPlan::capture(updates, current_version()).ok();
+    superlink_update::health::write(path, &Health::current(token, current_version()))?;
+    crate::update_report::cleanup_after_health(
+        updates,
+        token,
+        current_version(),
+        cleanup,
+        &QueryCancel::new(),
+    );
+    Ok(())
 }
 
 /// Size of the current platform's app artifact, used by the confirm card.
@@ -307,7 +317,7 @@ pub fn launch_helper(request: &superlink_update::ApplyRequest, root: &Path) -> R
     if target != request.target {
         return Err("更新目标与当前运行应用不一致".into());
     }
-    let package = superlink_update::read_package(&target).map_err(|e| e.to_string())?;
+    let source = superlink_update::staged_helper(request).map_err(|e| e.to_string())?;
     let directory = root
         .join("updates")
         .join(format!("helper-{}", request.token));
@@ -323,7 +333,7 @@ pub fn launch_helper(request: &superlink_update::ApplyRequest, root: &Path) -> R
     } else {
         "update-helper"
     });
-    std::fs::copy(target.join(&package.helper), &helper).map_err(|e| e.to_string())?;
+    std::fs::copy(source, &helper).map_err(|e| e.to_string())?;
     let path = directory.join("request.json");
     std::fs::write(
         &path,

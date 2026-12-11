@@ -4,28 +4,13 @@ impl SuperLinkApp {
     /// All SQL surfaces share the object tree; opening a table never replaces it.
     pub(super) fn sql_workspace(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .relative()
             .flex()
             .flex_1()
             .w_full()
             .min_w(px(0.))
             .min_h(px(0.))
             .child(self.sidebar(cx))
-            .child(
-                div()
-                    .id("sidebar-divider")
-                    .w(px(5.))
-                    .flex_shrink_0()
-                    .h_full()
-                    .cursor(gpui::CursorStyle::ResizeLeftRight)
-                    .bg(self.theme.border)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            this.sidebar_drag = Some((event.position.x, this.sidebar_width));
-                            cx.notify();
-                        }),
-                    ),
-            )
             .child(
                 div()
                     .flex()
@@ -41,6 +26,26 @@ impl SuperLinkApp {
                     } else {
                         self.query_page.clone().into_any_element()
                     }),
+            )
+            // The sidebar already paints a 1px border. Keep a wider invisible
+            // grip above both panes without adding a second visible strip.
+            .child(
+                div()
+                    .id("sidebar-divider")
+                    .absolute()
+                    .left(px(self.sidebar_width - 4.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(8.))
+                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.sidebar_drag = Some((event.position.x, this.sidebar_width));
+                            cx.notify();
+                        }),
+                    ),
             )
             .into_any_element()
     }
@@ -138,7 +143,7 @@ impl SuperLinkApp {
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(theme.text)
                             .child(crate::text::shorten(
                                 &format!(
@@ -196,7 +201,7 @@ impl SuperLinkApp {
                     .justify_center()
                     .rounded_lg()
                     .border_1()
-                    .text_size(px(12.))
+                    .text_size(crate::ui_typography::size(12.))
                     .text_color(if self.object_preview.is_some() {
                         theme.accent
                     } else {

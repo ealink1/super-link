@@ -21,7 +21,7 @@ pub(super) fn button(
         .border_color(if primary { theme.accent } else { theme.border })
         .bg(if primary { theme.accent } else { theme.surface })
         .text_color(if primary { theme.surface } else { theme.text })
-        .text_size(px(12.))
+        .text_size(crate::ui_typography::size(12.))
         .opacity(if enabled { 1. } else { 0.4 })
         .when(enabled, |d| d.cursor_pointer())
         .hover(move |d| if enabled { d.opacity(0.8) } else { d })

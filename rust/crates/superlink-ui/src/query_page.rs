@@ -31,17 +31,16 @@ mod controls;
 mod execution;
 mod exporting;
 mod grid;
+mod grid_rows;
 mod library;
 mod limit_picker;
 mod protocols;
 mod scope_picker;
 
 const DISPLAY_ROWS: usize = 300;
-/// 自适应列宽上下限：窄列不至于挤成一团，宽列也不会撑爆横向滚动。
-pub(crate) const COLUMN_WIDTH_MIN: f32 = 64.0;
-pub(crate) const COLUMN_WIDTH_MAX: f32 = 420.0;
-/// 参与自适应估算的行数：只取首页开头若干行，避免大结果集逐行测量。
-pub(crate) const COLUMN_SAMPLE_ROWS: usize = 24;
+/// 与表工作台复用有界的列宽估算参数。
+pub(crate) use crate::table_layout::{COLUMN_SAMPLE_ROWS, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN};
+/// 行号列固定宽度。
 pub(crate) const ROW_NUMBER_WIDTH: f32 = 52.0;
 const HISTORY_WIDTH: f32 = 300.0;
 /// 工具栏库名按钮宽度；弹层共享同一左缘。
@@ -146,6 +145,7 @@ pub struct QueryPage {
     column_page: usize,
     column_widths: HashMap<usize, f32>,
     column_drag: Option<(usize, gpui::Pixels, f32)>,
+    result_horizontal: gpui::ScrollHandle,
     inspected: Option<(usize, usize)>,
     profiles: Arc<ProfileService>,
     queries: Arc<QueryService>,
@@ -208,6 +208,14 @@ pub(crate) fn cell_text(value: &Value) -> SharedString {
         Value::Bool(flag) => flag.to_string().into(),
         Value::Number(number) => number.to_string().into(),
         other => other.to_string().into(),
+    }
+}
+
+/// Borrow text values until after truncation instead of cloning their full contents per frame.
+pub(crate) fn cell_preview(value: &Value, limit: usize) -> String {
+    match value {
+        Value::String(text) => crate::text::shorten(text, limit),
+        other => crate::text::shorten(&cell_text(other), limit),
     }
 }
 

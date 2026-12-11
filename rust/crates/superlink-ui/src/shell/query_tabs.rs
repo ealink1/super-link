@@ -65,7 +65,7 @@ impl SuperLinkApp {
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
+                            .text_size(crate::ui_typography::size(11.))
                             .text_color(if active { theme.text } else { theme.muted })
                             .child(SharedString::from(title)),
                     )

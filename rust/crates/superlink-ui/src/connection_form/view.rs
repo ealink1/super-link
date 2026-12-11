@@ -49,7 +49,7 @@ impl ConnectionForm {
                         spread_radius: px(0.0),
                     }])
                     .text_color(theme.text)
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .child(self.title_bar(cx))
                     .child(self.tabs(cx))
                     .child(
@@ -108,8 +108,8 @@ impl ConnectionForm {
                     ))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(crate::ui_typography::size(13.0))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .child(format!("{action}（{name}）")),
                     ),
             )
@@ -161,12 +161,12 @@ impl ConnectionForm {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(item, cx)))
                     .child(
                         div()
-                            .text_size(px(TEXT_SIZE))
-                            .font_weight(if active {
+                            .text_size(crate::ui_typography::size(TEXT_SIZE))
+                            .font_weight(crate::ui_typography::weight(if active {
                                 FontWeight::SEMIBOLD
                             } else {
                                 FontWeight::NORMAL
-                            })
+                            }))
                             .text_color(if active { theme.surface } else { theme.muted })
                             .child(item.label()),
                     )
@@ -218,7 +218,7 @@ impl ConnectionForm {
                             .child(icons::icon("superlink/database.svg", 44.0, theme.muted))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_typography::size(11.0))
                                     .text_color(theme.muted)
                                     .child("SuperLink"),
                             ),
@@ -237,8 +237,8 @@ impl ConnectionForm {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(crate::ui_typography::size(11.0))
+                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                                     .text_color(theme.text)
                                     .child(name),
                             ),
@@ -248,7 +248,7 @@ impl ConnectionForm {
                 div()
                     .max_w(px(430.0))
                     .text_center()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_typography::size(11.0))
                     .text_color(theme.muted)
                     .child(self.protocol_hint()),
             )
@@ -273,7 +273,7 @@ impl ConnectionForm {
                 .border_1()
                 .border_color(self.theme.border)
                 .cursor_pointer()
-                .text_size(px(12.0))
+                .text_size(crate::ui_typography::size(12.0))
                 .hover(move |style| style.bg(self.theme.accent_soft))
                 .on_click(cx.listener(|this, _, _, cx| this.pick_database_file(cx)))
                 .child("选择文件");
@@ -401,7 +401,7 @@ impl ConnectionForm {
         if let Some(error) = self.error() {
             messages = messages.child(
                 div()
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .text_color(theme.danger)
                     .child(error),
             );
@@ -409,7 +409,7 @@ impl ConnectionForm {
         if let Some(notice) = self.notice() {
             messages = messages.child(
                 div()
-                    .text_size(px(TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
                     .text_color(theme.success)
                     .child(notice),
             );

@@ -79,6 +79,7 @@ impl TerminalPage {
         } else {
             host.operating_system.clone()
         };
+        self.load_host_secrets(host.clone(), cx);
         for (editor, value) in [
             (&self.form_name, host.name),
             (&self.form_host, host.host),
@@ -118,7 +119,7 @@ impl TerminalPage {
                 }
                 match outcome {
                     Ok(()) => {
-                        this.form_open = false;
+                        this.close_host_form(cx);
                         this.editing_host = None;
                         this.confirm_host_delete = false;
                         this.refresh_hosts(cx);

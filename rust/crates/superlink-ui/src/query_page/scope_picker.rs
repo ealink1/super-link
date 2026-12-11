@@ -291,7 +291,7 @@ impl QueryPage {
                 div()
                     .px_2()
                     .py_2()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.muted)
                     .child("没有匹配的数据库，回车按输入值应用"),
             );
@@ -309,10 +309,11 @@ impl QueryPage {
                     .flex()
                     .items_center()
                     .rounded_sm()
-                    .text_size(px(crate::theme::TEXT_SIZE))
+                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                     .text_color(theme.text)
                     .when(selected, |row| {
-                        row.bg(selected_bg).font_weight(FontWeight::SEMIBOLD)
+                        row.bg(selected_bg)
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                     })
                     .when(hovered && !selected, |row| row.bg(theme.hover))
                     .cursor_pointer()

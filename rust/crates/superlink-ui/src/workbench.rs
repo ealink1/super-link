@@ -3,7 +3,9 @@
 //! SQL 组装完全复用 superlink-sql 的校验器；这里只持有状态并把
 //! 结构条目映射成建表模型。
 
+mod column_widths;
 mod preview;
+pub(crate) use column_widths::{COLUMN_DRAG_MAX, COLUMN_WIDTH_MIN};
 pub use preview::json_preview;
 
 use gpui::SharedString;
@@ -178,8 +180,9 @@ pub struct Workbench {
     pub text_view: bool,
     pub column_page: usize,
     pub column_widths: std::collections::BTreeMap<usize, f32>,
+    auto_column_widths: Vec<f32>,
     pub horizontal: gpui::ScrollHandle,
-    pub vertical: gpui::ScrollHandle,
+    pub vertical: gpui::UniformListScrollHandle,
     pub result: Option<ResultSet>,
     pub total: Option<i64>,
     pub import_plan: Option<std::sync::Arc<superlink_app::imports::ImportPlan>>,
@@ -221,8 +224,9 @@ impl Workbench {
             text_view: false,
             column_page: 0,
             column_widths: Default::default(),
+            auto_column_widths: Vec::new(),
             horizontal: gpui::ScrollHandle::new(),
-            vertical: gpui::ScrollHandle::new(),
+            vertical: gpui::UniformListScrollHandle::new(),
             result: None,
             total: None,
             import_plan: None,
@@ -397,6 +401,16 @@ impl Workbench {
 
     /// 写入数据页结果与总数（来自 COUNT 查询的第一行第一列）。
     pub fn set_data(&mut self, result: ResultSet, count: Option<&ResultSet>) {
+        if self.result.as_ref().is_some_and(|previous| {
+            !previous
+                .columns
+                .iter()
+                .map(|column| &column.name)
+                .eq(result.columns.iter().map(|column| &column.name))
+        }) {
+            self.column_widths.clear();
+        }
+        self.auto_column_widths = self.measure_columns(&result);
         self.total = count.and_then(|count| {
             count
                 .rows
@@ -409,13 +423,17 @@ impl Workbench {
         self.cell = None;
         self.inspected = None;
         self.preview = None;
-        self.vertical
+        self.vertical_scroll()
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         self.result = Some(result);
     }
 
     pub fn has_result(&self) -> bool {
         self.result.is_some()
+    }
+
+    pub(crate) fn vertical_scroll(&self) -> gpui::ScrollHandle {
+        self.vertical.0.borrow().base_handle.clone()
     }
 }
 

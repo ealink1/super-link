@@ -48,7 +48,7 @@ impl SuperLinkApp {
             .border_color(theme.border)
             .flex()
             .flex_col()
-            .text_size(px(12.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.database_menu = None;
@@ -81,6 +81,58 @@ impl SuperLinkApp {
                         this.run_database_action(id, conn, database.clone(), window, cx);
                     })),
             );
+        }
+        if self
+            .profiles
+            .get(conn)
+            .is_some_and(superlink_app::database_export::supported)
+        {
+            panel = panel.child(
+                div()
+                    .mt_1()
+                    .pt_2()
+                    .pb_1()
+                    .px_3()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .text_size(crate::ui_typography::size(11.))
+                    .text_color(theme.muted)
+                    .child("导出 SQL"),
+            );
+            for (id, mode) in [
+                (
+                    "export-structure",
+                    superlink_app::database_export::Mode::Structure,
+                ),
+                (
+                    "export-data",
+                    superlink_app::database_export::Mode::StructureAndData,
+                ),
+            ] {
+                let database = database.clone();
+                panel = panel.child(
+                    div()
+                        .id(id)
+                        .h(px(28.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .text_color(theme.text)
+                        .child(if mode == superlink_app::database_export::Mode::Structure {
+                            "导出表结构"
+                        } else {
+                            "导出结构和数据"
+                        })
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(theme.accent_soft))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.database_menu = None;
+                            this.choose_database_export(conn, database.clone(), mode, window, cx);
+                        })),
+                );
+            }
         }
         Some(panel.into_any_element())
     }

@@ -53,12 +53,12 @@ impl TerminalPage {
                     .child(
                         div()
                             .truncate()
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
                             .child(name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui_typography::size(10.))
                             .text_color(theme.muted)
                             .child(modified),
                     ),
@@ -67,7 +67,7 @@ impl TerminalPage {
                 div()
                     .w(px(72.))
                     .text_right()
-                    .text_size(px(11.))
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(if directory {
                         "文件夹".into()
@@ -133,10 +133,14 @@ impl TerminalPage {
             .px_4()
             .py_6()
             .child(icons::icon("shell/folder.svg", 28., theme.muted))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(detail),
             )
@@ -196,7 +200,7 @@ impl TerminalPage {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.surface)
-            .text_size(px(11.))
+            .text_size(crate::ui_typography::size(11.))
             .text_color(if error.is_some() {
                 theme.danger
             } else {
