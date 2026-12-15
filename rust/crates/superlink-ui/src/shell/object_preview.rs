@@ -184,7 +184,9 @@ impl SuperLinkApp {
             .column_errors
             .get(&(conn, database.clone(), String::new()))
         {
-            panel = panel.child(div().p_3().child(error.clone()));
+            return panel
+                .child(div().p_3().text_color(theme.danger).child(error.clone()))
+                .into_any_element();
         }
         match self.db_tables.get(&key) {
             Some(Some(entries)) => {

@@ -1,7 +1,11 @@
 use super::*;
 impl SchemaDesigner {
+    pub(super) fn field_limit(&self) -> usize {
+        if self.is_creating() { 1024 } else { 4096 }
+    }
+
     pub(super) fn add_field(&mut self, after: bool, cx: &mut Context<Self>) {
-        if !self.editable() || self.rows.len() >= 4096 {
+        if !self.editable() || self.rows.len() >= self.field_limit() {
             return;
         }
         let draft = self.draft(cx);
@@ -28,6 +32,7 @@ impl SchemaDesigner {
                     ..Default::default()
                 },
             },
+            self.profile.sql_dialect(),
             cx,
         );
         let position = if after {
@@ -43,6 +48,7 @@ impl SchemaDesigner {
         self.selected.insert(row.id.clone());
         self.rows.insert(position, row);
         self.field_page = position / 100;
+        self.enable_inputs(cx);
         self.changed(cx);
     }
     pub(super) fn delete_fields(&mut self, cx: &mut Context<Self>) {
@@ -105,7 +111,7 @@ impl SchemaDesigner {
         };
         let outcome = decode_fields(&text);
         match outcome {
-            Ok(fields) if fields.len() + self.rows.len() <= 4096 => {
+            Ok(fields) if fields.len() + self.rows.len() <= self.field_limit() => {
                 let mut names = self
                     .draft(cx)
                     .fields
@@ -131,15 +137,17 @@ impl SchemaDesigner {
                             original: None,
                             column,
                         },
+                        self.profile.sql_dialect(),
                         cx,
                     );
                     self.selected.insert(row.id.clone());
                     self.rows.insert(position + offset, row);
                 }
+                self.enable_inputs(cx);
                 self.changed(cx);
             }
             Ok(_) => {
-                self.note = Some("字段总数超过 4096".into());
+                self.note = Some(format!("字段总数超过 {}", self.field_limit()).into());
                 cx.notify();
             }
             Err(error) => {
@@ -153,19 +161,22 @@ impl SchemaDesigner {
             return;
         }
         let mysql = superlink_sql::structure_dialect(self.profile.sql_dialect()) == "mysql";
+        let creating = self.is_creating();
         if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
             if !row.base.writable() {
                 return;
             }
             match flag {
                 0 if mysql => row.unsigned = !row.unsigned,
-                1 if mysql => {
+                1 if mysql || creating => {
                     row.primary = !row.primary;
                     if row.primary {
                         row.not_null = true;
+                    } else {
+                        row.auto = false;
                     }
                 }
-                2 if mysql => {
+                2 if mysql || creating => {
                     row.auto = !row.auto;
                     if row.auto {
                         row.primary = true;
@@ -176,17 +187,6 @@ impl SchemaDesigner {
                 3 if !row.primary => row.not_null = !row.not_null,
                 _ => return,
             };
-            self.changed(cx);
-        }
-    }
-    pub(super) fn choose_type(&mut self, id: &str, value: &str, cx: &mut Context<Self>) {
-        if !self.editable() {
-            return;
-        }
-        if let Some(row) = self.rows.iter().find(|r| r.id == id && r.base.writable()) {
-            row.data_type
-                .update(cx, |e, cx| e.set_text(value.to_owned(), cx));
-            self.type_picker = None;
             self.changed(cx);
         }
     }

@@ -57,6 +57,7 @@ fn valid_type_text(value: &str) -> bool {
         }
     }
     if index < bytes.len() && bytes[index] == b'(' {
+        let type_name = value[..index].trim();
         index += 1;
         if !consume_digits(bytes, &mut index) {
             return false;
@@ -71,6 +72,13 @@ fn valid_type_text(value: &str) -> bool {
                 second += 1;
             }
             index = second;
+            if matches!(
+                type_name.to_ascii_lowercase().as_str(),
+                "numeric" | "decimal"
+            ) && bytes.get(index) == Some(&b'-')
+            {
+                index += 1;
+            }
             if !consume_digits(bytes, &mut index) {
                 return false;
             }
@@ -79,6 +87,15 @@ fn valid_type_text(value: &str) -> bool {
             return false;
         }
         index += 1;
+        if type_name.eq_ignore_ascii_case("timestamp") || type_name.eq_ignore_ascii_case("time") {
+            let remainder = value[index..].to_ascii_lowercase();
+            for suffix in [" with time zone", " without time zone"] {
+                if remainder == suffix || remainder.strip_prefix(suffix) == Some("[]") {
+                    index += suffix.len();
+                    break;
+                }
+            }
+        }
     }
     if index < bytes.len() {
         let saved = index;
@@ -282,6 +299,9 @@ mod tests {
             "character varying(64)",
             "decimal(10, 2)",
             "timestamp with time zone",
+            "timestamp(3) with time zone",
+            "TIME(2) WITHOUT TIME ZONE[]",
+            "numeric(10,-2)",
             "BIGINT UNSIGNED",
             "TEXT[]",
             "int(11) unsigned",
@@ -295,6 +315,8 @@ mod tests {
             "int unsigned extra",
             "时间",
             "int(10,2,3)",
+            "int(10,-2)",
+            "int(3) with time zone",
         ] {
             assert!(validate_column_type(invalid).is_err(), "{invalid}");
         }

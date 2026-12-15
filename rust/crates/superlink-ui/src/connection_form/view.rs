@@ -175,6 +175,16 @@ impl ConnectionForm {
     }
 
     fn section_body(&self, editors: &Editors, cx: &mut Context<Self>) -> AnyElement {
+        if self.loading_edit {
+            return div()
+                .text_color(self.theme.muted)
+                .child(if self.error.is_some() {
+                    "连接加载失败，请关闭后重试"
+                } else {
+                    "正在加载连接…"
+                })
+                .into_any_element();
+        }
         match self.current_section() {
             Section::Basic => div()
                 .flex()

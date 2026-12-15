@@ -87,6 +87,13 @@ impl ProfileService {
         Ok(self.store.profile(id)?)
     }
 
+    /// Start editing from stored metadata rather than a potentially stale UI cache.
+    pub fn load_for_edit(&self, id: &str) -> ServiceResult<(Profile, Credentials)> {
+        let profile = self.get(id)?;
+        let credentials = self.credentials(&profile)?.unwrap_or_default();
+        Ok((profile, credentials))
+    }
+
     /// Validates presentation, persists public metadata, then the vault bundle.
     pub fn save(&self, profile: Profile, credentials: &Credentials) -> ServiceResult<Profile> {
         self.save_with_remember(profile, credentials, true)
@@ -251,6 +258,42 @@ mod tests {
         let bundle = fixture.service.credentials(&loaded).unwrap().unwrap();
         assert_eq!(bundle.password, "hunter2");
         assert_eq!(saved.revision, 1);
+    }
+
+    #[test]
+    fn reopening_editor_loads_latest_revision_and_credentials() {
+        let fixture = Fixture::new();
+        let stale = fixture
+            .service
+            .save(profile(), &Credentials::default())
+            .unwrap();
+        let mut edited = stale.clone();
+        edited.config.user = "testdb".into();
+        let credentials = Credentials {
+            password: "new-test-password".into(),
+            ..Default::default()
+        };
+        let latest = fixture.service.save(edited, &credentials).unwrap();
+        let (mut reopened, loaded_credentials) = fixture.service.load_for_edit(&stale.id).unwrap();
+        assert_eq!(reopened, latest);
+        assert_eq!(loaded_credentials.password, credentials.password);
+        reopened.config.database = "testdb".into();
+        let saved = fixture
+            .service
+            .save(reopened.clone(), &loaded_credentials)
+            .unwrap();
+        assert_eq!(saved.revision, latest.revision + 1);
+        // A real concurrent change after opening must still reject the stale editor.
+        assert!(fixture.service.save(reopened, &loaded_credentials).is_err());
+        assert_eq!(
+            fixture
+                .service
+                .credentials(&saved)
+                .unwrap()
+                .unwrap()
+                .password,
+            credentials.password
+        );
     }
 
     #[test]

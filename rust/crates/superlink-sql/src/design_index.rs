@@ -2,10 +2,10 @@
 
 use crate::design::DesignIndex;
 use crate::error::{SqlError, SqlResult};
-use crate::identifier::{object_name, quote_identifier, text_literal};
+use crate::identifier::{ddl_text_literal, object_name, quote_identifier, text_literal};
 use crate::model::Object;
 
-const MAX_INDEXES: usize = 256;
+pub(crate) const MAX_INDEXES: usize = 256;
 
 /// 草稿与基线的索引差异：先删后建，改动的索引整体重建。
 pub struct IndexDiff {
@@ -98,7 +98,7 @@ fn normalized_method(index: &DesignIndex) -> String {
     }
 }
 
-fn validate(kind: &str, index: &DesignIndex, columns: &[String]) -> SqlResult<()> {
+pub(crate) fn validate(kind: &str, index: &DesignIndex, columns: &[String]) -> SqlResult<()> {
     let name = index.name.trim();
     if name.is_empty() {
         return Err(SqlError::new("索引名不能为空"));
@@ -146,15 +146,27 @@ fn drop_statement(kind: &str, object: &Object, table: &str, name: &str) -> SqlRe
     Ok(statement)
 }
 
-fn create_statements(
+pub(crate) fn create_statements(
     kind: &str,
     object: &Object,
     table: &str,
     index: &DesignIndex,
 ) -> SqlResult<Vec<String>> {
     let name = quote_identifier(kind, index.name.trim())?;
+    let name = if kind == "sqlite" && !object.schema.is_empty() {
+        format!("{}.{name}", quote_identifier(kind, &object.schema)?)
+    } else {
+        name
+    };
     let index_type = normalized_type(index);
     let method = normalized_method(index);
+    let sqlite_table;
+    let table = if kind == "sqlite" && !object.schema.is_empty() {
+        sqlite_table = quote_identifier(kind, &object.name)?;
+        sqlite_table.as_str()
+    } else {
+        table
+    };
     let columns = index
         .columns
         .iter()
@@ -174,20 +186,23 @@ fn create_statements(
         _ => "",
     };
     let special = matches!(prefix, "FULLTEXT " | "SPATIAL ");
-    let server_method = match kind {
-        "mysql" if !special => format!(" USING {method}"),
-        "postgres" => format!(" USING {method}"),
-        _ => String::new(),
-    };
-    let comment = index.comment.trim();
-    let suffix = if kind == "mysql" && !comment.is_empty() && !special {
-        format!(" COMMENT {}", text_literal(kind, comment))
+    let access_method = if kind == "postgres" {
+        format!(" USING {method}")
     } else {
         String::new()
     };
-    let mut statements = vec![format!(
-        "CREATE {prefix}INDEX {name} ON {table}{server_method} ({columns}){suffix}"
-    )];
+    let comment = index.comment.trim();
+    let mut statement =
+        format!("CREATE {prefix}INDEX {name} ON {table}{access_method} ({columns})");
+    if kind == "mysql" {
+        if !special {
+            statement.push_str(&format!(" USING {method}"));
+        }
+        if !comment.is_empty() {
+            statement.push_str(&format!(" COMMENT {}", ddl_text_literal(kind, comment)));
+        }
+    }
+    let mut statements = vec![statement];
     if kind == "postgres" && !comment.is_empty() {
         let index_name = if object.schema.is_empty() {
             name.clone()
@@ -260,7 +275,7 @@ mod tests {
         assert_eq!(diff.drops.len(), 0);
         assert!(diff.creates[0].starts_with("CREATE UNIQUE INDEX"));
         assert!(
-            diff.creates[0].ends_with("USING BTREE (`code`)"),
+            diff.creates[0].ends_with("(`code`) USING BTREE"),
             "{}",
             diff.creates[0]
         );

@@ -1,6 +1,5 @@
 //! 库节点右键菜单：与 Go 版本的 navigator_menu.go 保持同一组动作。
 
-use super::object_actions::CreateKind;
 use super::*;
 
 impl SuperLinkApp {
@@ -149,6 +148,9 @@ impl SuperLinkApp {
         self.selected = conn;
         match action {
             "query" => {
+                if !self.park_workbench(cx) {
+                    return;
+                }
                 self.sync_selection(cx);
                 self.workspace = Workspace::Sql;
                 self.query_page.update(cx, |page, cx| {
@@ -158,11 +160,7 @@ impl SuperLinkApp {
             }
             "create-table" => {
                 self.sync_selection(cx);
-                self.open_designer(CreateKind::Table, cx);
-                if let Some(form) = self.designer.as_mut() {
-                    form.scope
-                        .update(cx, |editor, cx| editor.set_text(database, cx));
-                }
+                self.open_table_draft(database, cx);
             }
             "refresh" => self.reload_connection(conn, cx),
             _ => {}

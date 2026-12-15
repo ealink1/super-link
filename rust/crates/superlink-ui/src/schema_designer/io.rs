@@ -20,12 +20,22 @@ impl SchemaDesigner {
         (self.generation, cancel)
     }
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_with_lengths(false, cx);
+    }
+
+    fn reload_with_lengths(&mut self, preserve_lengths: bool, cx: &mut Context<Self>) {
         if self.busy || self.stale {
             return;
         }
         if self.dirty && !self.discard_confirm {
             self.discard_confirm = true;
             self.note = Some("有未保存草稿；点击「放弃草稿并刷新」才会重新读取".into());
+            cx.notify();
+            return;
+        }
+        if self.is_creating() {
+            self.reset_create(cx);
+            cx.emit(DesignEvent::Changed);
             cx.notify();
             return;
         }
@@ -51,8 +61,9 @@ impl SchemaDesigner {
                 this.operation = None;
                 match result {
                     Ok(snapshot) => {
-                        this.install(snapshot, cx);
+                        this.install(snapshot, preserve_lengths, cx);
                         this.note = Some("结构已读取".into());
+                        this.load_related(cx);
                     }
                     Err(error) => this.note = Some(error.into()),
                 }
@@ -63,12 +74,85 @@ impl SchemaDesigner {
         })
         .detach();
     }
-    fn install(&mut self, snapshot: DesignSnapshot, cx: &mut Context<Self>) {
+    pub(super) fn reset_create(&mut self, cx: &mut Context<Self>) {
+        self.install(DesignSnapshot::default(), false, cx);
+        if let Some(name) = &self.create_name {
+            name.update(cx, |editor, cx| editor.set_text("", cx));
+        }
+        self.foreign_keys.clear();
+        self.selected_foreign_key = None;
+        self.add_field(false, cx);
+        self.dirty = false;
+        self.note = None;
+    }
+
+    fn create_plan(&self, cx: &Context<Self>) -> Result<Plan, String> {
+        let target = self
+            .create_name
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .text()
+            .trim()
+            .to_string();
+        let draft = self.draft(cx);
+        let foreign_keys = self
+            .foreign_keys
+            .iter()
+            .map(|key| key.definition(cx))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        let kind = self.profile.sql_dialect();
+        let sql = superlink_sql::create_table::build_create_design(
+            kind,
+            &design_object(kind, &self.database, &target),
+            &draft,
+            &foreign_keys,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(Plan {
+            target,
+            before: None,
+            draft,
+            statements: vec![sql.trim_end_matches(';').to_string()],
+            copy: false,
+        })
+    }
+
+    fn install(
+        &mut self,
+        snapshot: DesignSnapshot,
+        preserve_lengths: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let manual_lengths: std::collections::HashMap<_, _> = if preserve_lengths {
+            self.rows
+                .iter()
+                .filter_map(|row| {
+                    row.field_length
+                        .manual
+                        .clone()
+                        .map(|length| (row.name.read(cx).text().trim().to_string(), length))
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
         let draft = DesignDraft::from(&snapshot);
+        let dialect = self.profile.sql_dialect();
         self.rows = draft
             .fields
             .into_iter()
-            .map(|field| Self::row(field, cx))
+            .map(|field| {
+                let manual = manual_lengths.get(&field.column.name);
+                let mut row = Self::row(field, dialect, cx);
+                if let Some(length) = manual {
+                    row.field_length.manual = Some(length.clone());
+                    let base = row.data_type.read(cx).text().to_string();
+                    row.sync_length(dialect, &base, cx);
+                }
+                row
+            })
             .collect();
         self.indexes = draft
             .indexes
@@ -103,6 +187,9 @@ impl SchemaDesigner {
     }
     /// 当前草稿生成的 DDL；只读预览，不进入保存流程。
     pub(super) fn preview_statements(&self, cx: &Context<Self>) -> Result<Vec<String>, String> {
+        if self.is_creating() {
+            return self.create_plan(cx).map(|plan| plan.statements);
+        }
         let Some(before) = self.baseline.clone() else {
             return Err("结构尚未读取完成".into());
         };
@@ -116,6 +203,20 @@ impl SchemaDesigner {
     }
     pub(super) fn prepare(&mut self, cx: &mut Context<Self>) {
         if !self.editable() {
+            return;
+        }
+        if self.is_creating() {
+            match self.create_plan(cx) {
+                Ok(plan) => {
+                    self.plan = Some(plan);
+                    self.note = Some("核对 SQL 后点击「确认执行」创建表".into());
+                }
+                Err(error) => {
+                    self.plan = None;
+                    self.note = Some(error.into());
+                }
+            }
+            cx.notify();
             return;
         }
         let draft = self.draft(cx);
@@ -251,6 +352,7 @@ impl SchemaDesigner {
         let db = self.database.clone();
         let target = plan.target.clone();
         let copied = plan.copy;
+        let creating = self.is_creating() && !copied;
         let task = cx.background_executor().spawn(async move {
             let credentials = credentials(&profiles, &profile)?;
             if let Some(before) = plan.before {
@@ -285,9 +387,21 @@ impl SchemaDesigner {
                 this.operation = None;
                 match result {
                     Ok(snapshot) => {
+                        if creating {
+                            this.table = target.clone();
+                            this.create_name = None;
+                            this.foreign_keys.clear();
+                            this.selected_foreign_key = None;
+                            this.baseline = None;
+                            this.dirty = false;
+                            this.note = Some(format!("已创建 {target}；正在读取表结构").into());
+                            cx.emit(DesignEvent::Saved(target));
+                            this.reload_with_lengths(true, cx);
+                            return;
+                        }
                         if !copied {
                             if let Some(snapshot) = snapshot {
-                                this.install(snapshot, cx);
+                                this.install(snapshot, true, cx);
                             }
                         } else {
                             this.copy_open = false;

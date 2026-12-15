@@ -15,12 +15,14 @@ use superlink_sql::{
 };
 mod actions;
 mod checks;
+mod foreign_keys;
 mod grid;
 mod indexes;
 mod io;
 mod options;
 mod related;
 mod toolbar;
+mod types;
 mod view;
 use crate::workbench::TableSection;
 
@@ -55,6 +57,8 @@ pub struct FieldRow {
     base: ColumnDefinition,
     name: Entity<SqlEditor>,
     data_type: Entity<SqlEditor>,
+    length: Entity<SqlEditor>,
+    field_length: types::FieldLength,
     default: Entity<SqlEditor>,
     comment: Entity<SqlEditor>,
     unsigned: bool,
@@ -73,6 +77,9 @@ pub struct SchemaDesigner {
     profile: Profile,
     database: String,
     table: String,
+    create_name: Option<Entity<SqlEditor>>,
+    foreign_keys: Vec<foreign_keys::ForeignKeyDraft>,
+    selected_foreign_key: Option<usize>,
     queries: Arc<QueryService>,
     profiles: Arc<ProfileService>,
     theme: Theme,
@@ -84,8 +91,7 @@ pub struct SchemaDesigner {
     comment_open: bool,
     copy_open: bool,
     copy_new: bool,
-    type_picker: Option<String>,
-    type_anchor: gpui::Point<gpui::Pixels>,
+    type_picker: Option<types::TypePicker>,
     indexes: Vec<IndexRow>,
     checks: Vec<CheckRow>,
     options: TableOptions,
@@ -131,6 +137,30 @@ impl SchemaDesigner {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::open(profile, database, Some(table), queries, profiles, theme, cx)
+    }
+
+    pub fn new_table(
+        profile: Profile,
+        database: String,
+        queries: Arc<QueryService>,
+        profiles: Arc<ProfileService>,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::open(profile, database, None, queries, profiles, theme, cx)
+    }
+
+    fn open(
+        profile: Profile,
+        database: String,
+        table: Option<String>,
+        queries: Arc<QueryService>,
+        profiles: Arc<ProfileService>,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let create_name = table.is_none().then(|| Self::input("", "输入表名", cx));
         let table_comment = Self::input("", "表备注", cx);
         let target = Self::input("", "目标表名", cx);
         let engine = Self::input("", "引擎", cx);
@@ -161,7 +191,10 @@ impl SchemaDesigner {
         let mut this = Self {
             profile,
             database,
-            table,
+            table: table.unwrap_or_default(),
+            create_name,
+            foreign_keys: Vec::new(),
+            selected_foreign_key: None,
             queries,
             profiles,
             theme,
@@ -174,7 +207,6 @@ impl SchemaDesigner {
             copy_open: false,
             copy_new: false,
             type_picker: None,
-            type_anchor: gpui::point(px(0.), px(0.)),
             indexes: Vec::new(),
             checks: Vec::new(),
             options: TableOptions::default(),
@@ -198,9 +230,31 @@ impl SchemaDesigner {
             operation: None,
             note: None,
         };
-        this.reload(cx);
+        if this.is_creating() {
+            this.reset_create(cx);
+        } else {
+            this.reload(cx);
+        }
+        this.enable_inputs(cx);
         this
     }
+
+    pub fn is_creating(&self) -> bool {
+        self.create_name.is_some()
+    }
+
+    pub fn table_title(&self, cx: &gpui::App) -> String {
+        let name = match &self.create_name {
+            Some(input) => input.read(cx).text().trim(),
+            None => &self.table,
+        };
+        if name.is_empty() {
+            "新建表".into()
+        } else {
+            name.into()
+        }
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -244,7 +298,7 @@ impl SchemaDesigner {
         });
         editor
     }
-    fn row(field: DesignField, cx: &mut Context<Self>) -> FieldRow {
+    fn row(field: DesignField, dialect: &str, cx: &mut Context<Self>) -> FieldRow {
         let column = field.column;
         let unsigned = column.data_type.to_lowercase().ends_with(" unsigned");
         let data_type = if unsigned {
@@ -254,11 +308,52 @@ impl SchemaDesigner {
         } else {
             column.data_type.clone()
         };
+        let (data_type, length) = types::split_type(&data_type);
+        let id = uuid::Uuid::new_v4().to_string();
+        let data_type_input = Self::input(&data_type, "类型", cx);
+        let weak = cx.weak_entity();
+        let row_id = id.clone();
+        data_type_input.update(cx, |input, cx| {
+            input.set_on_change(
+                move |text, app| {
+                    let row_id = row_id.clone();
+                    let text = text.to_string();
+                    let weak = weak.clone();
+                    app.defer(move |app| {
+                        let _ = weak.update(app, |this, cx| this.type_changed(&row_id, &text, cx));
+                    });
+                },
+                cx,
+            );
+        });
+        let field_length = types::FieldLength::declared(dialect, &data_type, length);
+        let length_input = Self::input(&field_length.displayed(dialect, &data_type), "—", cx);
+        let weak = cx.weak_entity();
+        let length_row_id = id.clone();
+        length_input.update(cx, |editor, cx| {
+            editor.set_on_change(
+                move |value, app| {
+                    let _ = weak.update(app, |this, cx| {
+                        if !this.editable() {
+                            return;
+                        }
+                        if let Some(row) = this.rows.iter_mut().find(|row| row.id == length_row_id)
+                        {
+                            row.field_length.manual = Some(value.to_string());
+                            this.changed(cx);
+                        }
+                    });
+                },
+                cx,
+            );
+        });
         FieldRow {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             original: field.original,
             name: Self::input(&column.name, "字段名", cx),
-            data_type: Self::input(&data_type, "类型", cx),
+            data_type: data_type_input,
+            length: length_input,
+            field_length,
             default: Self::input(column.default.as_deref().unwrap_or(""), "无默认值", cx),
             comment: Self::input(&column.comment, "注释", cx),
             unsigned,
@@ -276,7 +371,12 @@ impl SchemaDesigner {
                 .map(|row| {
                     let mut column = row.base.clone();
                     column.name = row.name.read(cx).text().trim().into();
-                    column.data_type = row.data_type.read(cx).text().trim().into();
+                    let base_type = row.data_type.read(cx).text();
+                    column.data_type = types::join_type(
+                        base_type,
+                        &row.field_length
+                            .effective(self.profile.sql_dialect(), base_type),
+                    );
                     if row.unsigned && !column.data_type.to_lowercase().ends_with(" unsigned") {
                         column.data_type.push_str(" unsigned");
                     }
@@ -380,6 +480,7 @@ impl SchemaDesigner {
     }
     pub fn set_section(&mut self, section: TableSection, cx: &mut Context<Self>) {
         self.section = section;
+        self.type_picker = None;
         self.index_picker = None;
         self.load_related(cx);
         cx.notify();
@@ -400,7 +501,7 @@ impl SchemaDesigner {
         cx.notify();
     }
     fn editable(&self) -> bool {
-        !self.busy && !self.stale && self.baseline.is_some()
+        !self.busy && !self.stale && (self.is_creating() || self.baseline.is_some())
     }
     fn enable_inputs(&mut self, cx: &mut Context<Self>) {
         let enabled = self.editable();
@@ -410,6 +511,14 @@ impl SchemaDesigner {
                     e.set_enabled(enabled && row.base.writable(), cx)
                 });
             }
+            let length_enabled = enabled
+                && row.base.writable()
+                && types::supports_length(
+                    self.profile.sql_dialect(),
+                    row.data_type.read(cx).text(),
+                );
+            row.length
+                .update(cx, |editor, cx| editor.set_enabled(length_enabled, cx));
         }
         for row in &self.indexes {
             for editor in [&row.name, &row.columns, &row.comment] {
@@ -421,11 +530,19 @@ impl SchemaDesigner {
                 editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
             }
         }
+        if let Some(name) = &self.create_name {
+            name.update(cx, |editor, cx| editor.set_enabled(enabled, cx));
+        }
+        let sqlite = superlink_sql::structure_dialect(self.profile.sql_dialect()) == "sqlite";
+        for row in &self.foreign_keys {
+            row.set_enabled(enabled, sqlite, cx);
+        }
+        let mysql = superlink_sql::structure_dialect(self.profile.sql_dialect()) == "mysql";
         for editor in [&self.engine, &self.charset, &self.collation] {
-            editor.update(cx, |e, cx| e.set_enabled(enabled, cx));
+            editor.update(cx, |e, cx| e.set_enabled(enabled && mysql, cx));
         }
         self.table_comment
-            .update(cx, |e, cx| e.set_enabled(enabled, cx));
+            .update(cx, |e, cx| e.set_enabled(enabled && !sqlite, cx));
         self.target.update(cx, |e, cx| e.set_enabled(enabled, cx));
     }
 }
@@ -437,7 +554,8 @@ fn is_text_type(value: &str) -> bool {
     )
 }
 impl Render for SchemaDesigner {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.dismiss_unfocused_type_picker(window, cx);
         self.panel(cx)
     }
 }

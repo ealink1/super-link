@@ -92,10 +92,8 @@ impl SchemaDesigner {
 
     /// MySQL 与 PostgreSQL 支持在线增删检查约束，其它方言只读。
     pub(super) fn checks_editable(&self) -> bool {
-        matches!(
-            superlink_sql::structure_dialect(self.profile.sql_dialect()),
-            "mysql" | "postgres"
-        )
+        let kind = superlink_sql::structure_dialect(self.profile.sql_dialect());
+        matches!(kind, "mysql" | "postgres") || (kind == "sqlite" && self.is_creating())
     }
 
     pub(super) fn add_check(&mut self, cx: &mut Context<Self>) {

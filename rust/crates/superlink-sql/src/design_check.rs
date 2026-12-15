@@ -55,6 +55,22 @@ pub fn check_diff(
     Ok(statements)
 }
 
+pub(crate) fn inline_check(kind: &str, check: &DesignCheck) -> SqlResult<String> {
+    validate(check)?;
+    let expression = check.expression.trim();
+    if expression.contains(';')
+        || expression.contains("--")
+        || expression.contains("/*")
+        || (kind == "mysql" && expression.contains('#'))
+    {
+        return Err(SqlError::new("检查约束只能包含单个表达式"));
+    }
+    Ok(format!(
+        "CONSTRAINT {} CHECK ({expression})",
+        quote_identifier(kind, check.name.trim())?
+    ))
+}
+
 fn same_check(old: &DesignCheck, next: &DesignCheck) -> bool {
     old.name == next.name && normalize(&old.expression) == normalize(&next.expression)
 }

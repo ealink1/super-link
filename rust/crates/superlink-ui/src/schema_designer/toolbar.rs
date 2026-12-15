@@ -211,6 +211,7 @@ impl SchemaDesigner {
     fn add_label(&self) -> &'static str {
         match self.section {
             TableSection::Indexes => "添加索引",
+            TableSection::ForeignKeys => "添加外键",
             TableSection::Checks => "添加检查",
             _ => "添加字段",
         }
@@ -219,6 +220,7 @@ impl SchemaDesigner {
     fn delete_label(&self) -> &'static str {
         match self.section {
             TableSection::Indexes => "删除索引",
+            TableSection::ForeignKeys => "删除外键",
             TableSection::Checks => "删除检查",
             _ => "删除字段",
         }
@@ -229,7 +231,8 @@ impl SchemaDesigner {
             return false;
         }
         match self.section {
-            TableSection::Columns => self.rows.len() < 4096,
+            TableSection::Columns => self.rows.len() < self.field_limit(),
+            TableSection::ForeignKeys => self.is_creating() && self.foreign_keys.len() < 256,
             TableSection::Indexes => self.indexes.len() < 256,
             TableSection::Checks => self.checks_editable() && self.checks.len() < 256,
             _ => false,
@@ -242,6 +245,7 @@ impl SchemaDesigner {
         }
         match self.section {
             TableSection::Columns => !self.selected.is_empty(),
+            TableSection::ForeignKeys => self.is_creating() && self.selected_foreign_key.is_some(),
             TableSection::Indexes => self.selected_index.is_some(),
             TableSection::Checks => self.checks_editable() && self.selected_check.is_some(),
             _ => false,
@@ -252,6 +256,7 @@ impl SchemaDesigner {
         match self.section {
             TableSection::Columns => self.add_field(false, cx),
             TableSection::Indexes => self.add_index(cx),
+            TableSection::ForeignKeys => self.add_foreign_key(cx),
             TableSection::Checks => self.add_check(cx),
             _ => {}
         }
@@ -260,6 +265,7 @@ impl SchemaDesigner {
     fn toolbar_delete(&mut self, cx: &mut Context<Self>) {
         match self.section {
             TableSection::Columns => self.delete_fields(cx),
+            TableSection::ForeignKeys => self.delete_foreign_key(cx),
             TableSection::Indexes => {
                 if let Some(row) = self.selected_index.clone() {
                     self.drop_index(&row, cx);

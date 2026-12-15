@@ -78,9 +78,12 @@ impl SuperLinkApp {
         self.sync_catalog(cx);
     }
 
-    pub(super) fn refresh_profiles(&mut self, selected: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn refresh_profiles(
+        &mut self,
+        target: Option<(String, bool)>,
+        cx: &mut Context<Self>,
+    ) {
         let service = self.service.clone();
-        let selected = selected.or_else(|| self.profiles.get(self.selected).map(|p| p.id.clone()));
         let task = cx
             .background_executor()
             .spawn(async move { service.list() });
@@ -89,10 +92,26 @@ impl SuperLinkApp {
             let _ = this.update(cx, |this, cx| {
                 match outcome {
                     Ok(profiles) => {
+                        let was_expanded = target.as_ref().is_some_and(|(id, _)| {
+                            this.expanded_conns
+                                .iter()
+                                .any(|&index| this.profiles.get(index).is_some_and(|p| &p.id == id))
+                        });
                         this.replace_profiles(profiles, cx);
-                        this.selected = selected
-                            .and_then(|id| this.profiles.iter().position(|p| p.id == id))
-                            .unwrap_or(0);
+                        if let Some((id, expand)) = target {
+                            if let Some(index) = this.profiles.iter().position(|p| p.id == id) {
+                                if expand {
+                                    this.selected = index;
+                                    this.workspace = Workspace::Sql;
+                                }
+                                if expand || was_expanded {
+                                    this.expanded_conns.insert(index);
+                                }
+                                this.reload_connection_metadata(index, cx);
+                            }
+                        } else {
+                            this.reload_connections(cx);
+                        }
                         this.error = None;
                         this.sync_selection(cx);
                     }

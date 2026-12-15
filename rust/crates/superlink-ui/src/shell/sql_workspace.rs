@@ -2,7 +2,11 @@ use super::*;
 
 impl SuperLinkApp {
     /// All SQL surfaces share the object tree; opening a table never replaces it.
-    pub(super) fn sql_workspace(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn sql_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .relative()
             .flex()
@@ -19,13 +23,20 @@ impl SuperLinkApp {
                     .min_w(px(0.))
                     .min_h(px(0.))
                     .child(self.sql_table_tabs(cx))
-                    .child(if self.object_preview.is_some() {
+                    .child(if self.table_draft_active() {
+                        self.table_draft_panel()
+                    } else if self.object_preview.is_some() {
                         self.object_preview_panel(cx)
                     } else if self.workbench.is_some() {
                         self.workbench_panel(cx)
                     } else {
                         self.query_page.clone().into_any_element()
                     }),
+            )
+            .children(
+                (self.table_draft_active()
+                    && window.viewport_size().width > px(self.sidebar_width + 710.))
+                .then(|| self.table_draft_details()),
             )
             // The sidebar already paints a 1px border. Keep a wider invisible
             // grip above both panes without adding a second visible strip.
@@ -54,7 +65,10 @@ impl SuperLinkApp {
         let theme = self.theme;
         // 标签栏没有内容时收起，布局与 Shell 一致：空工作区不占一条空条。
         let query_tabs = self.query_page.read(cx).workspace_tabs();
-        if query_tabs.is_empty() && self.table_tab_order.is_empty() && self.object_preview.is_none()
+        if query_tabs.is_empty()
+            && self.table_tab_order.is_empty()
+            && self.object_preview.is_none()
+            && self.table_draft_title(cx).is_none()
         {
             return div().h(px(0.)).overflow_hidden().into_any_element();
         }
@@ -71,7 +85,9 @@ impl SuperLinkApp {
             .bg(theme.canvas)
             .border_b_1()
             .border_color(theme.border);
-        strip = strip.children(self.query_workspace_tabs(cx));
+        strip = strip
+            .children(self.table_draft_tab(cx))
+            .children(self.query_workspace_tabs(cx));
         for id in &self.table_tab_order {
             let Some(bench) = self
                 .workbench
@@ -247,6 +263,10 @@ impl SuperLinkApp {
             return false;
         }
         self.object_preview = None;
+        if let Some(draft) = self.table_draft.as_mut() {
+            draft.visible = false;
+            draft.close_armed = false;
+        }
         if let Some(mut bench) = self.workbench.take() {
             // A draft editor is shared; staged changes and row selection belong to the table.
             bench.cell = None;

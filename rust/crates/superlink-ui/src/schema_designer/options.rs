@@ -19,11 +19,17 @@ impl SchemaDesigner {
             .py_2()
             .gap_2()
             .text_size(crate::ui_typography::size(12.))
-            .child(div().text_color(theme.muted).child(if mysql {
-                "表级选项；修改后会在保存时生成 ALTER TABLE 语句"
-            } else {
-                "该数据源不支持在线修改表选项，仅展示"
-            }));
+            .child(
+                div()
+                    .text_color(theme.muted)
+                    .child(if mysql && self.is_creating() {
+                        "表级选项；留空使用数据库默认值"
+                    } else if mysql {
+                        "表级选项；修改后会在保存时生成 ALTER TABLE 语句"
+                    } else {
+                        "该数据源不支持在线修改表选项，仅展示"
+                    }),
+            );
         for (label, placeholder, editor) in fields {
             page = page.child(
                 div()
@@ -68,7 +74,7 @@ impl SchemaDesigner {
             .child(
                 div()
                     .text_color(theme.muted)
-                    .child("表备注；MySQL 与 PostgreSQL 保存时会生成 COMMENT ON TABLE"),
+                    .child("表备注（MySQL / PostgreSQL）"),
             )
             .child(
                 div()

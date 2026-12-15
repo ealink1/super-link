@@ -103,6 +103,11 @@ impl SchemaDesigner {
     pub(super) fn trigger_page(&self, _cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let mut panel = div().flex().flex_col().flex_1().min_h(px(0.)).px_2().py_1();
+        if self.is_creating() {
+            return panel
+                .child(div().text_color(theme.muted).child("表创建后可查看触发器"))
+                .into_any_element();
+        }
         let result = match &self.triggers {
             Some(Ok(result)) => result,
             Some(Err(error)) => {
@@ -184,7 +189,7 @@ impl SchemaDesigner {
         ) {
             return;
         }
-        if self.related.is_some() {
+        if self.is_creating() || self.related.is_some() {
             return;
         }
         let profile = self.profile.clone();

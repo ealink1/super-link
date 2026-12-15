@@ -86,16 +86,6 @@ impl QueryPage {
                 cx,
                 |this, _, cx| this.stop_query(cx),
             ))
-            .children(self.profile.is_some().then(|| {
-                self.icon_action(
-                    "edit-connection",
-                    "superlink/pencil.svg",
-                    false,
-                    theme.muted,
-                    cx,
-                    |this, window, cx| this.open_edit_connection(window, cx),
-                )
-            }))
             .child(self.icon_action(
                 "save-query",
                 "shell/save.svg",

@@ -127,34 +127,49 @@ impl QueryService {
         }
         let structure = self.structure(profile, credentials, database, table)?;
         let info = crate::structure::table_info_from(&structure.columns, &structure.indexes);
-        let comment = if superlink_sql::structure_dialect(kind) == "postgres" {
+        let (comment, declared_types) = if superlink_sql::structure_dialect(kind) == "postgres" {
             let object = design_object(kind, database, table);
             let path = superlink_sql::object_name(kind, &object)
                 .map_err(|e| QueryError::Policy(e.to_string()))?;
+            let relation = text_literal(kind, &path);
             let results = self.execute_request(
                 profile,
                 credentials,
                 &Execution {
                     text: format!(
-                        "SELECT obj_description(to_regclass({}),'pg_class')",
-                        text_literal(kind, &path)
+                        "SELECT obj_description(to_regclass({relation}),'pg_class'); \
+                         SELECT attname, pg_catalog.format_type(atttypid, atttypmod) \
+                         FROM pg_catalog.pg_attribute WHERE attrelid=to_regclass({relation}) \
+                         AND attnum>0 AND NOT attisdropped ORDER BY attnum LIMIT 4096"
                     ),
                     scope: database.into(),
-                    max_rows: 1,
+                    max_rows: 4096,
                     revision: profile.revision,
                     ..Default::default()
                 },
                 cancel,
             )?;
-            results
+            let comment = results
                 .first()
-                .and_then(|r| r.rows.first())
-                .and_then(|r| r.first())
+                .and_then(|result| result.rows.first())
+                .and_then(|row| row.first())
                 .and_then(Value::as_str)
                 .unwrap_or_default()
-                .to_string()
+                .to_string();
+            let types = results
+                .get(1)
+                .into_iter()
+                .flat_map(|result| &result.rows)
+                .filter_map(|row| {
+                    Some((
+                        row.first()?.as_str()?.to_owned(),
+                        row.get(1)?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect::<std::collections::HashMap<_, _>>();
+            (comment, types)
         } else {
-            String::new()
+            (String::new(), Default::default())
         };
         let indexes = structure
             .indexes
@@ -184,6 +199,9 @@ impl QueryService {
                 .into_iter()
                 .zip(structure.columns)
                 .map(|(mut c, entry)| {
+                    if let Some(data_type) = declared_types.get(&c.name) {
+                        c.data_type = data_type.clone();
+                    }
                     c.comment = entry.comment.unwrap_or_default();
                     if c.key == "PRI" {
                         c.nullable = "NO".into();

@@ -36,6 +36,8 @@ impl ConnectionForm {
     }
 
     fn reset_fields(&mut self, cx: &mut Context<Self>) {
+        self.loading_edit = false;
+        self.saving = false;
         self.remember_password = true;
         self.connect_after_save = true;
         self.read_only = false;
@@ -102,6 +104,40 @@ impl ConnectionForm {
         self.reset_fields(cx);
         self.generation = self.generation.wrapping_add(1);
         self.editing = Some(profile.clone());
+        self.kind = profile.config.kind.clone();
+        self.loading_edit = true;
+        let loader = self.service.clone();
+        let generation = self.generation;
+        let task = cx
+            .background_executor()
+            .spawn(async move { loader.load_for_edit(&profile.id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation || !this.open {
+                    return;
+                }
+                match result {
+                    Ok((profile, credentials)) => {
+                        this.apply_edit_profile(&profile, cx);
+                        let config = credentials.apply(&profile.config);
+                        this.password
+                            .update(cx, |e, cx| e.set_text(config.password.clone(), cx));
+                        this.network.load(&config, cx);
+                        this.loading_edit = false;
+                    }
+                    Err(e) => this.error = Some(format!("无法加载连接：{e}，请关闭后重试").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        self.focus_first(window, cx);
+        cx.notify();
+    }
+
+    fn apply_edit_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        self.editing = Some(profile.clone());
         self.remember_password = profile.config.save_password;
         self.connect_after_save = false;
         self.read_only = profile.read_only || profile.config.read_only;
@@ -146,38 +182,9 @@ impl ConnectionForm {
         } else {
             profile.config.ssl_mode.clone()
         };
-        self.load_editable_fields(&profile, cx);
+        self.load_editable_fields(profile, cx);
 
-        // 密码与嵌套凭据来自加密库，异步读取后回填；代次不符说明已切换表单。
-        let loader = self.service.clone();
-        let snapshot = profile.clone();
-        let generation = self.generation;
-        let task = cx.background_executor().spawn(async move {
-            loader
-                .credentials(&snapshot)
-                .map(|credentials| credentials.unwrap_or_default().apply(&snapshot.config))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.generation != generation || !this.open {
-                    return;
-                }
-                match result {
-                    Ok(config) => {
-                        this.password
-                            .update(cx, |e, cx| e.set_text(config.password.clone(), cx));
-                        this.network.load(&config, cx);
-                    }
-                    Err(e) => this.error = Some(e.to_string().into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         self.set_placeholders(cx);
-        self.focus_first(window, cx);
-        cx.notify();
     }
 
     fn load_editable_fields(&self, profile: &Profile, cx: &mut Context<Self>) {

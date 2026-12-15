@@ -156,7 +156,12 @@ impl SuperLinkApp {
                         .pl(px(30.))
                         .text_size(crate::ui_typography::size(tree_style::FONT))
                         .text_color(theme.muted)
-                        .child("加载中…"),
+                        .child(
+                            self.conn_db_note
+                                .get(&index)
+                                .cloned()
+                                .unwrap_or_else(|| "加载中…".into()),
+                        ),
                 );
             }
             Some(Some(databases)) if databases.is_empty() => {
@@ -172,13 +177,7 @@ impl SuperLinkApp {
                 match self.db_tables.get(&(index, String::new())) {
                     Some(Some(tables)) => {
                         if tables.is_empty() {
-                            subtree = subtree.child(
-                                div()
-                                    .pl(px(30.))
-                                    .text_size(crate::ui_typography::size(tree_style::FONT))
-                                    .text_color(theme.muted)
-                                    .child("没有表"),
-                            );
+                            subtree = subtree.child(self.empty_table_list(index, "", 30.));
                         }
                         subtree = subtree.child(self.grouped_objects(index, "", tables, cx));
                     }
@@ -267,13 +266,8 @@ impl SuperLinkApp {
                     match self.db_tables.get(&(index, database.clone())) {
                         Some(Some(tables)) => {
                             if tables.is_empty() {
-                                subtree = subtree.child(
-                                    div()
-                                        .pl(px(44.))
-                                        .text_size(crate::ui_typography::size(tree_style::FONT))
-                                        .text_color(theme.muted)
-                                        .child("没有表"),
-                                );
+                                subtree =
+                                    subtree.child(self.empty_table_list(index, database, 44.));
                             }
                             subtree =
                                 subtree.child(self.grouped_objects(index, database, tables, cx));
@@ -293,6 +287,28 @@ impl SuperLinkApp {
         }
         subtree.into_any_element()
     }
+
+    fn empty_table_list(&self, index: usize, database: &str, indent: f32) -> impl IntoElement {
+        let (message, color) = self
+            .column_errors
+            .get(&(index, database.to_owned(), String::new()))
+            .map_or_else(
+                || ("没有表".into(), self.theme.muted),
+                |error| {
+                    (
+                        SharedString::from(format!("加载表失败：{error}")),
+                        self.theme.danger,
+                    )
+                },
+            );
+        div()
+            .pl(px(indent))
+            .pr_2()
+            .text_size(crate::ui_typography::size(tree_style::FONT))
+            .text_color(color)
+            .child(message)
+    }
+
     pub(super) fn sidebar_icon_button(
         &self,
         id: &'static str,
@@ -357,9 +373,7 @@ impl SuperLinkApp {
     }
 
     pub(super) fn refresh_connections(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        // 只重读连接列表不会让对象树发生变化：库、表、结构都是按连接缓存的。
-        // 真正的刷新要先丢弃这些缓存，再按当前展开状态重新拉取。
-        self.reload_connections(cx);
+        self.refresh_profiles(None, cx);
     }
 
     /// 丢弃元数据缓存并按当前展开的节点重新加载连接、库与表。
@@ -412,7 +426,7 @@ impl SuperLinkApp {
         cx.notify();
     }
 
-    fn reload_connections(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_connections(&mut self, cx: &mut Context<Self>) {
         let expanded: Vec<usize> = self.expanded_conns.iter().copied().collect();
         let expanded_dbs: Vec<(usize, String)> = self.expanded_dbs.iter().cloned().collect();
         self.conn_dbs.clear();
@@ -431,13 +445,17 @@ impl SuperLinkApp {
             self.expanded_dbs.insert((index, database.clone()));
             self.fetch_tables(index, database, cx);
         }
-        // 连接本身的列表也可能被外部修改过，一并重读。
-        self.refresh_profiles(None, cx);
         cx.notify();
     }
 
-    /// 只刷新一个连接的元数据：丢弃它的库/表缓存，按展开状态重新拉取。
     pub(super) fn reload_connection(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(profile) = self.profiles.get(index) {
+            self.refresh_profiles(Some((profile.id.clone(), false)), cx);
+        }
+    }
+
+    /// 丢弃该连接的库和表缓存，按展开状态重新拉取。
+    pub(super) fn reload_connection_metadata(&mut self, index: usize, cx: &mut Context<Self>) {
         let expanded_dbs: Vec<String> = self
             .expanded_dbs
             .iter()

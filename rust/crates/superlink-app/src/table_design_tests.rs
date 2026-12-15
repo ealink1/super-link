@@ -184,3 +184,105 @@ fn later_ddl_failure_rolls_back_earlier_rename() {
         .unwrap();
     assert_eq!(snapshot, before);
 }
+
+#[test]
+fn create_design_executes_and_rereads_fields_indexes_and_foreign_keys() {
+    use superlink_sql::create_table::{ForeignKeyDefinition, build_create_design};
+    use superlink_sql::design::{DesignCheck, DesignColumn, DesignIndex};
+
+    let f = fixture();
+    let credentials = Credentials::default();
+    let cancel = QueryCancel::new();
+    let draft = DesignDraft {
+        fields: vec![
+            DesignField {
+                original: None,
+                column: ColumnDefinition {
+                    name: "id".into(),
+                    data_type: "INTEGER".into(),
+                    nullable: "NO".into(),
+                    key: "PRI".into(),
+                    extra: "auto_increment".into(),
+                    ..Default::default()
+                },
+            },
+            DesignField {
+                original: None,
+                column: ColumnDefinition {
+                    name: "item_id".into(),
+                    data_type: "INTEGER".into(),
+                    nullable: "NO".into(),
+                    has_default: true,
+                    default: Some("1".into()),
+                    ..Default::default()
+                },
+            },
+        ],
+        indexes: vec![DesignIndex {
+            name: "test_item_index".into(),
+            index_type: "UNIQUE".into(),
+            columns: vec![DesignColumn {
+                name: "item_id".into(),
+                descending: false,
+            }],
+            ..Default::default()
+        }],
+        checks: vec![DesignCheck {
+            name: "positive_item".into(),
+            expression: "item_id > 0".into(),
+            original: None,
+        }],
+        ..Default::default()
+    };
+    let sql = build_create_design(
+        "sqlite",
+        &design_object("sqlite", "", "item_notes"),
+        &draft,
+        &[ForeignKeyDefinition {
+            name: "note_item".into(),
+            columns: vec!["item_id".into()],
+            reference_table: "items".into(),
+            reference_columns: vec!["id".into()],
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+    f.queries
+        .execute_design_sql(
+            &f.profile,
+            &credentials,
+            "",
+            &[sql.trim_end_matches(';').into()],
+            &cancel,
+        )
+        .unwrap();
+    let snapshot = f
+        .queries
+        .design_snapshot(&f.profile, &credentials, "", "item_notes", &cancel)
+        .unwrap();
+    assert_eq!(snapshot.columns.len(), 2);
+    assert!(
+        snapshot
+            .indexes
+            .iter()
+            .any(|index| index.name == "test_item_index")
+    );
+    let driver = NativeSqlite::open(&f.profile.config).unwrap();
+    driver
+        .execute_batch(&["INSERT INTO item_notes DEFAULT VALUES".into()])
+        .unwrap();
+    let rows = driver
+        .query("SELECT id,item_id FROM item_notes", &[], 1)
+        .unwrap()
+        .rows;
+    assert_eq!(rows[0], [serde_json::json!(1), serde_json::json!(1)]);
+    assert!(
+        driver
+            .execute_batch(&["INSERT INTO item_notes(item_id) VALUES(0)".into()])
+            .is_err()
+    );
+    assert_eq!(
+        driver.structure("item_notes").unwrap().foreign_keys.len(),
+        1
+    );
+}

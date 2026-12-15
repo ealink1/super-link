@@ -55,7 +55,7 @@ fn collation(options: &TableOptions) -> String {
     options.collation.trim().to_ascii_lowercase()
 }
 
-fn identifier(value: &str) -> SqlResult<&str> {
+pub(crate) fn identifier(value: &str) -> SqlResult<&str> {
     if value.is_empty()
         || !value
             .chars()

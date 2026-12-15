@@ -227,9 +227,7 @@ impl SuperLinkApp {
                 }
                 self.fetch_workbench_ddl(cx);
             }
-            "query" => {
-                self.new_query_action_detached(cx);
-            }
+            "query" => self.new_query_for_table(conn, database, &table, window, cx),
             "copy-name" => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(table.clone()));
                 self.notice = Some(format!("已复制表名 {table}").into());
@@ -257,12 +255,43 @@ impl SuperLinkApp {
         cx.notify();
     }
 
-    fn new_query_action_detached(&mut self, cx: &mut Context<Self>) {
+    fn new_query_for_table(
+        &mut self,
+        conn: usize,
+        database: String,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self.profiles.get(conn) else {
+            return;
+        };
+        if superlink_domain::resolve(&profile.config.kind)
+            .is_ok_and(|driver| driver.family != superlink_domain::Family::Sql)
+        {
+            self.new_query_action(window, cx);
+            return;
+        }
+        let dialect = profile.sql_dialect();
+        let object = superlink_app::table_design::design_object(dialect, &database, table);
+        let target = match superlink_sql::object_name(dialect, &object) {
+            Ok(target) => target,
+            Err(error) => {
+                self.error = Some(error.to_string().into());
+                return;
+            }
+        };
         if !self.park_workbench(cx) {
             return;
         }
+        self.selected = conn;
+        self.sync_selection(cx);
         self.workspace = Workspace::Sql;
-        self.query_page.update(cx, |page, cx| page.add_tab(cx));
+        self.query_page.update(cx, |page, cx| {
+            page.add_tab(cx);
+            page.load_sql(format!("SELECT * FROM {target};"), cx);
+            page.set_scope_override(database, cx);
+        });
     }
 
     fn copy_table_ddl(&mut self, conn: usize, database: &str, table: &str, cx: &mut Context<Self>) {

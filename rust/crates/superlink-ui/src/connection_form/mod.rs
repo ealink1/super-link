@@ -31,7 +31,7 @@ use crate::icons;
 use crate::multiline_editor::SqlTextEditor;
 use crate::theme::{TEXT_SIZE, Theme};
 
-type SavedHandler = Box<dyn Fn(&str, &mut App) + 'static>;
+type SavedHandler = Box<dyn Fn(&str, bool, &mut App) + 'static>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
@@ -102,6 +102,7 @@ pub struct ConnectionForm {
     protect_import: bool,
     generation: u64,
     saving: bool,
+    loading_edit: bool,
     /// 密码框是否显示明文（小眼睛切换）。
     reveal_password: bool,
     extra: Entity<SqlTextEditor>,
@@ -184,6 +185,7 @@ impl ConnectionForm {
             theme,
             open: false,
             editing: None,
+            loading_edit: false,
             kind: "mysql".into(),
             section: Section::Basic,
             use_ssl: false,
@@ -243,7 +245,7 @@ impl ConnectionForm {
 
     pub fn set_on_saved(
         &mut self,
-        handler: impl Fn(&str, &mut App) + 'static,
+        handler: impl Fn(&str, bool, &mut App) + 'static,
         _cx: &mut Context<Self>,
     ) {
         self.on_saved = Some(Box::new(handler));

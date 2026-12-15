@@ -53,13 +53,14 @@ impl SuperLinkApp {
         let weak_shell = cx.entity().downgrade();
         query_page.update(cx, |page, cx| {
             page.set_on_saved(
-                move |id, app| {
+                move |id, expand, app| {
                     // 回调发生在 QueryPage 更新期间，先排队再更新外壳，避免重入。
                     let weak_shell = weak_shell.clone();
                     let id = id.to_string();
                     app.defer(move |app| {
-                        let _ =
-                            weak_shell.update(app, |shell, cx| shell.select_profile_by_id(&id, cx));
+                        let _ = weak_shell.update(app, |shell, cx| {
+                            shell.refresh_profiles(Some((id, expand)), cx);
+                        });
                     });
                 },
                 cx,
@@ -103,6 +104,7 @@ impl SuperLinkApp {
             drivers: driver_ui::DriverUi::new(cx),
             updates: Default::default(),
             designer: None,
+            table_draft: None,
             connection_actions: None,
             connection_menu_position: None,
             connection_delete_confirm: false,
@@ -241,14 +243,13 @@ impl SuperLinkApp {
                 editor.update(cx, |editor, cx| editor.set_theme(theme, cx));
             }
         }
+        if let Some(draft) = &self.table_draft {
+            draft
+                .editor
+                .update(cx, |editor, cx| editor.set_theme(theme, cx));
+        }
         self.settings.set_theme_mode(mode.as_key());
         cx.notify();
-    }
-
-    /// A connection was saved in the form: refresh, select it, open its query.
-    pub(super) fn select_profile_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.workspace = Workspace::Sql;
-        self.refresh_profiles(Some(id.to_string()), cx);
     }
 
     pub(super) fn sync_selection(&mut self, cx: &mut Context<Self>) {
@@ -410,6 +411,8 @@ impl SuperLinkApp {
         let Some(profile) = self.profiles.get(index).cloned() else {
             return;
         };
+        self.conn_dbs.insert(index, None);
+        self.conn_db_note.remove(&index);
         let identity = (profile.id.clone(), profile.revision);
         let queries = self.queries.clone();
         let profiles = self.service.clone();
@@ -436,7 +439,7 @@ impl SuperLinkApp {
                         }
                     }
                     Err(err) => {
-                        this.conn_dbs.insert(index, Some(Vec::new()));
+                        this.conn_dbs.insert(index, None);
                         this.conn_db_note
                             .insert(index, SharedString::from(err.to_string()));
                     }
@@ -483,8 +486,10 @@ impl SuperLinkApp {
                     return;
                 }
                 let key = (index, database.clone());
+                let error_key = (index, database.clone(), String::new());
                 match outcome {
                     Ok(entries) => {
+                        this.column_errors.remove(&error_key);
                         this.db_tables.insert(key, Some(entries));
                         this.fetch_table_counts(index, database.clone(), cx);
                         this.sync_catalog(cx);
@@ -492,10 +497,8 @@ impl SuperLinkApp {
                     }
                     Err(err) => {
                         this.db_tables.insert(key, Some(Vec::new()));
-                        this.column_errors.insert(
-                            (index, database, String::new()),
-                            SharedString::from(err.to_string()),
-                        );
+                        this.column_errors
+                            .insert(error_key, SharedString::from(err.to_string()));
                     }
                 }
                 cx.notify();

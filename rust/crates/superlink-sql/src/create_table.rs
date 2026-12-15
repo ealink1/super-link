@@ -5,6 +5,12 @@ use crate::identifier::{object_name, quote_identifier, structure_dialect, text_l
 use crate::model::{ColumnDefinition, Object};
 use crate::structure_column::column_definition;
 
+mod relations;
+
+pub use relations::{
+    ForeignKeyDefinition, ReferentialAction, build_create_design, build_create_table_with_relations,
+};
+
 /// True when the dialect has a structured designer.
 pub fn can_create_table(dialect: &str) -> bool {
     !structure_dialect(dialect).is_empty()
@@ -15,6 +21,16 @@ pub fn build_create_table(
     dialect: &str,
     object: &Object,
     columns: &[ColumnDefinition],
+) -> SqlResult<String> {
+    build_create_table_inner(dialect, object, columns, &[], "")
+}
+
+fn build_create_table_inner(
+    dialect: &str,
+    object: &Object,
+    columns: &[ColumnDefinition],
+    constraints: &[String],
+    options: &str,
 ) -> SqlResult<String> {
     let kind = structure_dialect(dialect);
     if kind.is_empty() {
@@ -106,8 +122,9 @@ pub fn build_create_table(
     if !primary.is_empty() && !inline_primary {
         definitions.push(format!("PRIMARY KEY ({})", primary.join(", ")));
     }
+    definitions.extend_from_slice(constraints);
     let mut sql = format!(
-        "CREATE TABLE {table} (\n  {}\n);",
+        "CREATE TABLE {table} (\n  {}\n){options};",
         definitions.join(",\n  ")
     );
     if !comments.is_empty() {

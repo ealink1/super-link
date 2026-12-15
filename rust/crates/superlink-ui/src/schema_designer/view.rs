@@ -77,6 +77,30 @@ impl SchemaDesigner {
                 .border_color(theme.border)
                 .child(self.section_tabs(cx)),
         );
+        if let Some(name) = &self.create_name {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .flex_shrink_0()
+                    .child("表名")
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w(px(260.))
+                            .h(px(30.))
+                            .px_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme.border)
+                            .child(name.clone()),
+                    ),
+            );
+        }
         if self.comment_open && self.section != TableSection::Comment {
             panel = panel.child(
                 div()
@@ -205,6 +229,7 @@ impl SchemaDesigner {
             TableSection::Options => self.option_page(cx),
             TableSection::Comment => self.comment_page(),
             TableSection::SqlPreview => self.sql_preview_page(cx),
+            TableSection::ForeignKeys if self.is_creating() => self.foreign_key_grid(cx),
             TableSection::ForeignKeys => self.foreign_key_page(cx),
             TableSection::Triggers => self.trigger_page(cx),
             TableSection::Columns => self.grid(cx),
@@ -256,10 +281,7 @@ impl SchemaDesigner {
                     ),
             );
         }
-        panel
-            .child(self.picker(cx))
-            .child(self.index_picker_panel(cx))
-            .into_any_element()
+        panel.child(self.index_picker_panel(cx)).into_any_element()
     }
 
     /// 药丸式居中标签条；选中项为绿色实心。

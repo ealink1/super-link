@@ -1,19 +1,9 @@
 use super::*;
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum CreateKind {
-    Database,
-    Table,
-}
+
 pub(super) struct Designer {
-    pub(super) kind: CreateKind,
     pub(super) profile: Profile,
     pub(super) scope: Entity<SqlEditor>,
     pub(super) name: Entity<SqlEditor>,
-    field: Entity<SqlEditor>,
-    data_type: Entity<SqlEditor>,
-    columns: Vec<superlink_sql::ColumnDefinition>,
-    nullable: bool,
-    primary: bool,
     pub(super) error: Option<SharedString>,
     /// 新建库弹窗的「常规 / SQL 预览」标签与字符集下拉状态。
     pub(super) tab: DbDesignerTab,
@@ -39,27 +29,22 @@ pub(super) enum DbDropdownKind {
     Collation,
 }
 impl SuperLinkApp {
-    pub(super) fn open_designer(&mut self, kind: CreateKind, cx: &mut Context<Self>) {
+    fn open_database_designer(&mut self, cx: &mut Context<Self>) {
         let Some(profile) = self.profiles.get(self.selected).cloned() else {
             return;
         };
-        let editor = |text: &str, cx: &mut Context<Self>| {
+        let editor = |value: &str, cx: &mut Context<Self>| {
             cx.new(|cx| {
-                let mut e = SqlEditor::new(cx);
-                e.set_text(text.to_string(), cx);
-                e
+                let mut editor = SqlEditor::new(cx);
+                editor.set_text(value.to_string(), cx);
+                editor.set_placeholder("数据库名称", cx);
+                editor
             })
         };
         self.designer = Some(Designer {
-            kind,
             scope: editor(&profile.config.database, cx),
             profile,
             name: editor("", cx),
-            field: editor("", cx),
-            data_type: editor("TEXT", cx),
-            columns: Vec::new(),
-            nullable: true,
-            primary: false,
             error: None,
             tab: DbDesignerTab::General,
             charset: String::new(),
@@ -68,44 +53,12 @@ impl SuperLinkApp {
             collations: Vec::new(),
             charset_menu: None,
         });
-        if kind == CreateKind::Database {
-            self.load_db_charset_options(cx);
-        }
+        self.load_db_charset_options(cx);
         self.connection_actions = None;
         self.connection_menu_position = None;
         cx.notify();
     }
-    fn add_designer_column(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.designer.as_mut() else {
-            return;
-        };
-        let name = form.field.read(cx).text().trim().to_string();
-        let data_type = form.data_type.read(cx).text().trim().to_string();
-        if name.is_empty()
-            || data_type.is_empty()
-            || form
-                .columns
-                .iter()
-                .any(|c| c.name.eq_ignore_ascii_case(&name))
-        {
-            form.error = Some("请填写不重复的字段名及类型".into());
-            cx.notify();
-            return;
-        }
-        if form.columns.len() >= 1024 {
-            return;
-        }
-        form.columns.push(superlink_sql::ColumnDefinition {
-            name,
-            data_type,
-            nullable: if form.nullable { "YES" } else { "NO" }.into(),
-            key: if form.primary { "PRI" } else { "" }.into(),
-            ..Default::default()
-        });
-        form.field.update(cx, |e, cx| e.set_text(String::new(), cx));
-        form.error = None;
-        cx.notify();
-    }
+
     /// 新建库弹窗当前应显示的 SQL：常规标签实时生成，SQL 预览标签只读展示。
     pub(super) fn designer_database_sql(
         &self,
@@ -124,31 +77,7 @@ impl SuperLinkApp {
     }
 
     pub(super) fn preview_designer(&mut self, cx: &mut Context<Self>) {
-        let kind = self
-            .designer
-            .as_ref()
-            .map(|form| form.kind)
-            .unwrap_or(CreateKind::Table);
-        let result = match kind {
-            CreateKind::Database => self.designer_database_sql(cx),
-            CreateKind::Table => {
-                let Some(form) = self.designer.as_ref() else {
-                    return;
-                };
-                let name = form.name.read(cx).text().trim();
-                let scope = form.scope.read(cx).text().trim().to_string();
-                superlink_sql::build_create_table(
-                    form.profile.sql_dialect(),
-                    &superlink_sql::Object {
-                        name: name.into(),
-                        scope: scope.clone(),
-                        kind: "table".into(),
-                        ..Default::default()
-                    },
-                    &form.columns,
-                )
-            }
-        };
+        let result = self.designer_database_sql(cx);
         let Some(form) = self.designer.as_mut() else {
             return;
         };
@@ -165,145 +94,6 @@ impl SuperLinkApp {
             Err(error) => form.error = Some(error.to_string().into()),
         }
         cx.notify();
-    }
-    pub(super) fn designer_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(form) = self.designer.as_ref() else {
-            return div().into_any_element();
-        };
-        if form.kind == CreateKind::Database {
-            return self.db_designer_dialog(cx);
-        }
-        let theme = self.theme;
-        let mut panel = div()
-            .id("object-designer")
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_5()
-            .flex_1()
-            .overflow_y_scroll()
-            .bg(theme.surface)
-            .text_color(theme.text)
-            .child("新建表")
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child("名称")
-                    .child(div().w(px(300.)).child(form.name.clone())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child("数据库")
-                    .child(div().w(px(300.)).child(form.scope.clone())),
-            );
-        panel = panel.child(
-            div()
-                .flex()
-                .gap_3()
-                .child("字段名")
-                .child(div().w(px(180.)).child(form.field.clone()))
-                .child("类型")
-                .child(div().w(px(160.)).child(form.data_type.clone()))
-                .child(
-                    div()
-                        .id("create-column-null")
-                        .cursor_pointer()
-                        .child(if form.nullable {
-                            "☑ 可空"
-                        } else {
-                            "☐ 可空"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = this.designer.as_mut() {
-                                f.nullable = !f.nullable;
-                            }
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .id("create-column-pk")
-                        .cursor_pointer()
-                        .child(if form.primary {
-                            "☑ 主键"
-                        } else {
-                            "☐ 主键"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = this.designer.as_mut() {
-                                f.primary = !f.primary;
-                            }
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .id("create-column-add")
-                        .cursor_pointer()
-                        .text_color(theme.accent)
-                        .child("添加字段")
-                        .on_click(cx.listener(|this, _, _, cx| this.add_designer_column(cx))),
-                ),
-        );
-        for (index, column) in form.columns.iter().enumerate() {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(format!(
-                        "{} · {} · {} {}",
-                        column.name,
-                        column.data_type,
-                        if column.nullable == "YES" {
-                            "NULL"
-                        } else {
-                            "NOT NULL"
-                        },
-                        column.key
-                    ))
-                    .child(
-                        div()
-                            .id(("remove-create-column", index))
-                            .cursor_pointer()
-                            .child("移除")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = this.designer.as_mut() {
-                                    f.columns.remove(index);
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-        panel
-            .children(form.error.clone())
-            .child(
-                div()
-                    .flex()
-                    .gap_4()
-                    .child(
-                        div()
-                            .id("preview-create-object")
-                            .cursor_pointer()
-                            .text_color(theme.accent)
-                            .child("生成 SQL 并预览")
-                            .on_click(cx.listener(|this, _, _, cx| this.preview_designer(cx))),
-                    )
-                    .child(
-                        div()
-                            .id("close-object-designer")
-                            .cursor_pointer()
-                            .child("取消")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.designer = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
     }
     /// 连接右键菜单：浮层显示在右键位置，动作作用在 `connection_actions` 记录的连接上。
     pub(super) fn connection_actions_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -377,7 +167,7 @@ impl SuperLinkApp {
                                 this.query_page
                                     .update(cx, |page, cx| page.open_edit_connection(window, cx));
                             }
-                            "database" => this.open_designer(CreateKind::Database, cx),
+                            "database" => this.open_database_designer(cx),
                             "copy" => this.copy_connection(index, cx),
                             "delete" => this.delete_connection(index, cx),
                             _ => {}

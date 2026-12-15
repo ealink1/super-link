@@ -438,7 +438,7 @@ impl QueryPage {
 
     pub fn set_on_saved(
         &mut self,
-        handler: impl Fn(&str, &mut App) + 'static,
+        handler: impl Fn(&str, bool, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         self.connection_form

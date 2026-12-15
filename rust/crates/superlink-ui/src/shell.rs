@@ -14,6 +14,7 @@ mod sql_workspace;
 mod tab_menu;
 mod tab_overflow;
 mod table_counts;
+mod table_draft_workspace;
 mod table_menu;
 mod table_sections;
 mod tree_style;
@@ -92,6 +93,7 @@ pub struct SuperLinkApp {
     updates: update_ui::UpdateUi,
     diagnostics: Vec<(String, String)>,
     designer: Option<object_actions::Designer>,
+    table_draft: Option<table_draft_workspace::TableDraft>,
     connection_actions: Option<usize>,
     /// 连接右键菜单的弹出位置。
     connection_menu_position: Option<gpui::Point<gpui::Pixels>>,
@@ -189,7 +191,7 @@ fn missing_structures(
 }
 
 impl Render for SuperLinkApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui_typography::set_preferences(
             self.settings.ui_font_size(),
             self.settings.ui_font_weight(),
@@ -327,13 +329,13 @@ impl Render for SuperLinkApp {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(if self.designer.is_some() {
-                        self.designer_panel(cx)
+                        self.db_designer_dialog(cx)
                     } else if self.settings_open {
                         self.settings_view(cx).into_any_element()
                     } else if self.groups_open {
                         self.groups_panel(cx).into_any_element()
                     } else if self.workspace == Workspace::Sql {
-                        self.sql_workspace(cx)
+                        self.sql_workspace(window, cx)
                     } else {
                         div()
                             .flex()

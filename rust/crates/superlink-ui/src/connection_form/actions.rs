@@ -8,6 +8,9 @@ impl ConnectionForm {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<(Profile, Credentials)> {
+        if self.loading_edit {
+            return None;
+        }
         self.error = None;
         let values = self.values(cx);
         // 连接串一旦填写就优先，和旧版 preferConnectionURI 一致；本地库仍用文件路径。
@@ -60,8 +63,8 @@ impl ConnectionForm {
                 match result {
                     Ok(saved) => {
                         this.open = false;
-                        if connect && let Some(handler) = this.on_saved.as_ref() {
-                            handler(&saved.id, cx);
+                        if let Some(handler) = this.on_saved.as_ref() {
+                            handler(&saved.id, connect, cx);
                         }
                     }
                     Err(e) => this.error = Some(e.to_string().into()),
