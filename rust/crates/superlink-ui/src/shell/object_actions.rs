@@ -164,8 +164,11 @@ impl SuperLinkApp {
                             "disconnect" => this.disconnect_connection(index, cx),
                             "edit" => {
                                 this.sync_selection(cx);
-                                this.query_page
-                                    .update(cx, |page, cx| page.open_edit_connection(window, cx));
+                                if this.park_workbench(cx) {
+                                    this.query_page.update(cx, |page, cx| {
+                                        page.open_edit_connection(window, cx)
+                                    });
+                                }
                             }
                             "database" => this.open_database_designer(cx),
                             "copy" => this.copy_connection(index, cx),

@@ -598,6 +598,10 @@ impl SuperLinkApp {
     pub(super) fn new_connection_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
         self.leave_overlays();
+        // 表单在查询页里渲染；先收起对象预览、建表草稿和表数据页，否则弹层会被盖住。
+        if !self.park_workbench(cx) {
+            return;
+        }
         self.workspace = Workspace::Sql;
         self.query_page
             .update(cx, |page, cx| page.open_connection_form(window, cx));

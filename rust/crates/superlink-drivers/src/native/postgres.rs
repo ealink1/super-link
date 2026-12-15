@@ -297,14 +297,17 @@ impl NativePostgres {
 
 /// 结构浏览：系统 schema 之外的普通表与视图。
 impl NativePostgres {
-    /// PG 的跨库查询需要独立连接，这里只返回当前连接的数据库。
+    /// 列出服务器上的普通数据库；打开具体库的表时由上层按库名重新连接。
     pub fn databases(&mut self) -> Result<Vec<String>, DriverError> {
-        let name: String = self
+        let rows = self
             .client
-            .query_one("SELECT current_database()", &[])
-            .map_err(|err| DriverError::Native(format!("读取数据库失败：{err}")))?
-            .get(0);
-        Ok(vec![name])
+            .query(
+                "SELECT datname FROM pg_catalog.pg_database \
+                 WHERE datallowconn AND NOT datistemplate ORDER BY datname LIMIT 4096",
+                &[],
+            )
+            .map_err(|err| DriverError::Native(format!("读取数据库列表失败：{err}")))?;
+        Ok(rows.into_iter().map(|row| row.get(0)).collect())
     }
 
     pub fn tables(&mut self) -> Result<Vec<TableEntry>, DriverError> {
