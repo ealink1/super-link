@@ -7,7 +7,11 @@ impl Render for NotePage {
         if self.groups_open && std::mem::take(&mut self.group_focus_pending) {
             self.group_editor.read(cx).focus_handle(cx).focus(window);
         }
-        if (self.delete_confirm.is_some() || self.group_delete_confirm.is_some())
+        if (self.delete_confirm.is_some()
+            || self.group_delete_confirm.is_some()
+            || self.batch_delete.is_some()
+            || self.move_confirm.is_some()
+            || self.export_confirm.is_some())
             && !self.delete_focus.is_focused(window)
         {
             self.delete_focus.focus(window);
@@ -44,6 +48,8 @@ impl Render for NotePage {
             .child(self.sidebar_resize_handle(sidebar_width, cx))
             .children(self.groups_open.then(|| self.groups_panel(cx)))
             .children(self.delete_dialog(cx))
+            .children(self.move_dialog(cx))
+            .children(self.export_dialog(cx))
     }
 }
 
@@ -76,6 +82,58 @@ impl NotePage {
         } else {
             ("shell/file-code.svg", theme.muted)
         };
+        let checked_count = self.checked_visible_ids().len();
+        let left = if checked_count > 0 {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w(px(160.))
+                .child(
+                    div()
+                        .h(px(28.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.22))
+                        .bg(theme.accent_soft)
+                        .text_size(crate::ui_typography::size(12.))
+                        .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
+                        .text_color(theme.accent)
+                        .child(icons::icon("shell/check.svg", 12., theme.accent))
+                        .child(format!("已选择 {checked_count} 篇")),
+                )
+                .child(
+                    div()
+                        .id("note-clear-selection")
+                        .cursor_pointer()
+                        .text_size(crate::ui_typography::size(11.5))
+                        .text_color(theme.muted)
+                        .hover(move |s| s.text_color(theme.text))
+                        .child("取消选择")
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_checked(cx))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w(px(160.))
+                .child(icons::icon(status_icon, 14., status_color))
+                .child(
+                    div()
+                        .text_size(crate::ui_typography::size(12.))
+                        .text_color(if error { theme.danger } else { theme.muted })
+                        .child(status),
+                )
+                .into_any_element()
+        };
         let mut header = div()
             .flex()
             .items_center()
@@ -88,30 +146,16 @@ impl NotePage {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.surface)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w(px(160.))
-                    .child(icons::icon(status_icon, 14., status_color))
-                    .child(
-                        div()
-                            .text_size(crate::ui_typography::size(12.))
-                            .text_color(if error { theme.danger } else { theme.muted })
-                            .child(status),
-                    ),
-            );
-        if self.current().is_some() {
+            .child(left);
+        if checked_count > 0 {
             header = header
                 .child(self.header_action(
-                    "note-export",
+                    "note-batch-export",
                     "导出",
                     "superlink/export.svg",
                     false,
                     cx,
-                    |this, cx| this.export_markdown(cx),
+                    |this, cx| this.request_export(cx),
                 ))
                 .child(self.header_action(
                     "note-move",
@@ -125,15 +169,60 @@ impl NotePage {
                     },
                 ))
                 .child(self.header_action(
-                    "note-delete",
+                    "note-batch-delete",
                     "删除",
                     "shell/trash-2.svg",
                     true,
                     cx,
-                    Self::request_note_delete,
+                    |this, cx| this.request_batch_delete(cx),
+                ));
+        } else if self.current().is_some() {
+            // 所有操作都以勾选集合为目标，未勾选时只展示禁用态。
+            header = header
+                .child(self.header_action_disabled(
+                    "note-export-disabled",
+                    "导出",
+                    "superlink/export.svg",
+                ))
+                .child(self.header_action_disabled(
+                    "note-move-disabled",
+                    "移动到分组",
+                    "shell/folder.svg",
+                ))
+                .child(self.header_action_disabled(
+                    "note-delete-disabled",
+                    "删除",
+                    "shell/trash-2.svg",
                 ));
         }
         header.into_any_element()
+    }
+
+    fn header_action_disabled(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: &'static str,
+    ) -> AnyElement {
+        let theme = self.theme;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(32.))
+            .px_3()
+            .flex_shrink_0()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border.opacity(0.45))
+            .bg(theme.surface)
+            .opacity(0.45)
+            .text_size(crate::ui_typography::size(12.))
+            .text_color(theme.muted)
+            .child(icons::icon(icon, 13., theme.muted))
+            .child(label)
+            .into_any_element()
     }
 
     fn header_action(

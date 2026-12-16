@@ -41,10 +41,123 @@ impl NotePage {
         .detach();
     }
 
-    pub(super) fn export_markdown(&mut self, cx: &mut Context<Self>) {
-        let Some(note) = self.current().cloned() else {
+    pub(super) fn request_export(&mut self, cx: &mut Context<Self>) {
+        let ids = self.checked_visible_ids();
+        if ids.is_empty() {
+            return;
+        }
+        self.export_confirm = Some(ids);
+        cx.notify();
+    }
+
+    pub(super) fn export_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ids = self.export_confirm.as_ref()?;
+        let notes: Vec<&Note> = ids
+            .iter()
+            .filter_map(|id| self.notebook.notes.iter().find(|note| &note.id == id))
+            .collect();
+        if notes.is_empty() {
+            return None;
+        }
+        let count = notes.len();
+        let (title, detail_label, detail_value, explanation) = if count == 1 {
+            let note = notes[0];
+            let name = if note.title.trim().is_empty() {
+                "未命名笔记".to_string()
+            } else {
+                note.title.trim().to_string()
+            };
+            (
+                "导出笔记？".to_string(),
+                "笔记",
+                name,
+                "选择位置后将导出为 Markdown 文件。".to_string(),
+            )
+        } else {
+            (
+                format!("导出 {count} 篇笔记？"),
+                "已选择",
+                format!("{count} 篇笔记"),
+                "选择文件夹后将批量导出为 Markdown 文件，自动避让重名与已有文件。".to_string(),
+            )
+        };
+        Some(self.confirm_dialog(
+            "note-export-dialog",
+            "superlink/export.svg",
+            false,
+            title,
+            detail_label,
+            detail_value,
+            explanation,
+            "导出",
+            "note-export-cancel",
+            "note-export-confirm",
+            Self::cancel_export,
+            Self::confirm_export,
+            cx,
+        ))
+    }
+
+    pub(super) fn cancel_export(&mut self, cx: &mut Context<Self>) {
+        self.export_confirm = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_export(&mut self, cx: &mut Context<Self>) {
+        let Some(ids) = self.export_confirm.take() else {
             return;
         };
+        self.perform_export(&ids, cx);
+    }
+
+    fn perform_export(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let notes: Vec<Note> = ids
+            .iter()
+            .filter_map(|id| {
+                self.notebook
+                    .notes
+                    .iter()
+                    .find(|note| &note.id == id)
+                    .cloned()
+            })
+            .collect();
+        if notes.is_empty() {
+            return;
+        }
+        if notes.len() == 1 {
+            self.export_note(notes[0].clone(), cx);
+            return;
+        }
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择导出文件夹".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let directory = match picker.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                _ => return,
+            };
+            let Some(directory) = directory else {
+                return;
+            };
+            let task = cx
+                .background_executor()
+                .spawn(async move { write_notes(&directory, &notes) });
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(count) => this.notice = Some(format!("已导出 {count} 篇 Markdown").into()),
+                    Err(error) => this.error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_note(&mut self, note: Note, cx: &mut Context<Self>) {
         let default_name = format!("{}.md", file_stem(&note.title));
         let picker = cx.prompt_for_new_path(&superlink_app::data_root(), Some(&default_name));
         // 导出保留标题：正文里的 Markdown 原样写出，只在缺少标题行时补一行。
@@ -67,6 +180,38 @@ impl NotePage {
             });
         })
         .detach();
+    }
+}
+
+fn write_notes(directory: &std::path::Path, notes: &[Note]) -> Result<usize, String> {
+    let mut used = std::collections::HashSet::new();
+    let mut written = 0;
+    for note in notes {
+        let stem = file_stem(&note.title);
+        let name = next_export_name(&stem, &mut used, |name| directory.join(name).exists());
+        superlink_app::documents::write_document(&directory.join(&name), &export_document(note))?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+fn next_export_name(
+    stem: &str,
+    used: &mut std::collections::HashSet<String>,
+    exists: impl Fn(&str) -> bool,
+) -> String {
+    let mut suffix = 1u32;
+    loop {
+        let name = if suffix == 1 {
+            format!("{stem}.md")
+        } else {
+            format!("{stem} ({suffix}).md")
+        };
+        if !used.contains(&name) && !exists(&name) {
+            used.insert(name.clone());
+            return name;
+        }
+        suffix += 1;
     }
 }
 
@@ -126,6 +271,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(export_document(&note), "无标题");
+    }
+
+    #[test]
+    fn batch_export_names_avoid_duplicates_and_existing_files() {
+        let mut used = std::collections::HashSet::new();
+        let exists = |name: &str| name == "重复.md" || name == "重复 (2).md";
+        assert_eq!(next_export_name("重复", &mut used, exists), "重复 (3).md");
+        assert_eq!(next_export_name("重复", &mut used, exists), "重复 (4).md");
+        assert_eq!(next_export_name("唯一", &mut used, exists), "唯一.md");
     }
 
     #[test]

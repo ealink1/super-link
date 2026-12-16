@@ -260,12 +260,15 @@ impl NotePage {
         }
         self.notebook.groups.retain(|group| group.id != id);
         self.notebook.notes.retain(|note| note.group_id != id);
+        self.move_confirm = None;
+        self.export_confirm = None;
         if self.renaming_group.as_deref() == Some(id) {
             self.reset_group_editor(cx);
         }
         if self.group_filter.as_deref() == Some(id) {
             self.group_filter = None;
         }
+        self.prune_checked();
         if self.current().is_none() {
             self.selected = self
                 .visible_notes()
@@ -303,7 +306,27 @@ impl NotePage {
 
     pub(super) fn move_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let current_group = self.current().map(|note| note.group_id.clone());
+        let ids = self.checked_visible_ids();
+        if ids.is_empty() {
+            return div().into_any_element();
+        }
+        let label = if ids.len() > 1 {
+            format!("移动 {} 篇到", ids.len())
+        } else {
+            "移动到".into()
+        };
+        let groups: std::collections::HashSet<&str> = self
+            .notebook
+            .notes
+            .iter()
+            .filter(|note| ids.contains(&note.id))
+            .map(|note| note.group_id.as_str())
+            .collect();
+        let current_group = if groups.len() == 1 {
+            groups.into_iter().next().map(str::to_string)
+        } else {
+            None
+        };
         div()
             .flex()
             .items_center()
@@ -319,12 +342,16 @@ impl NotePage {
                 div()
                     .text_size(crate::ui_typography::size(11.5))
                     .text_color(theme.muted)
-                    .child("移动到"),
+                    .child(label),
             )
-            .children(self.group_list().into_iter().map(move |(id, name)| {
-                let selected = current_group.as_deref() == Some(id.as_str());
+            .children(self.group_list().into_iter().map(move |(group_id, name)| {
+                let theme = self.theme;
+                let selected = current_group.as_deref() == Some(group_id.as_str());
+                let target_ids = ids.clone();
+                let target_group_id = group_id.clone();
+                let target_group_name = name.clone();
                 div()
-                    .id(SharedString::from(format!("note-move-{id}")))
+                    .id(SharedString::from(format!("note-move-{group_id}")))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -347,15 +374,66 @@ impl NotePage {
                     .hover(move |s| s.bg(theme.accent_soft))
                     .child(SharedString::from(name))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(note) = this.current_mut() {
-                            note.group_id = id.clone();
-                            note.updated_at = Some(chrono::Utc::now());
-                        }
                         this.move_open = false;
-                        this.group_filter = None;
-                        this.changed(cx);
+                        this.move_confirm = Some(PendingMove {
+                            ids: target_ids.clone(),
+                            group_id: target_group_id.clone(),
+                            group_name: target_group_name.clone(),
+                        });
+                        cx.notify();
                     }))
             }))
             .into_any_element()
+    }
+
+    pub(super) fn move_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pending = self.move_confirm.as_ref()?;
+        let count = pending.ids.len();
+        let title = if count > 1 {
+            format!("移动 {count} 篇笔记到分组？")
+        } else {
+            "移动笔记到分组？".into()
+        };
+        let explanation = format!(
+            "所选的 {count} 篇笔记将移动到「{}」，之后仍可继续调整分组。",
+            pending.group_name
+        );
+        Some(self.confirm_dialog(
+            "note-move-dialog",
+            "shell/folder.svg",
+            false,
+            title,
+            "目标分组",
+            pending.group_name.clone(),
+            explanation,
+            "移动",
+            "note-move-cancel",
+            "note-move-confirm",
+            Self::cancel_move,
+            Self::confirm_move,
+            cx,
+        ))
+    }
+
+    pub(super) fn cancel_move(&mut self, cx: &mut Context<Self>) {
+        self.move_confirm = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_move(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.move_confirm.take() else {
+            return;
+        };
+        let now = chrono::Utc::now();
+        for note in &mut self.notebook.notes {
+            if pending.ids.iter().any(|id| id == &note.id) {
+                note.group_id = pending.group_id.clone();
+                note.updated_at = Some(now);
+            }
+        }
+        self.checked.clear();
+        self.move_open = false;
+        self.group_filter = None;
+        self.changed(cx);
     }
 }

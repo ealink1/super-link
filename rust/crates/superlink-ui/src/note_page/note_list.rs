@@ -12,6 +12,12 @@ impl NotePage {
                 .map(|id| self.group_name(id))
                 .unwrap_or_else(|| "全部笔记".into())
         };
+        let checked_count = visible
+            .iter()
+            .filter(|note| self.checked.contains(&note.id))
+            .count();
+        let all_checked = !visible.is_empty() && checked_count == visible.len();
+        let some_checked = checked_count > 0;
         let mut list = div()
             .id("note-list")
             .flex()
@@ -153,10 +159,46 @@ impl NotePage {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_4()
+                    .pl(px(20.))
+                    .pr(px(20.))
                     .pt_3()
                     .pb_2()
                     .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("note-check-all")
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(if all_checked || some_checked {
+                                theme.accent
+                            } else {
+                                theme.border
+                            })
+                            .bg(if all_checked {
+                                theme.accent
+                            } else if some_checked {
+                                theme.accent_soft
+                            } else {
+                                theme.surface
+                            })
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(theme.accent))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_all_visible_checked(!all_checked, cx)
+                            }))
+                            .children(
+                                all_checked
+                                    .then(|| icons::icon("shell/check.svg", 11., theme.surface)),
+                            )
+                            .children((!all_checked && some_checked).then(|| {
+                                div().w(px(8.)).h(px(2.)).rounded_full().bg(theme.accent)
+                            })),
+                    )
                     .child(
                         div()
                             .min_w(px(0.))
@@ -215,12 +257,13 @@ impl NotePage {
             note.title.clone()
         };
         let date = stamp(note);
+        let checked = self.checked.contains(&note.id);
         div()
             .id(SharedString::from(format!("note-{}", note.id)))
             .flex()
-            .flex_col()
-            .gap_1()
-            .px_3()
+            .items_center()
+            .gap_2()
+            .px_2()
             .py_2()
             .flex_shrink_0()
             .rounded_lg()
@@ -243,54 +286,87 @@ impl NotePage {
                     theme.hover
                 })
             })
+            .child(self.note_checkbox(&note.id, checked, cx))
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.))
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_size(crate::ui_typography::size(13.))
-                            .font_weight(crate::ui_typography::weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            }))
-                            .text_color(theme.text)
-                            .child(title),
-                    )
-                    .children((!date.is_empty()).then(|| {
-                        div()
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_size(crate::ui_typography::size(10.5))
-                            .text_color(theme.muted)
-                            .child(date)
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
+                    .flex_col()
                     .gap_1()
-                    .child(icons::icon(
-                        "shell/folder.svg",
-                        11.,
-                        if active { theme.accent } else { theme.muted },
-                    ))
                     .child(
                         div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_size(crate::ui_typography::size(11.))
-                            .text_color(if active { theme.accent } else { theme.muted })
-                            .child(self.group_name(&note.group_id)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(crate::ui_typography::size(13.))
+                                    .font_weight(crate::ui_typography::weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    }))
+                                    .text_color(theme.text)
+                                    .child(title),
+                            )
+                            .children((!date.is_empty()).then(|| {
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(crate::ui_typography::size(10.5))
+                                    .text_color(theme.muted)
+                                    .child(date)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icons::icon(
+                                "shell/folder.svg",
+                                11.,
+                                if active { theme.accent } else { theme.muted },
+                            ))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(crate::ui_typography::size(11.))
+                                    .text_color(if active { theme.accent } else { theme.muted })
+                                    .child(self.group_name(&note.group_id)),
+                            ),
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select(&id, cx)))
+            .into_any_element()
+    }
+
+    fn note_checkbox(&self, id: &str, checked: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let id = id.to_string();
+        div()
+            .id(SharedString::from(format!("note-check-{id}")))
+            .size(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .rounded_sm()
+            .border_1()
+            .border_color(if checked { theme.accent } else { theme.border })
+            .bg(if checked { theme.accent } else { theme.surface })
+            .cursor_pointer()
+            .hover(move |s| s.border_color(theme.accent))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_note_checked(&id, cx);
+            }))
+            .children(checked.then(|| icons::icon("shell/check.svg", 11., theme.surface)))
             .into_any_element()
     }
 }

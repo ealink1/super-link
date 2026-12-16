@@ -36,6 +36,13 @@ enum EditorMode {
     Split,
 }
 
+#[derive(Clone)]
+struct PendingMove {
+    ids: Vec<String>,
+    group_id: String,
+    group_name: String,
+}
+
 pub struct NotePage {
     service: Arc<NotebookService>,
     theme: Theme,
@@ -72,6 +79,11 @@ pub struct NotePage {
     move_open: bool,
     delete_confirm: Option<SharedString>,
     group_delete_confirm: Option<String>,
+    /// 多选中的笔记 id；只保留当前视图可见的笔记。
+    checked: std::collections::HashSet<String>,
+    batch_delete: Option<Vec<String>>,
+    move_confirm: Option<PendingMove>,
+    export_confirm: Option<Vec<String>>,
     delete_focus: gpui::FocusHandle,
 }
 
@@ -89,6 +101,10 @@ impl NotePage {
                     app.defer(move |app| {
                         let _ = page.update(app, |this, cx| {
                             this.query = text;
+                            this.prune_checked();
+                            if this.checked.is_empty() {
+                                this.move_open = false;
+                            }
                             cx.notify();
                         });
                     });
@@ -208,6 +224,10 @@ impl NotePage {
             move_open: false,
             delete_confirm: None,
             group_delete_confirm: None,
+            checked: Default::default(),
+            batch_delete: None,
+            move_confirm: None,
+            export_confirm: None,
             delete_focus: cx.focus_handle(),
         }
     }
@@ -263,6 +283,59 @@ impl NotePage {
         notes
     }
 
+    fn checked_visible_ids(&self) -> Vec<String> {
+        self.visible_notes()
+            .into_iter()
+            .filter(|note| self.checked.contains(&note.id))
+            .map(|note| note.id.clone())
+            .collect()
+    }
+
+    fn prune_checked(&mut self) {
+        let visible: std::collections::HashSet<String> = self
+            .visible_notes()
+            .into_iter()
+            .map(|note| note.id.clone())
+            .collect();
+        self.checked.retain(|id| visible.contains(id));
+    }
+
+    fn toggle_note_checked(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.checked.remove(id) {
+            self.checked.insert(id.to_string());
+        }
+        if self.checked_visible_ids().is_empty() {
+            self.move_open = false;
+        }
+        cx.notify();
+    }
+
+    fn set_all_visible_checked(&mut self, checked: bool, cx: &mut Context<Self>) {
+        if checked {
+            let ids: Vec<String> = self
+                .visible_notes()
+                .into_iter()
+                .map(|note| note.id.clone())
+                .collect();
+            self.checked.extend(ids);
+        } else {
+            self.checked.clear();
+        }
+        if self.checked.is_empty() {
+            self.move_open = false;
+        }
+        cx.notify();
+    }
+
+    fn clear_checked(&mut self, cx: &mut Context<Self>) {
+        if self.checked.is_empty() && !self.move_open {
+            return;
+        }
+        self.checked.clear();
+        self.move_open = false;
+        cx.notify();
+    }
+
     /// 分组计数跟随当前视图与搜索词，但不受分组筛选影响，
     /// 否则选中一个分组后其余分组会全部显示 0。
     fn counted(&self, group: Option<&str>) -> usize {
@@ -288,6 +361,8 @@ impl NotePage {
             return;
         }
         self.group_filter = group;
+        self.prune_checked();
+        self.move_open = false;
         // 筛选后原选中项可能已不可见，落到列表第一篇。
         if !self.current().is_some_and(|note| self.matches(note)) {
             self.selected = self.visible_notes().first().map(|n| n.id.clone().into());
@@ -295,6 +370,7 @@ impl NotePage {
         }
         self.notice = None;
         self.delete_confirm = None;
+        self.batch_delete = None;
         cx.notify();
     }
 
@@ -310,6 +386,7 @@ impl NotePage {
         self.selected = Some(id.to_string().into());
         self.notice = None;
         self.delete_confirm = None;
+        self.batch_delete = None;
         self.bind_note(cx);
         cx.notify();
     }
@@ -326,6 +403,8 @@ impl NotePage {
             ..Default::default()
         });
         self.selected = Some(id.into());
+        self.checked.clear();
+        self.move_open = false;
         self.view = NoteView::Read;
         self.query.clear();
         self.search.update(cx, |e, cx| e.set_text("", cx));
@@ -343,6 +422,10 @@ impl NotePage {
             NoteView::Trash
         };
         self.group_filter = None;
+        self.prune_checked();
+        self.move_open = false;
+        self.delete_confirm = None;
+        self.batch_delete = None;
         self.selected = self
             .visible_notes()
             .first()
@@ -365,6 +448,7 @@ impl NotePage {
             note.deleted = true;
             note.updated_at = Some(chrono::Utc::now());
         }
+        self.checked.remove(&id);
         self.selected = {
             let remaining = self.visible_notes();
             remaining
@@ -379,6 +463,7 @@ impl NotePage {
             note.deleted = deleted;
             note.updated_at = Some(chrono::Utc::now());
         }
+        self.prune_checked();
         self.changed(cx);
         self.selected = None;
         self.bind_note(cx);
