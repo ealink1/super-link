@@ -16,7 +16,7 @@ impl Render for NotePage {
             .relative()
             .flex()
             .size_full()
-            .bg(theme.canvas)
+            .bg(theme.sidebar)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_shortcut(event, window, cx)
             }))
@@ -50,6 +50,8 @@ impl Render for NotePage {
 impl NotePage {
     fn note_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
+        let error = self.error.is_some();
+        let clean = self.loaded && !error && !self.saving && !self.dirty;
         let status = self
             .error
             .clone()
@@ -65,6 +67,15 @@ impl NotePage {
                     "本地笔记已保存".into()
                 }
             });
+        let (status_icon, status_color) = if error {
+            ("shell/file-code.svg", theme.danger)
+        } else if clean {
+            ("shell/check.svg", theme.success)
+        } else if self.loaded && (self.saving || self.dirty) {
+            ("shell/pencil.svg", theme.warning_text)
+        } else {
+            ("shell/file-code.svg", theme.muted)
+        };
         let mut header = div()
             .flex()
             .items_center()
@@ -84,49 +95,86 @@ impl NotePage {
                     .gap_2()
                     .flex_1()
                     .min_w(px(160.))
-                    .child(icons::icon(
-                        if self.error.is_some() || !self.loaded || self.saving || self.dirty {
-                            "shell/file-code.svg"
-                        } else {
-                            "shell/check.svg"
-                        },
-                        14.,
-                        if self.error.is_some() {
-                            theme.danger
-                        } else {
-                            theme.muted
-                        },
-                    ))
+                    .child(icons::icon(status_icon, 14., status_color))
                     .child(
                         div()
                             .text_size(crate::ui_typography::size(12.))
-                            .text_color(if self.error.is_some() {
-                                theme.danger
-                            } else {
-                                theme.muted
-                            })
+                            .text_color(if error { theme.danger } else { theme.muted })
                             .child(status),
                     ),
             );
         if self.current().is_some() {
             header = header
-                .child(self.action(
+                .child(self.header_action(
                     "note-export",
                     "导出",
-                    |this, cx| this.export_markdown(cx),
+                    "superlink/export.svg",
+                    false,
                     cx,
+                    |this, cx| this.export_markdown(cx),
                 ))
-                .child(self.action(
+                .child(self.header_action(
                     "note-move",
                     "移动到分组",
+                    "shell/folder.svg",
+                    false,
+                    cx,
                     |this, cx| {
                         this.move_open = !this.move_open;
                         cx.notify();
                     },
-                    cx,
                 ))
-                .child(self.action("note-delete", "删除", Self::request_note_delete, cx));
+                .child(self.header_action(
+                    "note-delete",
+                    "删除",
+                    "shell/trash-2.svg",
+                    true,
+                    cx,
+                    Self::request_note_delete,
+                ));
         }
         header.into_any_element()
+    }
+
+    fn header_action(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: &'static str,
+        danger: bool,
+        cx: &mut Context<Self>,
+        handler: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let theme = self.theme;
+        div()
+            .id(id)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(32.))
+            .px_3()
+            .flex_shrink_0()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border.opacity(0.65))
+            .bg(theme.surface)
+            .text_size(crate::ui_typography::size(12.))
+            .text_color(if danger { theme.danger } else { theme.text })
+            .hover(move |s| {
+                s.bg(if danger {
+                    theme.danger.opacity(0.08)
+                } else {
+                    theme.accent_soft
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
+            .child(icons::icon(
+                icon,
+                13.,
+                if danger { theme.danger } else { theme.muted },
+            ))
+            .child(label)
+            .into_any_element()
     }
 }

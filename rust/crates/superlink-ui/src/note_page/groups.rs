@@ -302,18 +302,49 @@ impl NotePage {
     }
 
     pub(super) fn move_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let current_group = self.current().map(|note| note.group_id.clone());
         div()
             .flex()
+            .items_center()
             .flex_wrap()
             .gap_2()
-            .p_3()
-            .bg(self.theme.canvas)
-            .children(self.group_list().into_iter().map(|(id, name)| {
+            .px_5()
+            .py_3()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.toolbar)
+            .child(
+                div()
+                    .text_size(crate::ui_typography::size(11.5))
+                    .text_color(theme.muted)
+                    .child("移动到"),
+            )
+            .children(self.group_list().into_iter().map(move |(id, name)| {
+                let selected = current_group.as_deref() == Some(id.as_str());
                 div()
                     .id(SharedString::from(format!("note-move-{id}")))
                     .cursor_pointer()
-                    .px_2()
-                    .py_1()
+                    .flex()
+                    .items_center()
+                    .h(px(26.))
+                    .px_3()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if selected {
+                        theme.accent.opacity(0.25)
+                    } else {
+                        theme.border.opacity(0.6)
+                    })
+                    .bg(if selected {
+                        theme.accent_soft
+                    } else {
+                        theme.surface
+                    })
+                    .text_size(crate::ui_typography::size(12.))
+                    .text_color(if selected { theme.accent } else { theme.text })
+                    .hover(move |s| s.bg(theme.accent_soft))
                     .child(SharedString::from(name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(note) = this.current_mut() {

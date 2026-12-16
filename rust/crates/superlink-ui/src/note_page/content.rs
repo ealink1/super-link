@@ -11,27 +11,29 @@ impl NotePage {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .bg(theme.canvas)
+                .bg(theme.sidebar)
                 .child(
                     div()
-                        .size(px(64.))
-                        .rounded_lg()
-                        .bg(theme.surface)
+                        .size(px(72.))
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.14))
+                        .bg(theme.accent_soft)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icons::icon("shell/notebook-pen.svg", 28., theme.accent)),
+                        .child(icons::icon("shell/notebook-pen.svg", 30., theme.accent)),
                 )
                 .child(
                     div()
-                        .text_size(crate::ui_typography::size(18.))
+                        .text_size(crate::ui_typography::size(17.))
                         .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                         .text_color(theme.text)
                         .child("留一个空间，记录你的想法"),
                 )
                 .child(
                     div()
-                        .text_size(crate::ui_typography::size(13.))
+                        .text_size(crate::ui_typography::size(12.5))
                         .text_color(theme.muted)
                         .child("选择左侧笔记，或新建一篇开始记录。"),
                 )
@@ -44,7 +46,7 @@ impl NotePage {
             .min_h(px(0.))
             .overflow_y_scroll()
             .px_6()
-            .py_5()
+            .py_6()
             .text_size(crate::ui_typography::size(14.))
             .line_height(gpui::relative(1.65))
             .text_color(theme.text)
@@ -56,7 +58,7 @@ impl NotePage {
             .min_w(px(0.))
             .min_h(px(0.))
             .px_6()
-            .py_5()
+            .py_6()
             .text_size(crate::ui_typography::size(14.))
             .line_height(gpui::relative(1.65))
             .child(self.body_editor.clone());
@@ -91,9 +93,9 @@ impl NotePage {
             .when(self.editor_mode != EditorMode::Split, |s| {
                 s.max_w(px(1040.))
             })
-            .rounded_lg()
+            .rounded_xl()
             .border_1()
-            .border_color(theme.border.opacity(0.65))
+            .border_color(theme.border.opacity(0.8))
             .bg(theme.surface)
             .child(
                 div()
@@ -102,12 +104,12 @@ impl NotePage {
                     .gap_3()
                     .px_6()
                     .pt_6()
-                    .pb_4()
+                    .pb_5()
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(crate::ui_typography::size(25.))
-                            .line_height(gpui::relative(1.3))
+                            .text_size(crate::ui_typography::size(26.))
+                            .line_height(gpui::relative(1.35))
                             .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .text_color(theme.text)
                             .child(self.title_editor.clone()),
@@ -123,13 +125,13 @@ impl NotePage {
                                     .flex()
                                     .items_center()
                                     .gap_1()
+                                    .h(px(24.))
                                     .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(theme.button)
-                                    .text_size(crate::ui_typography::size(12.))
-                                    .text_color(theme.muted)
-                                    .child(icons::icon("shell/folder.svg", 13., theme.muted))
+                                    .rounded_full()
+                                    .bg(theme.accent_soft)
+                                    .text_size(crate::ui_typography::size(11.5))
+                                    .text_color(theme.accent)
+                                    .child(icons::icon("shell/folder.svg", 12., theme.accent))
                                     .child(
                                         div()
                                             .max_w(px(160.))
@@ -146,7 +148,7 @@ impl NotePage {
                                     .min_w(px(160.))
                                     .child(
                                         div()
-                                            .text_size(crate::ui_typography::size(12.))
+                                            .text_size(crate::ui_typography::size(11.5))
                                             .text_color(theme.muted)
                                             .child("标签"),
                                     )
@@ -154,7 +156,7 @@ impl NotePage {
                                         div()
                                             .flex_1()
                                             .min_w(px(0.))
-                                            .text_size(crate::ui_typography::size(12.))
+                                            .text_size(crate::ui_typography::size(12.5))
                                             .text_color(theme.text)
                                             .child(self.tags_editor.clone()),
                                     ),
@@ -171,7 +173,9 @@ impl NotePage {
                     .mt_3()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.warning_border.opacity(0.45))
                     .bg(theme.warning_bg)
                     .text_color(theme.warning_text)
                     .text_size(crate::ui_typography::size(12.))
@@ -189,7 +193,7 @@ impl NotePage {
                     .flex()
                     .items_center()
                     .flex_wrap()
-                    .gap_3()
+                    .gap_2()
                     .px_6()
                     .py_3()
                     .flex_shrink_0()
@@ -198,13 +202,32 @@ impl NotePage {
                     .text_size(crate::ui_typography::size(11.))
                     .text_color(theme.muted)
                     .child(format!("{words} 字"))
+                    .child(div().text_color(theme.border).child("·"))
                     .child(format!("更新于 {}", stamp(note)))
                     .child(div().flex_1())
-                    .child(if self.dirty {
-                        "修改后自动保存"
-                    } else {
-                        "Markdown"
-                    }),
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(if self.dirty {
+                                theme.warning_bg
+                            } else {
+                                theme.button
+                            })
+                            .text_color(if self.dirty {
+                                theme.warning_text
+                            } else {
+                                theme.muted
+                            })
+                            .child(if self.dirty {
+                                "修改后自动保存"
+                            } else {
+                                "Markdown"
+                            }),
+                    ),
             );
         div()
             .flex()
@@ -213,7 +236,7 @@ impl NotePage {
             .min_h(px(0.))
             .min_w(px(0.))
             .p_4()
-            .bg(theme.canvas)
+            .bg(theme.sidebar)
             .child(paper)
             .into_any_element()
     }

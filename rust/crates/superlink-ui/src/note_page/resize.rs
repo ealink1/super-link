@@ -77,13 +77,20 @@ impl NotePage {
         let theme = self.theme;
         div()
             .id("note-groups-resize")
-            .h(px(8.))
+            .h(px(10.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .child(div().h(px(1.)).w_full().bg(theme.border.opacity(0.6)))
+            .justify_center()
             .cursor(CursorStyle::ResizeUpDown)
-            .hover(move |grip| grip.bg(theme.accent.opacity(0.16)))
+            .child(
+                div()
+                    .w(px(32.))
+                    .h(px(3.))
+                    .rounded_full()
+                    .bg(theme.border)
+                    .hover(move |grip| grip.bg(theme.accent.opacity(0.45))),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {

@@ -271,12 +271,13 @@ impl Screen {
         (lines, cursor.0, cursor.1)
     }
 
-    pub fn visible_row(
-        &self,
-        index: usize,
-        scroll: usize,
-    ) -> (String, Vec<(std::ops::Range<usize>, Style)>) {
-        let absolute = self.scrollback.len().saturating_sub(scroll) + index;
+    /// Absolute document row for a viewport row at the given scroll offset.
+    pub fn absolute_row(&self, index: usize, scroll: usize) -> usize {
+        self.scrollback.len().saturating_sub(scroll) + index
+    }
+
+    /// Text and styled runs for an absolute row across scrollback and grid.
+    pub fn document_row(&self, absolute: usize) -> (String, Vec<(std::ops::Range<usize>, Style)>) {
         if absolute >= self.scrollback.len() {
             return self.row(absolute - self.scrollback.len());
         }
@@ -298,6 +299,14 @@ impl Screen {
             }
         }
         (text, runs)
+    }
+
+    pub fn visible_row(
+        &self,
+        index: usize,
+        scroll: usize,
+    ) -> (String, Vec<(std::ops::Range<usize>, Style)>) {
+        self.document_row(self.absolute_row(index, scroll))
     }
 
     /// One visible row as text plus styled runs, merging equal neighbors.
@@ -875,6 +884,17 @@ mod tests {
         assert_eq!(screen.scrollback_len(), 1);
         assert_eq!(text(&screen, 0), "b");
         assert_eq!(text(&screen, 1), "c");
+    }
+
+    #[test]
+    fn absolute_rows_track_scrollback_and_scrolling() {
+        let mut screen = Screen::new(10, 2);
+        feed(&mut screen, b"a\r\nb\r\nc");
+        assert_eq!(screen.absolute_row(0, 0), 1);
+        assert_eq!(screen.absolute_row(0, 1), 0);
+        assert_eq!(screen.document_row(0).0.trim_end(), "a");
+        assert_eq!(screen.document_row(1).0.trim_end(), "b");
+        assert_eq!(screen.document_row(2).0.trim_end(), "c");
     }
 
     #[test]

@@ -42,6 +42,7 @@ impl NotePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
+        let danger = id == "note-delete" || id == "note-delete-confirm";
         div()
             .id(id)
             .cursor_pointer()
@@ -52,15 +53,22 @@ impl NotePage {
             .px_3()
             .flex_shrink_0()
             .border_1()
-            .border_color(theme.border.opacity(0.6))
-            .rounded_md()
-            .text_size(crate::ui_typography::size(12.0))
-            .text_color(if id == "note-delete" || id == "note-delete-confirm" {
-                theme.danger
+            .border_color(if danger {
+                theme.danger.opacity(0.28)
             } else {
-                theme.text
+                theme.border.opacity(0.65)
             })
-            .hover(move |s| s.bg(theme.accent_soft))
+            .rounded_lg()
+            .bg(theme.surface)
+            .text_size(crate::ui_typography::size(12.0))
+            .text_color(if danger { theme.danger } else { theme.text })
+            .hover(move |s| {
+                s.bg(if danger {
+                    theme.danger.opacity(0.08)
+                } else {
+                    theme.accent_soft
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
             .child(label)
             .into_any_element()

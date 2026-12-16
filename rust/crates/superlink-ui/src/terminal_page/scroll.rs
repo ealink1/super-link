@@ -3,15 +3,18 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WheelTarget {
     History,
+    Alternate,
     Mouse,
 }
 
 fn target(screen: &Screen) -> WheelTarget {
     if screen.mouse_tracking() {
         WheelTarget::Mouse
+    } else if screen.alternate_screen() {
+        // 全屏程序（vim / less）没有本地历史，把滚轮转成方向键让它自己滚动。
+        // 普通 Shell 仍滚动本地输出历史，不会把滚轮当成历史输入。
+        WheelTarget::Alternate
     } else {
-        // Alternate screens expose no local scrollback. Never substitute
-        // cursor keys: applications can interpret them as input history.
         WheelTarget::History
     }
 }
@@ -69,9 +72,25 @@ impl TerminalPage {
             let offset = history_offset(self.scroll_offset, lines, self.screen.scrollback_len());
             if offset != self.scroll_offset {
                 self.scroll_offset = offset;
-                self.selection = None;
-                self.selecting_text = false;
+                // 拖选时滚轮滚动视口，选区按指针当前位置动态延伸/收缩。
+                if self.selecting_text {
+                    self.extend_selection(event.position, cx);
+                }
                 cx.notify();
+            }
+            return;
+        }
+        if target == WheelTarget::Alternate {
+            if let Some(bytes) = input::encode(
+                if lines > 0 { "up" } else { "down" },
+                false,
+                false,
+                false,
+                self.screen.application_cursor(),
+            ) {
+                // Bound the number of keys forwarded per wheel event.
+                let steps = lines.unsigned_abs().clamp(1, 5);
+                self.send(&bytes.repeat(steps), cx);
             }
             return;
         }
@@ -126,7 +145,7 @@ mod tests {
         let mut parser = vte::Parser::new();
         assert_eq!(target(&screen), WheelTarget::History);
         screen.feed(&mut parser, b"\x1b[?1049h");
-        assert_eq!(target(&screen), WheelTarget::History);
+        assert_eq!(target(&screen), WheelTarget::Alternate);
         assert_eq!(history_offset(0, 5, screen.scrollback_len()), 0);
         assert!(screen.mouse_wheel(true, 0, 0, 0).is_empty());
         assert!(screen.mouse_wheel(false, 0, 0, 0).is_empty());

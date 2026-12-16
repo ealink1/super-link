@@ -46,12 +46,13 @@ impl NotePage {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_5()
+            .px_6()
             .py_2()
             .flex_shrink_0()
             .border_t_1()
             .border_b_1()
-            .border_color(theme.border);
+            .border_color(theme.border.opacity(0.7))
+            .bg(theme.toolbar);
 
         // 标题没有对应图标，用短文字按钮，仍保持 28px 方块的节奏。
         for (spec, prefix) in [
@@ -152,7 +153,9 @@ impl NotePage {
             .flex()
             .items_center()
             .gap_1()
-            .rounded_md()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border.opacity(0.5))
             .bg(theme.button)
             .p(px(2.0));
         for (id, label, mode) in [
@@ -169,7 +172,13 @@ impl NotePage {
                     .h(px(26.0))
                     .flex()
                     .items_center()
-                    .rounded_sm()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if active {
+                        theme.border
+                    } else {
+                        gpui::transparent_black()
+                    })
                     .cursor_pointer()
                     .text_size(crate::ui_typography::size(11.0))
                     .bg(if active { theme.surface } else { theme.button })
@@ -177,8 +186,6 @@ impl NotePage {
                     .when(active, |item| {
                         item.font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .shadow_sm()
-                            .border_1()
-                            .border_color(theme.border)
                     })
                     .hover(move |style| style.text_color(theme.text))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
@@ -215,12 +222,18 @@ impl NotePage {
             .size(px(TOOL))
             .flex_shrink_0()
             .rounded_md()
+            .border_1()
+            .border_color(if active {
+                theme.accent.opacity(0.18)
+            } else {
+                gpui::transparent_black()
+            })
             .when(enabled, |item| item.cursor_pointer())
             .when(!enabled, |item| item.opacity(0.4))
             .bg(if active {
                 theme.accent_soft
             } else {
-                theme.surface
+                gpui::transparent_black()
             })
             .hover(move |style| style.bg(theme.accent_soft))
             .tooltip(move |_, cx| cx.new(|_| Hint::new(spec.tip, theme)).into())
@@ -254,11 +267,17 @@ impl NotePage {
             .size(px(TOOL))
             .flex_shrink_0()
             .rounded_md()
+            .border_1()
+            .border_color(if active {
+                theme.accent.opacity(0.18)
+            } else {
+                gpui::transparent_black()
+            })
             .cursor_pointer()
             .bg(if active {
                 theme.accent_soft
             } else {
-                theme.surface
+                gpui::transparent_black()
             })
             .text_size(crate::ui_typography::size(12.0))
             .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
@@ -314,8 +333,8 @@ fn divider(theme: Theme) -> AnyElement {
     div()
         .w(px(1.0))
         .h(px(16.0))
-        .mx(px(4.0))
+        .mx(px(2.0))
         .flex_shrink_0()
-        .bg(theme.border)
+        .bg(theme.border.opacity(0.7))
         .into_any_element()
 }

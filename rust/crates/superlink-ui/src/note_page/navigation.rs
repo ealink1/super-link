@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const GROUP_ROW_HEIGHT: f32 = 30.;
+pub(super) const GROUP_ROW_HEIGHT: f32 = 32.;
 pub(super) const GROUP_ROW_GAP: f32 = 4.;
 
 impl NotePage {
@@ -23,10 +23,9 @@ impl NotePage {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .gap_1()
-            .px_3()
-            .pt_2()
-            .pb_2()
+            .gap_2()
+            .px_4()
+            .py_3()
             .border_t_1()
             .border_color(theme.border.opacity(0.6))
             .child(
@@ -34,16 +33,31 @@ impl NotePage {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .pl_2()
-                    .pb_1()
                     .child(
                         div()
                             .flex_1()
                             .text_size(crate::ui_typography::size(11.))
+                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
                             .text_color(theme.muted)
                             .child("分组"),
                     )
-                    .child(self.action("note-folder", "管理分组", Self::open_group_manager, cx)),
+                    .child(
+                        div()
+                            .id("note-folder")
+                            .h(px(24.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_size(crate::ui_typography::size(11.))
+                            .text_color(theme.muted)
+                            .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+                            .child(icons::icon("shell/folder-open.svg", 12., theme.muted))
+                            .child("管理分组")
+                            .on_click(cx.listener(|this, _, _, cx| this.open_group_manager(cx))),
+                    ),
             )
             .child(
                 div()
@@ -55,31 +69,85 @@ impl NotePage {
     }
 
     pub(super) fn note_sidebar_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let in_trash = self.view == NoteView::Trash;
         div()
             .flex()
-            .flex_wrap()
             .gap_2()
-            .px_3()
-            .py_2()
+            .px_4()
+            .py_3()
             .flex_shrink_0()
             .border_t_1()
-            .border_color(self.theme.border.opacity(0.6))
-            .child(self.action(
+            .border_color(theme.border.opacity(0.6))
+            .child(self.sidebar_action(
                 "note-trash",
-                if self.view == NoteView::Trash {
+                if in_trash {
+                    "shell/undo-2.svg"
+                } else {
+                    "shell/trash-2.svg"
+                },
+                if in_trash {
                     "返回笔记"
                 } else {
                     "回收站"
                 },
+                in_trash,
+                cx,
                 |this, cx| this.toggle_trash(cx),
-                cx,
             ))
-            .child(self.action(
+            .child(self.sidebar_action(
                 "note-import",
+                "superlink/import.svg",
                 "导入",
-                |this, cx| this.import_markdown(cx),
+                false,
                 cx,
+                |this, cx| this.import_markdown(cx),
             ))
+            .into_any_element()
+    }
+
+    fn sidebar_action(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        label: &'static str,
+        active: bool,
+        cx: &mut Context<Self>,
+        handler: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> AnyElement {
+        let theme = self.theme;
+        let foreground = if active { theme.accent } else { theme.text };
+        div()
+            .id(id)
+            .flex_1()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(if active {
+                theme.accent.opacity(0.25)
+            } else {
+                theme.border.opacity(0.65)
+            })
+            .bg(if active {
+                theme.accent_soft
+            } else {
+                theme.surface
+            })
+            .cursor_pointer()
+            .text_size(crate::ui_typography::size(12.))
+            .text_color(foreground)
+            .hover(move |s| s.bg(theme.accent_soft))
+            .on_click(cx.listener(move |this, _, _, cx| handler(this, cx)))
+            .child(icons::icon(
+                icon,
+                13.,
+                if active { theme.accent } else { theme.muted },
+            ))
+            .child(label)
             .into_any_element()
     }
 
@@ -108,17 +176,29 @@ impl NotePage {
             .h(px(GROUP_ROW_HEIGHT))
             .flex_shrink_0()
             .px_2()
-            .rounded_md()
+            .rounded_lg()
+            .border_1()
+            .border_color(if active {
+                theme.accent.opacity(0.20)
+            } else {
+                gpui::transparent_black()
+            })
             .bg(if active {
                 theme.accent_soft
             } else {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            .hover(move |s| s.bg(theme.accent_soft))
+            .hover(move |s| {
+                s.bg(if active {
+                    theme.accent_soft
+                } else {
+                    theme.hover
+                })
+            })
             .child(icons::icon(
                 icon,
-                15.,
+                14.,
                 if active { theme.accent } else { theme.muted },
             ))
             .child(
@@ -127,13 +207,31 @@ impl NotePage {
                     .min_w(px(0.))
                     .truncate()
                     .text_size(crate::ui_typography::size(12.))
+                    .font_weight(crate::ui_typography::weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    }))
                     .text_color(if active { theme.accent } else { theme.text })
                     .child(name),
             )
             .child(
                 div()
-                    .text_size(crate::ui_typography::size(11.))
-                    .text_color(theme.muted)
+                    .h(px(20.))
+                    .min_w(px(22.))
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if active {
+                        theme.accent.opacity(0.14)
+                    } else {
+                        theme.button
+                    })
+                    .text_size(crate::ui_typography::size(10.5))
+                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
+                    .text_color(if active { theme.accent } else { theme.muted })
                     .child(count.to_string()),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_group(group.clone(), cx)))

@@ -25,7 +25,7 @@ impl TerminalPage {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.start_selection(event.position, cx);
+                    this.start_selection(event.position, event.click_count, cx);
                     this.focus.focus(window);
                     cx.notify();
                 }),
