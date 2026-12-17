@@ -163,6 +163,7 @@ impl SuperLinkApp {
             table_menu: None,
             database_menu: None,
             database_export: database_export::ExportUi::default(),
+            app_menu_open: false,
             tab_overflow_position: None,
             workbench: None,
             parked_workbenches: Vec::new(),

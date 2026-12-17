@@ -25,6 +25,7 @@ fn dispatch(
 pub(super) fn register(window: gpui::WindowHandle<SuperLinkApp>, cx: &mut App) {
     cx.on_action(move |_: &NewTerminal, cx| {
         dispatch(window, cx, |this, _, cx| {
+            this.leave_overlays();
             this.workspace = Workspace::Shell;
             this.terminal_page
                 .update(cx, |page, cx| page.new_terminal(cx));
@@ -33,6 +34,7 @@ pub(super) fn register(window: gpui::WindowHandle<SuperLinkApp>, cx: &mut App) {
     });
     cx.on_action(move |_: &ManageHosts, cx| {
         dispatch(window, cx, |this, _, cx| {
+            this.leave_overlays();
             this.workspace = Workspace::Shell;
             this.terminal_page
                 .update(cx, |page, cx| page.manage_hosts(cx));
@@ -76,11 +78,13 @@ pub(super) fn register(window: gpui::WindowHandle<SuperLinkApp>, cx: &mut App) {
     } else {
         "ctrl"
     };
+    // Ctrl+S, Ctrl+Q and Ctrl+N are shell input while the terminal has focus.
+    let outside_terminal = cfg!(windows).then_some("!Terminal");
     cx.bind_keys([
-        gpui::KeyBinding::new(&format!("{modifier}-q"), Quit, None),
-        gpui::KeyBinding::new(&format!("{modifier}-n"), NewQuery, None),
+        gpui::KeyBinding::new(&format!("{modifier}-q"), Quit, outside_terminal),
+        gpui::KeyBinding::new(&format!("{modifier}-n"), NewQuery, outside_terminal),
         gpui::KeyBinding::new(&format!("{modifier}-shift-n"), NewConnection, None),
-        gpui::KeyBinding::new(&format!("{modifier}-s"), SaveDocument, None),
+        gpui::KeyBinding::new(&format!("{modifier}-s"), SaveDocument, outside_terminal),
         gpui::KeyBinding::new(&format!("{modifier}-,"), Settings, None),
         gpui::KeyBinding::new(&format!("{modifier}-alt-t"), NewTerminal, None),
         gpui::KeyBinding::new(&format!("{modifier}-alt-h"), ManageHosts, None),
@@ -177,31 +181,35 @@ impl SuperLinkApp {
             settings.flush()?;
             drafts.flush()
         });
+        let prepared = self.updates.prepared.clone();
         cx.spawn(async move |this, cx| {
-            let result = match notes.await {
-                Ok(()) => files.await,
-                Err(e) => Err(e),
+            let result = notes.await.and(files.await);
+            let updating = result.is_ok() && prepared.is_some();
+            let result = match (result, prepared) {
+                (Ok(()), Some(request)) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            superlink_app::updates::launch_helper(
+                                &request,
+                                &superlink_app::data_root(),
+                            )
+                        })
+                        .await
+                }
+                (other, _) => other,
             };
             let _ = this.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    if let Some(request) = this.updates.prepared.as_ref()
-                        && let Err(error) = superlink_app::updates::launch_helper(
-                            request,
-                            &superlink_app::data_root(),
-                        )
-                    {
-                        this.quitting = false;
-                        this.updates.message = error.into();
-                        cx.notify();
-                        return;
-                    }
-                    cx.quit();
-                }
+                Ok(()) => cx.quit(),
                 Err(error) => {
                     this.quitting = false;
-                    this.note_page
-                        .update(cx, |page, cx| page.resume_after_quit_error(error, cx));
-                    this.workspace = Workspace::Note;
+                    this.note_page.update(cx, |page, cx| {
+                        page.resume_after_quit_error(error.clone(), cx)
+                    });
+                    if updating {
+                        this.show_update_message("无法启动更新助手", error, cx);
+                    } else {
+                        this.workspace = Workspace::Note;
+                    }
                     cx.activate(true);
                     cx.notify();
                 }

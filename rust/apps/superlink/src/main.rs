@@ -12,6 +12,26 @@ use superlink_app::{
 };
 use superlink_infra::{LocalVault, Store};
 
+fn startup_failure(message: &str) -> ! {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+        // SAFETY: both UTF-16 strings are terminated and live through this synchronous call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                windows_sys::w!("SuperLink"),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    eprintln!("{message}");
+    std::process::exit(1)
+}
+
 fn main() {
     // 更新助手替换安装包后会用这两个参数启动新版本，并等待握手文件。
     let health = superlink_ui::arg_value("--health-file")
@@ -26,21 +46,18 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(data_root);
     if let Err(err) = std::fs::create_dir_all(&root) {
-        eprintln!("无法创建本地工作区 {}: {err}", root.display());
-        std::process::exit(1);
+        startup_failure(&format!("无法创建本地工作区 {}: {err}", root.display()));
     }
     let _lease = match superlink_infra::WorkspaceLease::acquire(&root) {
         Ok(lease) => lease,
         Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(1);
+            startup_failure(&error);
         }
     };
     let store = match Store::open(superlink_infra::state::workspace_path(&root)) {
         Ok(store) => store,
         Err(err) => {
-            eprintln!("无法打开本地工作区 {}: {err}", root.display());
-            std::process::exit(1);
+            startup_failure(&format!("无法打开本地工作区 {}: {err}", root.display()));
         }
     };
     let store = Arc::new(store);

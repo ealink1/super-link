@@ -98,7 +98,7 @@ impl Block {
                 .p_3()
                 .bg(theme.button)
                 .rounded_md()
-                .font_family("Menlo")
+                .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
                 .text_size(crate::ui_typography::size(12.))
                 .my_2()
                 .into_any_element(),

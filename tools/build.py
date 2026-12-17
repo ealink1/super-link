@@ -159,6 +159,9 @@ def main():
                 'CFBundleVersion':version,'NSHighResolutionCapable':True,
                 'NSLocalNetworkUsageDescription':'SuperLink 需要访问本地网络，以连接你配置的数据库、SSH 服务器及其他数据源。',
                 'NSHumanReadableCopyright':'Apache-2.0; see included licenses'}))
+        if goos == 'windows':
+            from package_installers import create_windows_icon
+            create_windows_icon(resources / 'superlink.ico')
         prefix='Contents/MacOS/' if goos=='darwin' else ''
         marker={'id':'io.github.ealink1.superlink','version':version,'os':goos,'arch':arch,
                 'executable':prefix+f'superlink{suffix}','helper':prefix+f'update-helper{suffix}'}

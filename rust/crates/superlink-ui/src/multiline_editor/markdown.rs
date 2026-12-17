@@ -109,7 +109,7 @@ impl MarkdownLine {
                     font.style = gpui::FontStyle::Italic;
                 }
                 if decoration.code {
-                    font.family = "Menlo".into();
+                    font.family = (if cfg!(windows) { "Consolas" } else { "Menlo" }).into();
                 }
                 gpui::TextRun {
                     len: *len,

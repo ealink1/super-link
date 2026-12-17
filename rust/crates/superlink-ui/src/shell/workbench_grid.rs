@@ -217,7 +217,7 @@ impl SuperLinkApp {
                         _ => {}
                     }
                 }
-                if event.keystroke.key == "f" && event.keystroke.modifiers.platform {
+                if event.keystroke.key == "f" && event.keystroke.modifiers.secondary() {
                     cx.stop_propagation();
                     this.open_workbench_find(window, cx);
                 }

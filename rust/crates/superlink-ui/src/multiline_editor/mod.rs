@@ -490,6 +490,10 @@ impl SqlTextEditor {
         if !self.enabled {
             return;
         }
+        if self.marked_range.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let extend = modifiers.shift;
@@ -532,8 +536,22 @@ impl SqlTextEditor {
                 }
                 self.replace_text_in_range(None, "", window, cx);
             }
-            "left" if modifiers.platform => self.move_to(0, cx),
-            "right" if modifiers.platform => self.move_to(self.content.len(), cx),
+            "left" | "right" | "home" | "end" if cfg!(windows) && modifiers.control => {
+                let offset = match key {
+                    "home" => 0,
+                    "end" => self.content.len(),
+                    _ => {
+                        crate::text::word_step(&self.content, self.cursor_offset(), key == "right")
+                    }
+                };
+                if extend {
+                    self.select_to(offset, cx);
+                } else {
+                    self.move_to(offset, cx);
+                }
+            }
+            "left" if modifiers.secondary() => self.move_to(0, cx),
+            "right" if modifiers.secondary() => self.move_to(self.content.len(), cx),
             "up" if modifiers.platform => self.move_to(0, cx),
             "down" if modifiers.platform => self.move_to(self.content.len(), cx),
             "left" => {
@@ -564,28 +582,29 @@ impl SqlTextEditor {
                 let step = self.viewport_lines.saturating_sub(1).max(1) as isize;
                 self.move_vertical(step, extend, cx);
             }
-            "z" if modifiers.platform => {
+            "y" if cfg!(windows) && modifiers.control => self.redo(cx),
+            "z" if modifiers.secondary() => {
                 if modifiers.shift {
                     self.redo(cx);
                 } else {
                     self.undo(cx);
                 }
             }
-            "r" if modifiers.platform => {
+            "r" if modifiers.secondary() => {
                 if let Some(handler) = self.on_run.as_ref() {
                     handler(window, cx);
                 }
             }
-            "a" if modifiers.platform => self.select_all(cx),
-            "c" if modifiers.platform => self.copy(cx),
+            "a" if modifiers.secondary() => self.select_all(cx),
+            "c" if modifiers.secondary() => self.copy(cx),
             // ⇧⌘X 留给上层（笔记页的删除线），剪切只响应 ⌘X。
-            "x" if modifiers.platform && !modifiers.shift => {
+            "x" if modifiers.secondary() && !modifiers.shift => {
                 self.copy(cx);
                 self.replace_text_in_range(None, "", window, cx);
             }
-            "v" if modifiers.platform => {
+            "v" if modifiers.secondary() => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.replace_text_in_range(None, &text, window, cx);
+                    self.replace_text_in_range(None, &text.replace("\r\n", "\n"), window, cx);
                 }
             }
             _ => {}

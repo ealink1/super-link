@@ -327,7 +327,7 @@ impl NotePage {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
-        if !modifiers.platform {
+        if !modifiers.secondary() {
             return;
         }
         // ⌘S 不依赖焦点：标题、标签、正文里都可以立即落盘。

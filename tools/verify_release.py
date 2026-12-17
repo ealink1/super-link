@@ -90,6 +90,10 @@ def verify_zip(path, version, goos, arch):
             seen.add(item.filename.casefold())
         if archive.testzip() is not None:
             raise ValueError('application ZIP CRC mismatch')
+        if goos == 'windows':
+            icon = archive.read(resources + 'superlink.ico')
+            if not icon.startswith(b'\x00\x00\x01\x00') or icon[22:] != archive.read(resources + 'superlink.png'):
+                raise ValueError('Windows shortcut icon missing or inconsistent')
         marker = json.loads(archive.read(resources + 'superlink.package.json'))
         if (marker['id'], marker['version'], marker['os'], marker['arch']) != (
             APP_ID,

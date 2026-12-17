@@ -16,6 +16,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 #[path = "editor_input.rs"]
 mod input;
+#[path = "editor_keys.rs"]
+mod keys;
 
 type RunHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 /// Tab / Shift+Tab inside one input; owners wire their own field order.
@@ -40,6 +42,7 @@ pub struct SqlEditor {
     on_change: Option<ChangeHandler>,
     /// Password fields render one mask per grapheme.
     masked: bool,
+    history: keys::History,
     selecting: bool,
     on_tab: Option<TabHandler>,
     /// 光标闪烁相位；聚焦时由 background timer 驱动。
@@ -66,6 +69,7 @@ impl SqlEditor {
             on_run: None,
             on_change: None,
             masked: false,
+            history: Default::default(),
             selecting: false,
             on_tab: None,
             blink: crate::caret_blink::CaretBlink::new(),
@@ -82,6 +86,9 @@ impl SqlEditor {
     }
 
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        if masked {
+            self.history = Default::default();
+        }
         self.masked = masked;
         cx.notify();
     }
@@ -117,6 +124,7 @@ impl SqlEditor {
     /// Programmatic writes never fire on_change: callers often run inside an
     /// update of the page that owns this editor, and re-entering it panics.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.history = Default::default();
         self.content = text.into();
         let end = self.content.len();
         self.selected_range = end..end;
@@ -226,75 +234,6 @@ impl SqlEditor {
             .unwrap_or(self.content.len())
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.enabled {
-            return;
-        }
-        let key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
-        match key {
-            "backspace" => {
-                if self.selected_range.is_empty() {
-                    self.select_to(self.previous_boundary(self.cursor_offset()), cx);
-                }
-                self.replace_text_in_range(None, "", window, cx);
-            }
-            "delete" => {
-                if self.selected_range.is_empty() {
-                    self.select_to(self.next_boundary(self.cursor_offset()), cx);
-                }
-                self.replace_text_in_range(None, "", window, cx);
-            }
-            "left" | "right" => {
-                let offset = match (key, modifiers.platform) {
-                    ("left", true) => 0,
-                    ("right", true) => self.content.len(),
-                    ("left", _) => self.previous_boundary(self.cursor_offset()),
-                    _ => self.next_boundary(self.cursor_offset()),
-                };
-                if modifiers.shift {
-                    self.select_to(offset, cx);
-                } else {
-                    self.move_to(offset, cx);
-                }
-            }
-            "home" => self.move_to(0, cx),
-            "end" => self.move_to(self.content.len(), cx),
-            "tab" => {
-                if let Some(handler) = self.on_tab.as_ref() {
-                    cx.stop_propagation();
-                    handler(modifiers.shift, window, cx);
-                }
-            }
-            "r" if modifiers.platform => {
-                if let Some(handler) = self.on_run.as_ref() {
-                    handler(window, cx);
-                }
-            }
-            "a" if modifiers.platform => self.select_all(cx),
-            "c" if modifiers.platform => self.copy(cx),
-            "x" if modifiers.platform => {
-                self.copy(cx);
-                self.replace_text_in_range(None, "", window, cx);
-            }
-            "v" if modifiers.platform => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let text = text.replace(['\n', '\r'], " ");
-                    self.replace_text_in_range(None, &text, window, cx);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn copy(&self, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
-        }
-    }
-
     fn offset_from_utf16(&self, offset: usize) -> usize {
         let mut utf8 = 0;
         let mut utf16 = 0;
@@ -387,6 +326,9 @@ impl EntityInputHandler for SqlEditor {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
+        if self.marked_range.is_none() && !self.masked {
+            self.history.record(&self.content, &self.selected_range);
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -410,6 +352,9 @@ impl EntityInputHandler for SqlEditor {
             .map(|range| self.range_from_utf16(range))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
+        if self.marked_range.is_none() && !self.masked {
+            self.history.record(&self.content, &self.selected_range);
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();

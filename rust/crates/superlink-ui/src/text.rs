@@ -84,8 +84,46 @@ pub fn shorten(text: &str, max_chars: usize) -> String {
     result
 }
 
+/// Ctrl+Arrow moves by word on Windows. Scan only the adjacent text.
+pub fn word_step(text: &str, offset: usize, right: bool) -> usize {
+    if right {
+        let mut chars = text[offset..].char_indices().peekable();
+        let Some(&(_, first)) = chars.peek() else {
+            return text.len();
+        };
+        while chars
+            .next_if(|(_, c)| word_class(*c) == word_class(first))
+            .is_some()
+        {}
+        chars
+            .find(|(_, c)| word_class(*c) != WordClass::Other)
+            .map_or(text.len(), |(i, _)| offset + i)
+    } else {
+        let mut chars = text[..offset].char_indices().rev();
+        let Some((mut start, first)) = chars.find(|(_, c)| word_class(*c) != WordClass::Other)
+        else {
+            return 0;
+        };
+        for (i, c) in chars {
+            if word_class(c) != word_class(first) {
+                break;
+            }
+            start = i;
+        }
+        start
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_word_motion_respects_utf8_and_spaces() {
+        let s = "SQL  笔记 👍";
+        assert_eq!(super::word_step(s, 0, true), 5);
+        assert_eq!(super::word_step(s, s.len(), false), 5);
+        assert_eq!(super::word_step(s, 5, false), 0);
+        assert_eq!(super::word_step(s, 5, true), s.len());
+    }
     use super::{shorten, word_range};
 
     #[test]

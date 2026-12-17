@@ -53,6 +53,7 @@ mod health;
 mod metadata;
 mod object_actions;
 mod object_queries;
+mod windows_chrome;
 use metadata::read_credentials;
 mod update_ui;
 use crate::icons;
@@ -149,6 +150,7 @@ pub struct SuperLinkApp {
     /// 库节点右键菜单：目标连接与库名，弹出位置。
     database_menu: Option<DatabaseMenu>,
     database_export: database_export::ExportUi,
+    app_menu_open: bool,
     tab_overflow_position: Option<gpui::Point<gpui::Pixels>>,
     workbench: Option<crate::workbench::Workbench>,
     parked_workbenches: Vec<crate::workbench::Workbench>,
@@ -197,6 +199,14 @@ impl Render for SuperLinkApp {
             self.settings.ui_font_weight(),
         );
         let theme = self.theme;
+        // Windows 通过原生标题栏命中测试开始拖动，Linux 需要显式请求移动。
+        let drag_area = |id: &'static str| {
+            div()
+                .id(id)
+                .h_full()
+                .window_control_area(gpui::WindowControlArea::Drag)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        };
         let mut tabs = Vec::with_capacity(3);
         for workspace in [Workspace::Sql, Workspace::Shell, Workspace::Note] {
             tabs.push(self.workspace_tab(workspace, cx));
@@ -207,7 +217,11 @@ impl Render for SuperLinkApp {
             .flex_col()
             .size_full()
             .bg(theme.canvas)
-            .font_family("PingFang SC")
+            .font_family(if cfg!(windows) {
+                ".SystemUIFont"
+            } else {
+                "PingFang SC"
+            })
             .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
             .font_weight(crate::ui_typography::weight(FontWeight::NORMAL))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -245,13 +259,14 @@ impl Render for SuperLinkApp {
             // 根节点统一处理 Tab：焦点在任意输入框时都能前后切换。
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
-                    && (this.sql_tab_menu.take().is_some()
+                    && (std::mem::take(&mut this.app_menu_open)
+                        | this.sql_tab_menu.take().is_some()
                         | this.tab_overflow_position.take().is_some())
                 {
                     cx.stop_propagation();
                     cx.notify();
                 } else if event.keystroke.key == "f"
-                    && event.keystroke.modifiers.platform
+                    && event.keystroke.modifiers.secondary()
                     && this.workspace == Workspace::Sql
                     && this.workbench.as_ref().is_some_and(|b| {
                         b.tab == crate::workbench::WorkbenchTab::Data
@@ -281,25 +296,12 @@ impl Render for SuperLinkApp {
                     .bg(theme.canvas)
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(
-                        div()
-                            .id("titlebar-lead")
-                            .w(px(72.0))
-                            .h_full()
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move()
-                            }),
-                    )
+                    .when(cfg!(windows), |bar| bar.child(self.menu_button(cx)))
+                    .when(!cfg!(windows), |bar| {
+                        bar.child(drag_area("titlebar-lead").w(px(72.0)))
+                    })
                     .children(tabs)
-                    .child(
-                        div()
-                            .id("titlebar-drag")
-                            .flex_1()
-                            .h_full()
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move()
-                            }),
-                    )
+                    .child(drag_area("titlebar-drag").flex_1())
                     .child(self.utility_button(
                         "theme-toggle",
                         if self.resolved_dark {
@@ -316,7 +318,10 @@ impl Render for SuperLinkApp {
                         cx,
                         Self::open_settings,
                     ))
-                    .child(div().w(px(8.0))),
+                    .child(div().w(px(8.0)))
+                    .when(cfg!(windows) && !window.is_fullscreen(), |bar| {
+                        bar.child(windows_chrome::controls(theme, window.is_maximized()))
+                    }),
             )
             .children(if self.workspace == Workspace::Sql {
                 Some(self.global_toolbar(cx))
@@ -386,6 +391,7 @@ impl Render for SuperLinkApp {
             .children(self.connection_actions_panel(cx))
             .children(self.db_dropdown_panel(cx))
             .children(self.tab_overflow_panel(cx))
+            .children(self.app_menu(cx))
             .children(self.database_export_panel(cx))
             .children(
                 (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),
@@ -414,7 +420,15 @@ pub fn run(
         cx.activate(true);
     });
     application.run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
+        let mut initial = size(px(1280.), px(800.));
+        if cfg!(windows)
+            && let Some(display) = cx.primary_display()
+        {
+            let screen = display.bounds().size;
+            initial.width = initial.width.min(screen.width * 0.94);
+            initial.height = initial.height.min(screen.height * 0.88);
+        }
+        let bounds = Bounds::centered(None, initial, cx);
         let handle = cx
             .open_window(
                 WindowOptions {

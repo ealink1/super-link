@@ -49,15 +49,18 @@ mod tests {
     #[test]
     fn requires_both_flags_and_an_absolute_path() {
         assert!(HealthHandshake::new(None, Some("t".into())).is_none());
-        assert!(HealthHandshake::new(Some(PathBuf::from("/tmp/h.json")), None).is_none());
+        assert!(HealthHandshake::new(Some(std::env::temp_dir().join("h.json")), None).is_none());
         assert!(
             HealthHandshake::new(Some(PathBuf::from("relative.json")), Some("t".into())).is_none()
         );
         assert!(
-            HealthHandshake::new(Some(PathBuf::from("/tmp/h.json")), Some(" ".into())).is_none()
+            HealthHandshake::new(Some(std::env::temp_dir().join("h.json")), Some(" ".into()))
+                .is_none()
         );
-        let handshake =
-            HealthHandshake::new(Some(PathBuf::from("/tmp/h.json")), Some("tok".into()));
+        let handshake = HealthHandshake::new(
+            Some(std::env::temp_dir().join("h.json")),
+            Some("tok".into()),
+        );
         assert_eq!(handshake.unwrap().token, "tok");
     }
 }

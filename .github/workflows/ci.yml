@@ -35,3 +35,34 @@ jobs:
           name: driver-agents
           path: bin/drivers/
           retention-days: 7
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      CXXFLAGS: /std:c++17
+    defaults:
+      run:
+        working-directory: rust
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install protoc
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'protoc.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'protoc'
+          Invoke-WebRequest 'https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-win64.zip' -OutFile $archive
+          Expand-Archive $archive $dir
+          Add-Content $env:GITHUB_PATH (Join-Path $dir 'bin')
+      - name: Verify package swaps, rollback and installer metadata
+        run: cargo test --locked -p superlink-update -p superlink-update-helper --lib --bins --test apply
+      - name: Exercise PowerShell and CMD through ConPTY
+        run: cargo test --locked -p superlink-terminal --test local_handle
+      - name: Test desktop controls, editing and file names
+        run: cargo test --locked -p superlink-ui --lib
+      - name: Link the Windows application with icon and DPI manifest
+        run: cargo build --locked -p superlink

@@ -136,7 +136,8 @@ impl ShellWorkspace {
     pub(super) fn tab_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        if modifiers.platform && key == "w" {
+        let primary = modifiers.secondary() && !modifiers.alt;
+        if primary && (!cfg!(windows) || modifiers.shift) && key == "w" {
             if let Some(index) = self.active {
                 self.close(index, cx);
                 cx.stop_propagation();
@@ -158,7 +159,7 @@ impl ShellWorkspace {
             }
             cx.stop_propagation();
             cx.notify();
-        } else if modifiers.platform
+        } else if primary
             && let Ok(index) = key.parse::<usize>()
             && index > 0
             && index <= self.tabs.len()

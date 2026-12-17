@@ -1,4 +1,4 @@
-#ifndef Version
+﻿#ifndef Version
   #error Version is required
 #endif
 #ifndef Architecture
@@ -42,13 +42,20 @@ CloseApplications=yes
 RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "zh"; MessagesFile: "compiler:Default.isl,zh-CN.isl"
+[CustomMessages]
+english.Desktop=Create a desktop shortcut
+english.Shortcuts=Shortcuts:
+english.Launch=Launch SuperLink
+zh.Desktop=创建桌面快捷方式
+zh.Shortcuts=快捷方式：
+zh.Launch=启动 SuperLink
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:Desktop}"; GroupDescription: "{cm:Shortcuts}"; Flags: unchecked
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#IconFile}"; DestDir: "{app}"; DestName: "superlink.ico"; Flags: ignoreversion
 [Icons]
 Name: "{group}\SuperLink"; Filename: "{app}\superlink.exe"; WorkingDir: "{app}"; IconFilename: "{app}\superlink.ico"
 Name: "{autodesktop}\SuperLink"; Filename: "{app}\superlink.exe"; WorkingDir: "{app}"; IconFilename: "{app}\superlink.ico"; Tasks: desktopicon
 [Run]
-Filename: "{app}\superlink.exe"; Description: "Launch SuperLink"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\superlink.exe"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent

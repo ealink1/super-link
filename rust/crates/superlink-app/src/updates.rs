@@ -318,6 +318,7 @@ pub fn launch_helper(request: &superlink_update::ApplyRequest, root: &Path) -> R
         return Err("更新目标与当前运行应用不一致".into());
     }
     let source = superlink_update::staged_helper(request).map_err(|e| e.to_string())?;
+    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let directory = root
         .join("updates")
         .join(format!("helper-{}", request.token));
@@ -340,7 +341,15 @@ pub fn launch_helper(request: &superlink_update::ApplyRequest, root: &Path) -> R
         serde_json::to_vec(request).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    std::process::Command::new(helper)
+    let mut command = std::process::Command::new(helper);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .current_dir(&directory)
         .arg(&path)
         .arg(std::process::id().to_string())
         .arg(root)

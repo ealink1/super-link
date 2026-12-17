@@ -15,7 +15,13 @@ struct Hint {
 impl Hint {
     fn new(text: &'static str, theme: Theme) -> Self {
         Self {
-            text: text.into(),
+            text: if cfg!(windows) {
+                text.replace("⇧⌘", "Ctrl+Shift+")
+                    .replace('⌘', "Ctrl+")
+                    .into()
+            } else {
+                text.into()
+            },
             theme,
         }
     }

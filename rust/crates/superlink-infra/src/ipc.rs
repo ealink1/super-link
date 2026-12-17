@@ -55,7 +55,14 @@ pub struct DriverAgent {
 impl DriverAgent {
     pub fn spawn(binary: impl AsRef<Path>, args: &[String]) -> AgentResult<Self> {
         let binary = binary.as_ref().to_path_buf();
-        let mut child = Command::new(&binary)
+        let mut command = Command::new(&binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

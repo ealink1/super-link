@@ -1,3 +1,6 @@
+#[cfg(any(windows, test))]
+mod installer;
+
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -121,6 +124,10 @@ fn run() -> Result<(), String> {
     if !canonical.starts_with(root.join("updates")) {
         return Err("更新请求不在当前工作区".into());
     }
+    // Older launchers inherit the installation directory as their working
+    // directory. Release its Windows directory handle before the swap.
+    #[cfg(windows)]
+    std::env::set_current_dir(&root).map_err(|e| e.to_string())?;
     let mut system = sysinfo::System::new();
     let parent = sysinfo::Pid::from(pid);
     let started = Instant::now();
@@ -133,6 +140,7 @@ fn run() -> Result<(), String> {
             Some(process) => {
                 if process
                     .exe()
+                    .and_then(|exe| std::fs::canonicalize(exe).ok())
                     .is_none_or(|exe| !exe.starts_with(&request.target))
                 {
                     return Err("父进程不属于更新目标".into());
@@ -165,9 +173,14 @@ fn run() -> Result<(), String> {
     // only after the health check and success report have both completed.
     let cleanup = superlink_update::CleanupPlan::capture(&root.join("updates"), &request.version);
     let report = superlink_update::apply_staged_with(&request, |request| {
+        // Failure here follows the same rollback path as a failed handshake.
+        #[cfg(windows)]
+        installer::preserve(&request.backup, &request.target)
+            .map_err(|e| UpdateError::Request(format!("无法保留卸载文件：{e}")))?;
         let package = superlink_update::read_package(&request.target)?;
         let executable = request.target.join(package.executable);
         let mut child = std::process::Command::new(executable)
+            .current_dir(&request.target)
             .arg("--health-file")
             .arg(&health_file)
             .arg("--health-token")
@@ -191,6 +204,10 @@ fn run() -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     if !report.success {
         return Err(report.message);
+    }
+    #[cfg(windows)]
+    if installer::record_version(&request.target, &request.version).is_err() {
+        eprintln!("系统应用列表中的版本号未同步");
     }
     match cleanup {
         Ok(plan) => {
@@ -232,18 +249,14 @@ mod tests {
         let path = write(
             &root.join("updates"),
             "request.json",
-            &format!(
-                r#"{{"target":"{}","stage":"{}","backup":"{}","parentPid":42,"version":"0.2.1",
-                    "dataRoot":"{}","healthFile":"{}","token":"tok","report":"{}",
-                    "stateBackup":"{}"}}"#,
-                dir.path().join("App").display(),
-                dir.path().join(".superlink-stage-tok").display(),
-                dir.path().join("App.backup-tok").display(),
-                root.display(),
-                root.join("updates/health-tok.json").display(),
-                root.join("updates/last-update.json").display(),
-                root.join("updates/state-tok.sqlite").display(),
-            ),
+            &serde_json::json!({
+                "target": dir.path().join("App"), "stage":dir.path().join(".superlink-stage-tok"),
+                "backup": dir.path().join("App.backup-tok"), "parentPid":42,"version":"0.2.1",
+                "dataRoot":root,"healthFile":root.join("updates/health-tok.json"),
+                "token":"tok","report":root.join("updates/last-update.json"),
+                "stateBackup":root.join("updates/state-tok.sqlite")
+            })
+            .to_string(),
         );
         let invocation = invocation(&["--request".into(), path.clone().into_os_string()])
             .expect("fyne invocation accepted");
@@ -263,12 +276,10 @@ mod tests {
         let path = write(
             &root.join("updates"),
             "request.json",
-            &format!(
-                r#"{{"target":"{}","stage":"{}","backup":"{}","token":"tok","version":"0.2.1","state":null}}"#,
-                dir.path().join("App").display(),
-                dir.path().join(".superlink-stage-tok").display(),
-                dir.path().join("App.backup-tok").display(),
-            ),
+            &serde_json::json!({
+                "target":dir.path().join("App"),"stage":dir.path().join(".superlink-stage-tok"),
+                "backup":dir.path().join("App.backup-tok"),"token":"tok","version":"0.2.1","state":null
+            }).to_string(),
         );
         let invocation = invocation(&[
             path.clone().into_os_string(),

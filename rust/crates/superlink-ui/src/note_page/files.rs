@@ -232,9 +232,30 @@ fn file_stem(title: &str) -> String {
     let cleaned = cleaned.trim_matches(['.', ' ']);
     if cleaned.is_empty() {
         "笔记".into()
+    } else if reserved_windows_stem(cleaned) {
+        format!("_{cleaned}")
     } else {
         cleaned.to_string()
     }
+}
+
+// Device names remain reserved even with extensions (e.g. CON.notes.md).
+fn reserved_windows_stem(stem: &str) -> bool {
+    let base = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        matches!(
+            base.strip_prefix(prefix),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        )
+    })
 }
 
 /// 导出内容：正文已经以标题开头时原样输出，否则补一个一级标题。
@@ -284,6 +305,10 @@ mod tests {
 
     #[test]
     fn export_filename_is_safe_and_bounded() {
+        for name in ["Con", "nul", "Aux.txt", "PRN", "com1", "Lpt9", "LPT²"] {
+            assert_eq!(file_stem(name), format!("_{name}"));
+        }
+        assert_eq!(file_stem("Company"), "Company");
         assert_eq!(file_stem("   "), "笔记");
         assert_eq!(file_stem("a/b:c*d"), "a_b_c_d");
         assert_eq!(file_stem("..").len(), "笔记".len());

@@ -11,10 +11,19 @@ use superlink_terminal::{LocalSession, Session as _, TerminalGeometry};
 
 #[test]
 fn closing_the_handle_ends_the_local_session() {
-    let mut session = LocalSession::open(Some("/bin/sh"), TerminalGeometry { cols: 80, rows: 24 })
+    #[cfg(windows)]
+    for program in ["cmd.exe", "powershell.exe"] {
+        check_close(program);
+    }
+    #[cfg(unix)]
+    check_close("/bin/sh");
+}
+
+fn check_close(program: &str) {
+    let mut session = LocalSession::open(Some(program), TerminalGeometry { cols: 80, rows: 24 })
         .expect("local pty");
     let handle = session.handle();
-    handle.write(b"echo ready\n").expect("write");
+    handle.write(b"echo ready\r").expect("write");
 
     let (done_tx, done_rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -34,5 +43,7 @@ fn closing_the_handle_ends_the_local_session() {
         done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
         "reader never observed EOF after close"
     );
+    assert!(handle.write(b"x").is_err());
+    handle.close().expect("idempotent close");
     reader.join().expect("reader thread");
 }

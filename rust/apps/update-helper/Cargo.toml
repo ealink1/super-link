@@ -17,3 +17,5 @@ sysinfo = "=0.31.4"
 [dev-dependencies]
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"

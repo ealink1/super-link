@@ -14,3 +14,9 @@ superlink-domain = { path = "../../crates/superlink-domain" }
 superlink-app = { path = "../../crates/superlink-app" }
 superlink-infra = { path = "../../crates/superlink-infra" }
 superlink-ui = { path = "../../crates/superlink-ui" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"

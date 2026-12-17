@@ -575,7 +575,7 @@ impl SuperLinkApp {
     ///
     /// 这些覆盖层在渲染时优先于工作区内容；只是切换 `workspace` 字段看不出变化，
     /// 会让人以为工具栏按钮没生效。
-    fn leave_overlays(&mut self) {
+    pub(super) fn leave_overlays(&mut self) {
         self.groups_open = false;
         self.group_rename = None;
         self.settings_open = false;

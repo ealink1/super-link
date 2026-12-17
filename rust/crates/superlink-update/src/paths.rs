@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn recognises_canonical_absolute_paths() {
-        assert!(is_canonical_absolute(Path::new("/a/b")));
+        assert!(is_canonical_absolute(&std::env::temp_dir().join("a/b")));
         assert!(!is_canonical_absolute(Path::new("a/b")));
         assert!(!is_canonical_absolute(Path::new("/a/../b")));
     }

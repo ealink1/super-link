@@ -219,6 +219,12 @@ jobs:
           $ns.AddNamespace('asm', 'urn:schemas-microsoft-com:asm.v1')
           $dependency = $xml.SelectSingleNode("/asm:assembly/asm:dependency/asm:dependentAssembly/asm:assemblyIdentity[@name='Microsoft.Windows.Common-Controls' and @version='6.0.0.0' and @publicKeyToken='6595b64144ccf1df']", $ns)
           if (-not $dependency) { throw 'SuperLink is missing its Common Controls v6 dependency' }
+          if (-not $xml.SelectSingleNode("//*[local-name()='dpiAwareness' and text()='PerMonitorV2']")) {
+            throw 'SuperLink is missing per-monitor DPI support'
+          }
+          if (-not $xml.SelectSingleNode("//*[local-name()='longPathAware' and text()='true']")) {
+            throw 'SuperLink is missing long path support'
+          }
       - name: Verify this platform's release inputs
         if: env.WARM_CACHE == 'false'
         shell: bash

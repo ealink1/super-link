@@ -31,21 +31,25 @@ pub struct LocalSession {
 }
 
 impl LocalSession {
-    /// Starts a login shell. An empty executable means $SHELL, else /bin/sh.
+    /// Starts the configured shell in the user profile directory.
     pub fn open(executable: Option<&str>, geometry: TerminalGeometry) -> Result<Self> {
         let executable = resolve_executable(executable)?;
         let pair = native_pty_system()
             .openpty(pty_size(geometry))
             .map_err(pty_error)?;
         let mut command = CommandBuilder::new(executable.as_os_str());
+        #[cfg(unix)]
         command.arg("-l");
-        if let Some(home) = std::env::var_os("HOME") {
+        #[cfg(windows)]
+        if executable.ends_with("powershell.exe") {
+            command.arg("-NoLogo");
+        }
+        if let Some(home) = std::env::home_dir().filter(|dir| dir.is_absolute() && dir.is_dir()) {
             command.cwd(home);
         }
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        let child = pair.slave.spawn_command(command).map_err(pty_error)?;
-        drop(pair.slave);
+
         let mut reader = pair.master.try_clone_reader().map_err(pty_error)?;
         let writer = pair.master.take_writer().map_err(pty_error)?;
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_QUEUE);
@@ -53,14 +57,47 @@ impl LocalSession {
             .name("superlink-local-pty".into())
             .spawn(move || pump(reader.as_mut(), output_tx))
             .map_err(TerminalError::Io)?;
-        Ok(Self {
+        let child = pair.slave.spawn_command(command).map_err(pty_error)?;
+        drop(pair.slave);
+        let session = Self {
             master: Arc::new(Mutex::new(Some(pair.master))),
             writer: Arc::new(Mutex::new(Some(writer))),
             child: Arc::new(Mutex::new(Some(child))),
             output: OutputQueue::new(output_rx),
             state: SessionState::Open,
             geometry,
-        })
+        };
+        #[cfg(windows)]
+        session.watch_exit()?;
+        Ok(session)
+    }
+
+    // ConPTY can keep the output pipe open after the shell exits. Drop the
+    // console while the pump is still draining it so the reader observes EOF.
+    #[cfg(windows)]
+    fn watch_exit(&self) -> Result<()> {
+        let child = self.child.clone();
+        let handle = self.handle();
+        thread::Builder::new()
+            .name("superlink-conpty-exit".into())
+            .spawn(move || {
+                loop {
+                    let running = {
+                        let Ok(mut guard) = child.lock() else { return };
+                        let Some(process) = guard.as_mut() else {
+                            return;
+                        };
+                        matches!(process.try_wait(), Ok(None))
+                    };
+                    if !running {
+                        let _ = handle.close();
+                        return;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(150));
+                }
+            })
+            .map_err(TerminalError::Io)?;
+        Ok(())
     }
 
     pub fn geometry(&self) -> TerminalGeometry {
@@ -77,6 +114,8 @@ impl LocalSession {
         let writer = Arc::clone(&self.writer);
         let master = Arc::clone(&self.master);
         let child = Arc::clone(&self.child);
+        let close_master = self.master.clone();
+        let close_writer = self.writer.clone();
         SessionHandle::new(
             move |data| {
                 let mut guard = writer.lock().map_err(|_| closed())?;
@@ -95,10 +134,15 @@ impl LocalSession {
             },
             move || {
                 let mut guard = child.lock().map_err(|_| closed())?;
-                if let Some(mut child) = guard.take() {
+                if let Some(mut child) = guard.take()
+                    && !matches!(child.try_wait(), Ok(Some(_)))
+                {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
+                drop(guard);
+                close_master.lock().map_err(|_| closed())?.take();
+                close_writer.lock().map_err(|_| closed())?.take();
                 Ok(())
             },
         )
@@ -197,6 +241,28 @@ fn pump(reader: &mut dyn Read, output: mpsc::Sender<Vec<u8>>) {
     }
 }
 
+#[cfg(windows)]
+fn resolve_executable(explicit: Option<&str>) -> Result<PathBuf> {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| TerminalError::Validation("找不到 Windows 系统目录".into()))?;
+    let system = root.join("System32");
+    let powershell = system.join(r"WindowsPowerShell\v1.0\powershell.exe");
+    let program = match explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("powershell.exe") => powershell,
+        None if powershell.is_file() => powershell,
+        None | Some("cmd.exe") => system.join("cmd.exe"),
+        Some(path) if std::path::Path::new(path).is_absolute() => PathBuf::from(path),
+        _ => return Err(TerminalError::Validation("请选择 PowerShell 或 CMD".into())),
+    };
+    if !program.is_file() {
+        return Err(TerminalError::Validation("找不到指定的本地终端程序".into()));
+    }
+    Ok(program)
+}
+
+#[cfg(not(windows))]
 fn resolve_executable(explicit: Option<&str>) -> Result<PathBuf> {
     let candidate = explicit
         .filter(|value| !value.trim().is_empty())
@@ -232,6 +298,16 @@ fn pty_error(error: impl std::fmt::Display) -> TerminalError {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_shells_use_absolute_system_paths() {
+        for name in [None, Some("powershell.exe"), Some("cmd.exe")] {
+            assert!(resolve_executable(name).unwrap().is_absolute());
+        }
+        assert!(resolve_executable(Some("other.exe")).is_err());
+    }
+
+    #[cfg(unix)]
     #[test]
     fn only_absolute_executables_are_accepted() {
         assert!(resolve_executable(Some("sh")).is_err());
@@ -249,7 +325,7 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive shell on the host"]
     fn local_shell_echoes_and_closes_with_eof() {
-        let mut session = LocalSession::open(Some("/bin/sh"), TerminalGeometry::default()).unwrap();
+        let mut session = LocalSession::open(None, TerminalGeometry::default()).unwrap();
         session.write(b"echo superlink-ready\n").unwrap();
         let mut collected = Vec::new();
         let mut buffer = [0u8; 1024];

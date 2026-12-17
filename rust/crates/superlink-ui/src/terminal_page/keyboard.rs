@@ -30,8 +30,17 @@ impl TerminalPage {
         }
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if modifiers.platform {
+        if cfg!(windows)
+            && modifiers.control
+            && !modifiers.alt
+            && ((modifiers.shift && key == "w")
+                || matches!(key, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))
+        {
+            return; // ShellWorkspace handles tab shortcuts.
+        }
+        if clipboard_shortcut(modifiers, cfg!(windows)) {
             if key == "v" {
+                cx.stop_propagation();
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
                     && text.len() <= (1 << 20) - 12
                 {
@@ -41,6 +50,7 @@ impl TerminalPage {
                 return;
             }
             if key == "c" {
+                cx.stop_propagation();
                 self.copy_selection(cx);
                 return;
             }
@@ -68,5 +78,40 @@ impl TerminalPage {
             self.send(&bytes, cx);
             cx.stop_propagation();
         }
+    }
+}
+
+fn clipboard_shortcut(m: gpui::Modifiers, windows: bool) -> bool {
+    if windows {
+        m.control && m.shift && !m.alt
+    } else {
+        m.platform
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn terminal_keeps_plain_ctrl_c_for_interrupt() {
+        let ctrl = gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        assert!(!clipboard_shortcut(ctrl, true));
+        assert!(clipboard_shortcut(
+            gpui::Modifiers {
+                shift: true,
+                ..ctrl
+            },
+            true
+        ));
+        assert!(clipboard_shortcut(
+            gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+            false
+        ));
     }
 }

@@ -7896,10 +7896,12 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "superlink"
 version = "0.2.15"
 dependencies = [
+ "embed-resource",
  "superlink-app",
  "superlink-domain",
  "superlink-infra",
  "superlink-ui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8132,6 +8134,7 @@ dependencies = [
  "superlink-update",
  "sysinfo",
  "tempfile",
+ "winreg 0.56.0",
 ]
 
 [[package]]

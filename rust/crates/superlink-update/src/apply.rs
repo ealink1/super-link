@@ -176,6 +176,21 @@ pub fn apply_staged(request: &ApplyRequest) -> ApplyReport {
     apply_staged_with(request, |_| Ok(()))
 }
 
+// Windows scanners and short-lived child processes may still hold handles
+// immediately after exit. Retry only sharing, access and lock errors.
+fn move_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    for delay in [50, 100, 200, 400, 800, 1000] {
+        match fs::rename(from, to) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay))
+            }
+            result => return result,
+        }
+    }
+    fs::rename(from, to)
+}
+
 /// Replaces the bundle and runs `launch`, rolling back if it fails.
 ///
 /// `launch` is expected to start the new build and confirm its health. It must
@@ -195,13 +210,13 @@ where
         report.message = format!("local state backup failed: {error}");
         return report;
     }
-    if let Err(error) = fs::rename(&request.target, &request.backup) {
+    if let Err(error) = move_directory(&request.target, &request.backup) {
         report.message =
             UpdateError::io(format!("move {} aside", request.target.display()))(error).to_string();
         return report;
     }
-    if let Err(error) = fs::rename(&request.stage, &request.target) {
-        let rolled_back = fs::rename(&request.backup, &request.target).is_ok();
+    if let Err(error) = move_directory(&request.stage, &request.target) {
+        let rolled_back = move_directory(&request.backup, &request.target).is_ok();
         report.rolled_back = rolled_back;
         report.message =
             UpdateError::io(format!("move {} into place", request.stage.display()))(error)
@@ -226,9 +241,9 @@ fn rollback(request: &ApplyRequest, mut messages: Vec<String>, report: &mut Appl
         complete = false;
     }
     let failed = with_suffix(&request.stage, ".failed");
-    match fs::rename(&request.target, &failed) {
+    match move_directory(&request.target, &failed) {
         Ok(()) => {
-            if let Err(error) = fs::rename(&request.backup, &request.target) {
+            if let Err(error) = move_directory(&request.backup, &request.target) {
                 messages.push(
                     UpdateError::io(format!("restore {}", request.target.display()))(error)
                         .to_string(),
