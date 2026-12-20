@@ -65,6 +65,15 @@ class WindowsFixture(unittest.TestCase):
             self.assertIn('--bind-address=127.0.0.1', server)
             self.assertIn('--no-defaults', server)
             self.assertIn('--named-pipe', bootstrap)
+            for options in (bootstrap, server):
+                self.assertIn('--no-monitor', options)
+            shutdowns = [c for c in run.call_args_list if c.kwargs.get('input') == 'SHUTDOWN;']
+            self.assertEqual(len(shutdowns), 2)
+            for call in shutdowns:
+                self.assertIn('--protocol=PIPE', call.args[0])
+                self.assertIn(f'--server-public-key-path={folder / "cluster/public_key.pem"}',
+                              call.args[0])
+                self.assertNotIn(call.kwargs['env']['MYSQL_PWD'], str(call.args))
             self.assertEqual(matrix.call_count, 1)
             password = matrix.call_args.args[0]['SUPERLINK_TEST_MYSQL_PASSWORD']
             for call in start.call_args_list + run.call_args_list:

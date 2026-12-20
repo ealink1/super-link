@@ -21,11 +21,16 @@ def run(folder, root):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('MYSQL')}
     env['MYSQL_TEST_LOGIN_FILE'] = str(root / 'unused-login-file')
     io = dict(cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    server = [folder / 'mysqld.exe', '--no-defaults', f'--basedir={folder.parent}',
+    # Own the server itself. Terminating the Windows restart monitor alone
+    # would leave mysqld holding the temporary InnoDB files open.
+    server = [folder / 'mysqld.exe', '--no-defaults', '--no-monitor', f'--basedir={folder.parent}',
               f'--datadir={data}', '--console', '--skip-log-bin']
     subprocess.run([*server, '--initialize-insecure'], env=env, check=True, timeout=120, **io)
     # During bootstrap only the unique named pipe exists. No passwordless TCP listener.
+    # After ALTER USER, a fresh named-pipe connection needs full
+    # caching_sha2_password authentication. Pin this fixture's local key.
     client = [folder / 'mysql.exe', '--no-defaults', '--protocol=PIPE', f'--socket={pipe}',
+              f'--server-public-key-path={data / "public_key.pem"}',
               '--user=root', '--connect-timeout=2', '--batch']
 
     def sql(statement, authenticated):
