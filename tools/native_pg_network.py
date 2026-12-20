@@ -1,7 +1,9 @@
 """Short native CI check with a private local PostgreSQL cluster, no Docker or installed data."""
 import argparse
+import csv
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -11,10 +13,25 @@ from database_acceptance import BINARY, RUST, fixture_env
 from network_matrix import matrix, stage
 
 
+def prepare_windows_cluster(data):
+    # initdb drops administrator privileges. Grant the actual runner SID
+    # access to a new, empty data directory, never to the shared TEMP tree.
+    data.mkdir(mode=0o700)
+    identity = subprocess.check_output(['whoami.exe', '/user', '/fo', 'csv', '/nh'],
+                                       timeout=10).decode('ascii', errors='replace')
+    sid = next(csv.reader(identity.splitlines()))[-1]
+    if not re.fullmatch(r'S-1-(?:[0-9]+-)+[0-9]+', sid):
+        raise RuntimeError('Cannot identify the Windows test account')
+    subprocess.run(['icacls.exe', data, '/inheritance:r', '/grant:r', f'*{sid}:(OI)(CI)M'],
+                   check=True, timeout=10, stdout=subprocess.DEVNULL)
+
+
 def run(folder, root, exercise=matrix):
     # Resolve Windows short names before initdb starts its child processes.
     root = root.resolve(strict=True)
     data = root / 'cluster'
+    if os.name == 'nt':
+        prepare_windows_cluster(data)
     suffix = BINARY.suffix
     admin = 'bootstrap_' + secrets.token_hex(16)
     secret = secrets.token_hex(24)

@@ -1,8 +1,28 @@
 """Check the network fixture against a local echo server without Docker."""
 import asyncio
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from native_pg_network import prepare_windows_cluster
 from server_network import Link
+
+
+class ClusterTests(unittest.TestCase):
+    def test_grant_only_to_runner_and_only_on_new_database(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch('native_pg_network.subprocess.check_output',
+                      return_value=b'"runner","S-1-5-21-42-1001"\r\n'), \
+                patch('native_pg_network.subprocess.run') as grant:
+            data = Path(tmp) / 'cluster'
+            prepare_windows_cluster(data)
+            self.assertEqual(grant.call_args.args[0],
+                             ['icacls.exe', data, '/inheritance:r', '/grant:r',
+                              '*S-1-5-21-42-1001:(OI)(CI)M'])
+            with self.assertRaises(FileExistsError):
+                prepare_windows_cluster(data)
+            grant.assert_called_once()
 
 
 class LinkTests(unittest.IsolatedAsyncioTestCase):

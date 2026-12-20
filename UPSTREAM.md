@@ -623,3 +623,7 @@ SuperLink 自有代码复用 sha2 校验内存缓存对应的本机密钥标识�
 ### Note 本机索引与连续预览
 
 SuperLink 将桌面端的笔记服务拆入独立的 `superlink-notes`，供原生客户端与多平台验收共用。本机 v4 索引由项目自行编解码，沿用现有压缩和加密实现，未改变跨设备备份格式。连续预览使用 GPUI 的可变高度列表和 pulldown-cmark，未修改上游源码、资源或许可。
+
+### Windows DuckDB 链接
+
+集成 DuckDB 1.4.5 的 Windows x64 独立驱动和通用驱动通过 SuperLink 构建脚本显式链接 Windows SDK 的 Restart Manager 导入库。未修改 DuckDB 源码、上游授权或 Windows ARM64 的驱动范围。

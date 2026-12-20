@@ -1,4 +1,5 @@
 """Offline contract tests for SDK ownership and disposable Windows fixtures."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,6 +12,22 @@ from release_platforms import DRIVERS, agent_build_args, agent_package
 
 
 class Packages(unittest.TestCase):
+    def test_restart_manager_only_for_bundled_windows_duckdb(self):
+        script = Path(__file__).resolve().parents[1] / 'rust/apps/driver-agent/build.rs'
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / ('build.exe' if os.name == 'nt' else 'build')
+            subprocess.run(['rustc', '--edition=2024', script, '-o', exe], check=True)
+            for package in set(map(agent_package, DRIVERS)):
+                for system, arch in [('windows', 'x86_64'), ('windows', 'aarch64'),
+                                     ('macos', 'x86_64'), ('linux', 'x86_64')]:
+                    env = dict(os.environ, CARGO_PKG_NAME=package, CARGO_CFG_TARGET_OS=system,
+                               CARGO_CFG_TARGET_ARCH=arch)
+                    flags = subprocess.check_output([exe], env=env, text=True).splitlines()
+                    expected = (system == 'windows' and arch == 'x86_64' and
+                                package in ('superlink-driver-agent', 'superlink-duckdb-agent'))
+                    self.assertEqual(flags.count('cargo:rustc-link-lib=dylib=rstrtmgr'),
+                                     int(expected), (package, system, arch))
+
     def test_sdk_dependencies_stay_in_their_packages(self):
         apps = Path(__file__).resolve().parents[1] / 'rust/apps'
         owners = {'oracledb': 'oracle', 'tiberius': 'sqlserver', 'duckdb': 'duckdb',

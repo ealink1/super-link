@@ -15,6 +15,14 @@ fn main() {
         println!("cargo:rustc-check-cfg=cfg({name}_sdk)");
         if bin == "superlink-driver-agent" || bin == format!("superlink-{name}-agent") {
             println!("cargo:rustc-cfg={name}_sdk");
+            // DuckDB's bundled Windows filesystem calls Restart Manager to
+            // identify file locks. The ARM64 agent has no bundled engine.
+            if name == "duckdb"
+                && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+                && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("aarch64")
+            {
+                println!("cargo:rustc-link-lib=dylib=rstrtmgr");
+            }
         }
     }
     if matches!(
