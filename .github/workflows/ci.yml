@@ -88,6 +88,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked -p superlink-app --example database_acceptance
       - name: Exercise PostgreSQL isolation, timeout and reconnect on Winsock
+        # Keep both disposable clusters out of the runner profile's short TEMP path.
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           $pg = Get-ChildItem "$env:ProgramFiles/PostgreSQL/*/bin/pg_ctl.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1

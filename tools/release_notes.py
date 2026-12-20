@@ -92,11 +92,15 @@ def render(version, dist, groups, previous=None, signed=False):
             f'[ZIP · {app["size"] / 1048576:.1f} MB]({app["url"]}) |'
         )
     text += ['', '## 📝 更新内容', '']
-    if not any(groups.values()):
-        text += ['本次发布没有新增提交。', '']
-    for key, title in GROUPS:
-        if groups.get(key):
-            text += [f'### {title}', ''] + ['- ' + line for line in groups[key]] + ['']
+    highlights = Path(__file__).resolve().parents[1] / 'docs' / 'releases' / f'v{version}.md'
+    if highlights.is_file():
+        text += [highlights.read_text(encoding='utf-8').strip(), '']
+    else:
+        if not any(groups.values()):
+            text += ['本次发布没有新增提交。', '']
+        for key, title in GROUPS:
+            if groups.get(key):
+                text += [f'### {title}', ''] + ['- ' + line for line in groups[key]] + ['']
     text += [
         '## 🚀 安装说明',
         '',

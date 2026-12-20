@@ -8,8 +8,20 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from release_notes import render
 from release_platforms import RELEASE_PLATFORMS, download_record
 from verify_release import APP_ID, check_zip_paths, verify_binary, verify_installer, verify_zip, verify
+
+
+class ReleaseNotes(unittest.TestCase):
+    def test_migration_warning_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            groups = {'feat': ['example commit']}
+            notes = render('0.2.17', Path(tmp), groups, 'v0.2.16', True)
+            self.assertIn('备份整个工作区', notes)
+            self.assertIn('v0.2.16...v0.2.17', notes)
+            self.assertNotIn('example commit', notes)
+            self.assertIn('example commit', render('0.0.0-test', Path(tmp), groups))
 
 
 class Downloads(unittest.TestCase):

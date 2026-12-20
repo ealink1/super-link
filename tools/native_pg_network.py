@@ -12,6 +12,8 @@ from network_matrix import matrix, stage
 
 
 def run(folder, root, exercise=matrix):
+    # Resolve Windows short names before initdb starts its child processes.
+    root = root.resolve(strict=True)
     data = root / 'cluster'
     suffix = BINARY.suffix
     admin = 'bootstrap_' + secrets.token_hex(16)
@@ -22,8 +24,11 @@ def run(folder, root, exercise=matrix):
         port = str(sock.getsockname()[1])
 
     def command(tool, *args, sql=None):
+        # initdb runs before credentials are provisioned. Keep later server
+        # and psql diagnostics private, especially when handling bootstrap SQL.
         subprocess.run([folder / (tool + suffix), *args], input=sql, text=True, cwd=root,
-                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env=env, stdout=subprocess.DEVNULL,
+                       stderr=None if tool == 'initdb' else subprocess.DEVNULL,
                        timeout=75, check=True)
 
     command('initdb', '-D', data, '-U', admin, '-E', 'UTF8', '--no-locale', '-A', 'trust')
