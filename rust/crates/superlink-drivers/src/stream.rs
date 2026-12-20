@@ -24,12 +24,11 @@ impl<'a, F: FnMut(&[String], &[Vec<Value>]) -> Result<(), String>> Rows<'a, F> {
     }
     pub fn push(&mut self, row: Vec<Value>) -> Result<(), DriverError> {
         // Each row obeys field/row limits; the limit is not cumulative across the export.
-        if !crate::budget::ResultBudget::default().accept(&row) {
+        let mut budget = crate::budget::ResultBudget::default();
+        if !budget.accept(&row) {
             return Err(DriverError::Malformed("stream row exceeds budget"));
         }
-        let bytes = serde_json::to_vec(&row)
-            .map_err(|_| DriverError::Malformed("stream row"))?
-            .len();
+        let bytes = budget.used();
         if !self.rows.is_empty() && (self.rows.len() >= 256 || self.bytes + bytes > 4 << 20) {
             self.flush()?;
         }

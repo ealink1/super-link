@@ -24,7 +24,7 @@ tokio-rustls = "0.26"
 mysql = { version = "28", default-features = false, features = ["minimal", "rustls-tls", "buffer-pool"] }
 ureq = "3"
 thiserror.workspace = true
-sha2.workspace = true
+ring = "0.17"
 hex.workspace = true
 object = { version = "0.36", default-features = false, features = ["read_core", "elf", "macho", "pe", "std"] }
 
@@ -32,3 +32,6 @@ bytes = "1"
 
 reqwest = { version="0.12", default-features=false, features=["rustls-tls", "stream"] }
 tokio = { version="1", features=["rt-multi-thread", "time", "sync", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

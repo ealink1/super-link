@@ -10,7 +10,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use superlink_domain::{Column, ConnectionConfig, ResultSet};
 
 use crate::session::DriverError;
@@ -26,6 +28,44 @@ pub struct NativeSqlite {
 }
 
 impl NativeSqlite {
+    /// A pooled handle never creates a file or accepts a write.
+    pub fn open_reader(path: &std::path::Path) -> Result<Self, DriverError> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|err| DriverError::Native(format!("打开 SQLite 失败：{err}")))?;
+        Ok(Self {
+            conn,
+            timeout_ms: 0,
+        })
+    }
+
+    pub fn is_autocommit(&self) -> bool {
+        self.conn.is_autocommit()
+    }
+
+    /// Synchronize with an interrupt already taken by a previous caller. A
+    /// delayed callback must never reach the next user of this connection.
+    pub fn reader_cancel(
+        &self,
+        cancel: &superlink_infra::QueryCancel,
+    ) -> impl FnOnce(&Self) + use<> {
+        let flag = cancel.clone();
+        self.conn
+            .progress_handler(1000, Some(move || flag.is_cancelled()));
+        let handle = std::sync::Arc::new(std::sync::Mutex::new(Some(
+            self.conn.get_interrupt_handle(),
+        )));
+        let active = handle.clone();
+        cancel.on_cancel(move || {
+            if let Some(db) = active.lock().unwrap().as_ref() {
+                db.interrupt();
+            }
+        });
+        move |db| {
+            handle.lock().unwrap().take();
+            db.conn.progress_handler(0, None::<fn() -> bool>);
+        }
+    }
+
     pub fn set_cancellation(&self, cancel: &superlink_infra::QueryCancel) {
         let flag = cancel.clone();
         self.conn
@@ -61,6 +101,33 @@ impl NativeSqlite {
         args: &[Value],
         max_rows: u32,
     ) -> Result<ResultSet, DriverError> {
+        self.query_with_budget(sql, args, max_rows, &mut Default::default())
+    }
+
+    /// Charge rows while decoding, sharing the caller's remaining allowance
+    /// across statements instead of serializing retained rows a second time.
+    pub fn query_with_budget(
+        &self,
+        sql: &str,
+        args: &[Value],
+        max_rows: u32,
+        memory: &mut crate::budget::ResultBudget,
+    ) -> Result<ResultSet, DriverError> {
+        self.query_display(
+            sql,
+            args,
+            max_rows,
+            crate::budget::DisplayRows::new(memory, None),
+        )
+    }
+
+    pub fn query_display(
+        &self,
+        sql: &str,
+        args: &[Value],
+        max_rows: u32,
+        mut rows_out: crate::budget::DisplayRows<'_>,
+    ) -> Result<ResultSet, DriverError> {
         let started = Instant::now();
         let params = to_sql_params(args)?;
         let mut statement = self
@@ -82,19 +149,20 @@ impl NativeSqlite {
             });
         }
 
-        let columns: Vec<Column> = statement
-            .column_names()
-            .iter()
-            .map(|name| Column {
-                id: name.to_string(),
-                name: name.to_string(),
-            })
-            .collect();
-
+        // A reused SQLite connection can recompile SELECT * on its first
+        // step after external DDL. Read names after that step, even at EOF.
+        let names = |stmt: &rusqlite::Statement<'_>| -> Vec<Column> {
+            stmt.column_names()
+                .into_iter()
+                .map(|name| Column {
+                    id: name.to_owned(),
+                    name: name.to_owned(),
+                })
+                .collect()
+        };
+        let mut columns = Vec::new();
         let limit = if max_rows == 0 { u32::MAX } else { max_rows };
-        let mut rows_out: Vec<Vec<Value>> = Vec::new();
         let mut truncated = false;
-        let mut memory = crate::budget::ResultBudget::default();
         let mut rows = statement
             .query(params_from_iter(params))
             .map_err(|err| DriverError::Native(format!("查询失败：{err}")))?;
@@ -102,7 +170,10 @@ impl NativeSqlite {
             .next()
             .map_err(|err| DriverError::Native(format!("读取行失败：{err}")))?
         {
-            if rows_out.len() as u32 >= limit {
+            if columns.is_empty() {
+                columns = names(row.as_ref());
+            }
+            if rows_out.count() as u32 >= limit {
                 truncated = true;
                 break;
             }
@@ -113,16 +184,19 @@ impl NativeSqlite {
                     .map_err(|err| DriverError::Native(format!("读取列失败：{err}")))?;
                 values.push(to_json(raw));
             }
-            if !memory.accept(&values) {
+            if !rows_out.push(&columns, values)? {
                 truncated = true;
                 break;
             }
-            rows_out.push(values);
         }
 
+        drop(rows);
+        if columns.is_empty() {
+            columns = names(&statement);
+        }
         Ok(ResultSet {
             columns,
-            rows: rows_out,
+            rows: rows_out.tail(),
             truncated,
             duration_ns: started.elapsed().as_nanos() as u64,
             ..Default::default()
@@ -137,7 +211,7 @@ impl NativeSqlite {
             .conn
             .prepare(
                 "SELECT name, type FROM sqlite_master
-                 WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'
+                 WHERE type IN ('table','view') AND lower(substr(name,1,7)) != 'sqlite_'
                  ORDER BY name",
             )
             .map_err(|err| DriverError::Native(format!("读取表列表失败：{err}")))?;
@@ -408,10 +482,10 @@ fn to_sql_params(args: &[Value]) -> Result<Vec<SqlValue>, DriverError> {
 fn to_json(value: ValueRef<'_>) -> Value {
     match value {
         ValueRef::Null => Value::Null,
-        ValueRef::Integer(number) => json!(number),
-        ValueRef::Real(number) => json!(number),
-        ValueRef::Text(text) => json!(String::from_utf8_lossy(text)),
-        ValueRef::Blob(bytes) => json!(BASE64.encode(bytes)),
+        ValueRef::Integer(number) => Value::from(number),
+        ValueRef::Real(number) => Value::from(number),
+        ValueRef::Text(text) => Value::String(String::from_utf8_lossy(text).into_owned()),
+        ValueRef::Blob(bytes) => Value::String(BASE64.encode(bytes)),
     }
 }
 

@@ -20,6 +20,8 @@ mod actions;
 mod formatting;
 mod input_handler;
 mod markdown;
+mod note_tools;
+mod sql_tools;
 mod view;
 mod wrapping;
 
@@ -30,11 +32,17 @@ const GUTTER: f32 = 44.0;
 const PAD_X: f32 = 8.0;
 const PAD_Y: f32 = 6.0;
 
-type RunHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
+type RunHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 type ChangeHandler = Box<dyn Fn(&str, &mut App) + 'static>;
 
+mod state;
+pub(crate) use state::EditorState;
+
 pub struct SqlTextEditor {
+    note_needle: String,
+    note_hits: Vec<Range<usize>>,
     rich_markdown: bool,
+    simple_wrap: bool,
     plain: bool,
     undo: Vec<(SharedString, Range<usize>)>,
     redo: Vec<(SharedString, Range<usize>)>,
@@ -139,11 +147,14 @@ impl SqlTextEditor {
         focus_handle.tab_stop = true;
         Self {
             rich_markdown: false,
+            simple_wrap: false,
             source_revision: 0,
             wrapped_rows: Default::default(),
             wrap_key: None,
             reveal_caret: true,
             plain: false,
+            note_needle: String::new(),
+            note_hits: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             cached_starts: std::sync::Arc::new(vec![0]),
@@ -184,7 +195,7 @@ impl SqlTextEditor {
 
     pub fn set_on_run(
         &mut self,
-        handler: impl Fn(&mut Window, &mut App) + 'static,
+        handler: impl Fn(bool, &mut Window, &mut App) + 'static,
         _cx: &mut Context<Self>,
     ) {
         self.on_run = Some(Box::new(handler));
@@ -301,6 +312,7 @@ impl SqlTextEditor {
         // 接受补全后光标停在标识符内或边界上，立即按新位置重算：
         // 继续输入时才不会出现「补全消失、再敲一个键才回来」。
         self.blink.reset();
+        self.record_edit();
         self.content = (self.content[0..completion.start].to_owned()
             + &item.insert
             + &self.content[completion.end..])
@@ -496,6 +508,14 @@ impl SqlTextEditor {
         }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        if modifiers.secondary()
+            && matches!(key, "enter" | "r")
+            && let Some(handler) = self.on_run.as_ref()
+        {
+            cx.stop_propagation();
+            handler(key == "enter" && modifiers.shift, window, cx);
+            return;
+        }
         let extend = modifiers.shift;
         if self.completion.is_some() {
             match key {
@@ -588,11 +608,6 @@ impl SqlTextEditor {
                     self.redo(cx);
                 } else {
                     self.undo(cx);
-                }
-            }
-            "r" if modifiers.secondary() => {
-                if let Some(handler) = self.on_run.as_ref() {
-                    handler(window, cx);
                 }
             }
             "a" if modifiers.secondary() => self.select_all(cx),

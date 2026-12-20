@@ -2,8 +2,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use ring::digest::{Context, SHA256};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 /// The only protocol this build understands.
 pub const PROTOCOL: &str = "json-lines-v3-rust";
@@ -19,6 +19,8 @@ pub enum RegistryError {
     WrongPlatform,
     #[error("driver bundle schema {0} is not supported")]
     BundleSchema(i64),
+    #[error("duplicate driver record: {0}")]
+    Duplicate(String),
     #[error("driver {kind} failed SHA256 verification")]
     ChecksumMismatch { kind: String },
     #[error("driver {kind} targets another CPU architecture")]
@@ -121,6 +123,7 @@ fn inspect(
     if bundle.drivers.len() > 200 {
         return Err(RegistryError::BundleSchema(bundle.schema));
     }
+    let mut seen = std::collections::HashSet::new();
     let mut drivers = Vec::with_capacity(bundle.drivers.len());
     for record in &bundle.drivers {
         if record.kind.is_empty()
@@ -134,6 +137,9 @@ fn inspect(
                 actual: record.protocol.clone(),
             });
         }
+        if !seen.insert(&record.kind) {
+            return Err(RegistryError::Duplicate(record.kind.clone()));
+        }
         if only.is_some_and(|kind| kind != record.kind) {
             continue;
         }
@@ -146,7 +152,7 @@ fn inspect(
             verified: false,
             problem: None,
         };
-        if !driver.path.is_file() {
+        if !fs::symlink_metadata(&driver.path).is_ok_and(|m| m.is_file()) {
             driver.problem = Some("缺少驱动可执行文件".into());
             drivers.push(driver);
             continue;
@@ -179,6 +185,15 @@ fn inspect(
                 kind: record.kind.clone(),
             });
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::metadata(&driver.path)?.permissions().mode() & 0o111 == 0 {
+                driver.problem = Some("驱动缺少执行权限".into());
+                drivers.push(driver);
+                continue;
+            }
+        }
         driver.verified = true;
         drivers.push(driver);
     }
@@ -196,7 +211,7 @@ fn agent_file_name(kind: &str) -> String {
 
 fn sha256_file(path: &Path) -> Result<String, RegistryError> {
     let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
+    let mut hasher = Context::new(&SHA256);
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
@@ -205,7 +220,7 @@ fn sha256_file(path: &Path) -> Result<String, RegistryError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hex::encode(hasher.finalize()))
+    Ok(hex::encode(hasher.finish()))
 }
 
 /// Rejects a binary built for another CPU before it is ever executed.
@@ -215,6 +230,18 @@ fn matches_architecture(path: &Path) -> Result<bool, RegistryError> {
     fs::File::open(path)?
         .take(1 << 20)
         .read_to_end(&mut bytes)?;
+    let format_matches = if cfg!(windows) {
+        bytes.starts_with(b"MZ")
+    } else if cfg!(target_os = "linux") {
+        bytes.starts_with(b"\x7fELF")
+    } else if cfg!(target_os = "macos") {
+        !bytes.starts_with(b"MZ") && !bytes.starts_with(b"\x7fELF")
+    } else {
+        true
+    };
+    if !format_matches {
+        return Ok(false);
+    }
     let expected = match std::env::consts::ARCH {
         "aarch64" => 0x0100000c,
         "x86_64" => 0x01000007,
@@ -301,6 +328,33 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn bundle_digest_covers_every_block_and_partial_tail() {
+        let dir = TestDir::new();
+        let path = dir.0.join("fixture");
+        fs::write(&path, vec![b'a'; 1_000_000]).unwrap();
+        assert_eq!(
+            sha256_file(&path).unwrap(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn duplicate_records_never_choose_a_driver_by_order() {
+        let dir = TestDir::new();
+        let bundle = serde_json::json!({"schema":1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+          "drivers":[{"type":"sqlite"},{"type":"sqlite"}]});
+        fs::write(dir.0.join("bundle.json"), bundle.to_string()).unwrap();
+        assert!(matches!(
+            inventory(&dir.0),
+            Err(RegistryError::Duplicate(_))
+        ));
+        assert!(matches!(
+            scan_one(&dir.0, "sqlite"),
+            Err(RegistryError::Duplicate(_))
+        ));
     }
 
     #[test]

@@ -1,4 +1,30 @@
 use super::*;
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LineKey {
+    revision: u64,
+    offset: usize,
+    theme: Theme,
+    size: Pixels,
+    scale: f32,
+}
+
+impl LineKey {
+    fn same_style(self, other: Self) -> bool {
+        self.size == other.size && self.scale == other.scale && self.theme == other.theme
+    }
+
+    fn new(screen: &Screen, offset: usize, theme: Theme, size: Pixels, scale: f32) -> Self {
+        Self {
+            revision: screen.revision(),
+            offset,
+            theme,
+            size,
+            scale,
+        }
+    }
+}
 
 pub(super) struct ScreenElement {
     pub(super) page: Entity<TerminalPage>,
@@ -10,8 +36,12 @@ pub(super) struct ScreenElement {
 }
 
 pub(super) struct Prepaint {
+    #[cfg(feature = "shell-bench")]
+    started: Instant,
+    #[cfg(feature = "shell-bench")]
+    shaped: usize,
     selection: Vec<PaintQuad>,
-    lines: Vec<ShapedLine>,
+    lines: Rc<Vec<Rc<RenderedLine>>>,
     cursor: Option<PaintQuad>,
 }
 
@@ -57,6 +87,10 @@ impl Element for ScreenElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        #[cfg(feature = "shell-bench")]
+        let started = Instant::now();
+        #[cfg(feature = "shell-bench")]
+        let mut shaped_count = 0;
         let style = window.text_style();
         let font = typography::terminal_font();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -83,20 +117,22 @@ impl Element for ScreenElement {
             .floor()
             .clamp(2.0, 200.0) as usize;
         let hold_size = self.hold_size;
-        self.page.update(cx, |page, cx| {
+        self.page.update(cx, |page, _| {
             page.screen_bounds = Some(bounds);
             page.screen_cell_width = f32::from(cell_width.max(px(1.0)));
             page.screen_line_height = window.line_height();
             if hold_size || (page.screen.cols() == cols && page.screen.rows() == rows) {
                 return;
             }
+            if page.screen.cols() != cols {
+                // A width change may move both ends onto different logical lines.
+                page.selection = None;
+                page.selecting_text = false;
+            }
             page.screen.resize(cols, rows);
-            if let Some(handle) = page.session.clone() {
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = handle.resize(cols as u16, rows as u16);
-                    })
-                    .detach();
+            page.scroll_offset = page.scroll_offset.min(page.screen.scrollback_len());
+            if let Some(queue) = &page.write_queue {
+                queue.resize(cols as u16, rows as u16);
             }
         });
         let theme = self.page.read(cx).theme;
@@ -107,89 +143,141 @@ impl Element for ScreenElement {
             rows
         };
         self.rows = rows;
-        let mut lines = Vec::with_capacity(self.rows);
-        let mut cursor = None;
-        let screen = &self.page.read(cx).screen;
-        for row in 0..self.rows {
-            let (text, runs) = screen.visible_row(row, self.scroll_offset);
-            let runs: Vec<TextRun> = runs
-                .into_iter()
-                .map(|(range, cell)| {
-                    let mut font = font.clone();
-                    if cell.bold {
-                        font.weight = gpui::FontWeight::BOLD;
-                    }
-                    if cell.italic {
-                        font.style = gpui::FontStyle::Italic;
-                    }
-                    let foreground = if cell.fg == Color::Default {
-                        theme.text
-                    } else {
-                        cell_color(cell.fg)
-                    };
-                    let background = if cell.bg == Color::Default {
-                        theme.surface
-                    } else {
-                        cell_color(cell.bg)
-                    };
-                    TextRun {
-                        len: range.len(),
-                        font,
-                        color: visible_ink(
-                            if cell.reverse { background } else { foreground },
-                            if cell.reverse { foreground } else { background },
-                            theme,
-                        ),
-                        background_color: if cell.reverse {
-                            Some(foreground)
-                        } else {
-                            (cell.bg != Color::Default).then_some(background)
-                        },
-                        underline: cell.underline.then_some(gpui::UnderlineStyle {
-                            thickness: px(1.),
-                            color: None,
-                            wavy: false,
-                        }),
-                        strikethrough: None,
-                    }
-                })
-                .collect();
-            let shaped =
-                window
-                    .text_system()
-                    .shape_line(SharedString::from(text), font_size, &runs, None);
-            let cursor_on = self.focused
-                && self.page.read(cx).focus.is_focused(window)
-                && self.scroll_offset == 0
-                && screen.cursor_visible()
-                && self.page.read(cx).cursor_blink.visible(true);
-            if cursor_on {
-                let (row_index, col) = screen.cursor();
-                if row_index == row {
-                    let x = shaped.x_for_index(byte_index(screen, row, col));
-                    let (caret_top, caret_height) =
-                        typography::caret_metrics(font_size, window.line_height());
-                    cursor = Some(fill(
-                        Bounds::new(
-                            point(
-                                bounds.left() + x,
-                                bounds.top() + window.line_height() * row as f32 + caret_top,
-                            ),
-                            size(px(2.0), caret_height),
-                        ),
-                        theme.accent,
-                    ));
+        let page = self.page.read(cx);
+        let screen = &page.screen;
+        let key = LineKey::new(
+            screen,
+            self.scroll_offset,
+            theme,
+            font_size,
+            window.scale_factor(),
+        );
+        let cached = page.line_key == Some(key);
+        let mut row_index = std::collections::HashMap::new();
+        let lines = if cached {
+            page.screen_lines.clone()
+        } else {
+            let reuse = page.line_key.is_some_and(|old| old.same_style(key));
+            row_index.reserve(self.rows);
+            let mut lines = Vec::with_capacity(self.rows);
+            for row in 0..self.rows {
+                let stamp = screen.row_stamp(row, self.scroll_offset);
+                row_index.insert(stamp, row);
+                if reuse && let Some(&index) = page.row_index.get(&stamp) {
+                    lines.push(page.screen_lines[index].clone());
+                    continue;
                 }
+                let (mut text, mut runs) = screen.visible_row(row, self.scroll_offset);
+                let bytes = text.len();
+                #[cfg(feature = "shell-bench")]
+                let optimize = !page.benchmark_baseline;
+                #[cfg(not(feature = "shell-bench"))]
+                let optimize = true;
+                if optimize {
+                    rendered_line::trim_padding(&mut text, &mut runs);
+                }
+                let runs: Vec<TextRun> = runs
+                    .into_iter()
+                    .map(|(range, cell)| {
+                        let mut font = font.clone();
+                        if cell.bold {
+                            font.weight = gpui::FontWeight::BOLD;
+                        }
+                        if cell.italic {
+                            font.style = gpui::FontStyle::Italic;
+                        }
+                        let foreground = if cell.fg == Color::Default {
+                            theme.text
+                        } else {
+                            cell_color(cell.fg)
+                        };
+                        let background = if cell.bg == Color::Default {
+                            theme.surface
+                        } else {
+                            cell_color(cell.bg)
+                        };
+                        TextRun {
+                            len: range.len(),
+                            font,
+                            color: visible_ink(
+                                if cell.reverse { background } else { foreground },
+                                if cell.reverse { foreground } else { background },
+                                theme,
+                            ),
+                            background_color: if cell.reverse {
+                                Some(foreground)
+                            } else {
+                                (cell.bg != Color::Default).then_some(background)
+                            },
+                            underline: cell.underline.then_some(gpui::UnderlineStyle {
+                                thickness: px(1.),
+                                color: None,
+                                wavy: false,
+                            }),
+                            strikethrough: None,
+                        }
+                    })
+                    .collect();
+                #[cfg(feature = "shell-bench")]
+                {
+                    shaped_count += 1;
+                }
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(text),
+                    font_size,
+                    &runs,
+                    None,
+                );
+                let background = !optimize || runs.iter().any(|run| run.background_color.is_some());
+                lines.push(Rc::new(RenderedLine {
+                    shaped,
+                    background,
+                    bytes,
+                    advance: cell_width.max(px(1.)),
+                }));
             }
-            lines.push(shaped);
+            Rc::new(lines)
+        };
+        // A caret blink or a selection change needs fresh overlays only.
+        let mut cursor = None;
+        if self.focused
+            && page.focus.is_focused(window)
+            && self.scroll_offset == 0
+            && screen.cursor_visible()
+            && page.cursor_blink.visible(true)
+        {
+            let (row, col) = screen.cursor();
+            if let Some(line) = lines.get(row) {
+                let x = line.x_for_index(byte_index(screen, row, col));
+                let (top, height) = typography::caret_metrics(font_size, window.line_height());
+                cursor = Some(fill(
+                    Bounds::new(
+                        point(
+                            bounds.left() + x,
+                            bounds.top() + window.line_height() * row as f32 + top,
+                        ),
+                        size(px(2.), height),
+                    ),
+                    theme.accent,
+                ));
+            }
         }
         let selection = self
             .page
             .read(cx)
             .selection_quads(&lines, bounds, window.line_height());
-        self.page
-            .update(cx, |page, _| page.screen_lines = lines.clone());
+        if !cached {
+            self.page.update(cx, |page, _| {
+                page.row_index = row_index;
+                page.line_key = Some(key);
+                page.screen_lines = lines.clone();
+            });
+        }
         Prepaint {
+            #[cfg(feature = "shell-bench")]
+            started,
+            #[cfg(feature = "shell-bench")]
+            shaped: shaped_count,
             lines,
             cursor,
             selection,
@@ -215,18 +303,30 @@ impl Element for ScreenElement {
         let line_height = window.line_height();
         for (row, line) in prepaint.lines.iter().enumerate() {
             let origin = point(bounds.left(), bounds.top() + line_height * row as f32);
-            let _ = line.paint_background(origin, line_height, window, cx);
+            if line.background {
+                let _ = line
+                    .shaped
+                    .paint_background(origin, line_height, window, cx);
+            }
         }
         for quad in prepaint.selection.drain(..) {
             window.paint_quad(quad);
         }
         for (row, line) in prepaint.lines.iter().enumerate() {
             let origin = point(bounds.left(), bounds.top() + line_height * row as f32);
-            let _ = line.paint(origin, line_height, window, cx);
+            if !line.shaped.text.is_empty() {
+                let _ = line.shaped.paint(origin, line_height, window, cx);
+            }
         }
         if let Some(cursor) = prepaint.cursor.take() {
             window.paint_quad(cursor);
         }
+        #[cfg(feature = "shell-bench")]
+        self.page.update(cx, |page, _| {
+            if page.paint_sample.is_none() {
+                page.paint_sample = Some((prepaint.started.elapsed(), prepaint.shaped));
+            }
+        });
     }
 }
 
@@ -305,6 +405,77 @@ fn visible_ink(ink: gpui::Hsla, background: gpui::Hsla, theme: Theme) -> gpui::H
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_idle_redraws_and_invalidation() {
+        let mut screen = Screen::new(120, 60);
+        let mut parser = vte::Parser::new();
+        screen.feed(
+            &mut parser,
+            &b"\x1b[32mstatus\x1b[0m 1234567890\r\n".repeat(60),
+        );
+        let key = |s: &Screen| LineKey::new(s, 0, Theme::light(), px(14.), 2.);
+        let run = |cache: bool| {
+            let mut previous = None;
+            let mut calls = 0;
+            let start = Instant::now();
+            for _ in 0..100 {
+                let current = key(&screen);
+                if !cache || previous != Some(current) {
+                    for row in 0..screen.rows() {
+                        std::hint::black_box(screen.visible_row(row, 0));
+                        calls += 1;
+                    }
+                    previous = Some(current);
+                }
+            }
+            eprintln!(
+                "idle cache={cache} prepared={calls} elapsed={:?}",
+                start.elapsed()
+            );
+            calls
+        };
+        assert_eq!(run(false), 6000);
+        assert_eq!(run(true), 60);
+        let last = key(&screen);
+        assert!(last != LineKey { offset: 1, ..last });
+        assert!(
+            last != LineKey {
+                theme: Theme::dark(),
+                ..last
+            }
+        );
+        assert!(
+            last != LineKey {
+                size: px(16.),
+                ..last
+            }
+        );
+        assert!(last != LineKey { scale: 1., ..last });
+        screen.feed(&mut parser, b"!");
+        assert!(last != key(&screen));
+        let last = key(&screen);
+        screen.resize(100, 40);
+        assert!(last != key(&screen));
+    }
+
+    #[test]
+    fn monitor_scale_changes_never_reuse_incompatible_layouts() {
+        let screen = Screen::new(80, 24);
+        for (a, b) in [(1., 1.25), (1.25, 1.5), (1.5, 2.), (2., 1.), (2., 3.)] {
+            let first = LineKey::new(&screen, 0, Theme::dark(), px(14.), a);
+            assert!(!first.same_style(LineKey { scale: b, ..first }));
+            assert!(!first.same_style(LineKey {
+                theme: Theme::light(),
+                ..first
+            }));
+            assert!(!first.same_style(LineKey {
+                size: px(16.),
+                ..first
+            }));
+            assert!(first.same_style(LineKey { offset: 1, ..first }));
+        }
+    }
+
     #[test]
     fn day_mode_ansi_ink_stays_readable_and_night_colors_are_preserved() {
         let light = Theme::light();

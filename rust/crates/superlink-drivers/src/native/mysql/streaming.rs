@@ -4,8 +4,17 @@ impl NativeMysql {
         &mut self,
         sql: &str,
         args: &[Value],
-        mut consume: impl FnMut(&[String], &[Vec<Value>]) -> Result<(), String>,
+        consume: impl FnMut(&[String], &[Vec<Value>]) -> Result<(), String>,
     ) -> Result<u64, DriverError> {
+        let planned = std::mem::take(&mut self.planned_reader);
+        if planned && args.is_empty() {
+            let mut rows = self
+                .conn
+                .query_iter(format!("START TRANSACTION READ ONLY;{sql}"))
+                .map_err(|_| DriverError::Native("流式查询失败".into()))?;
+            Self::advance_reader(&mut rows)?;
+            return stream(rows, consume);
+        }
         let params = args
             .iter()
             .map(|v| {
@@ -24,38 +33,42 @@ impl NativeMysql {
                 })
             })
             .collect::<Result<Vec<_>, DriverError>>()?;
-        let mut rows = self
-            .conn
-            .exec_iter(sql, mysql::Params::Positional(params))
-            .map_err(|_| DriverError::Native("流式查询失败".into()))?;
-        let columns = rows.columns();
-        let columns = columns.as_ref();
-        let names = columns.iter().map(|c| c.name_str().to_string()).collect();
-        let kinds = columns
-            .iter()
-            .map(|c| {
-                (
-                    c.column_type(),
-                    c.character_set(),
-                    c.flags().contains(ColumnFlags::UNSIGNED_FLAG),
-                )
-            })
-            .collect::<Vec<_>>();
-        let mut sink = crate::stream::Rows::new(names, &mut consume)?;
-        for row in rows.by_ref() {
-            let row = row.map_err(|_| DriverError::Native("流式结果读取失败".into()))?;
-            sink.push(
-                kinds
-                    .iter()
-                    .enumerate()
-                    .map(|(n, (kind, charset, unsigned))| {
-                        row.as_ref(n)
-                            .map(|v| decode_value(v, *kind, *charset, *unsigned))
-                            .unwrap_or(Value::Null)
-                    })
-                    .collect(),
-            )?;
-        }
-        sink.finish()
+        let rows = self.execute_bound(sql, params, planned)?;
+        stream(rows, consume)
     }
+}
+
+fn stream<T: mysql::prelude::Protocol>(
+    mut rows: mysql::QueryResult<'_, '_, '_, T>,
+    mut consume: impl FnMut(&[String], &[Vec<Value>]) -> Result<(), String>,
+) -> Result<u64, DriverError> {
+    let columns = rows.columns();
+    let columns = columns.as_ref();
+    let names = columns.iter().map(|c| c.name_str().to_string()).collect();
+    let kinds = columns
+        .iter()
+        .map(|c| {
+            (
+                c.column_type(),
+                c.character_set(),
+                c.flags().contains(ColumnFlags::UNSIGNED_FLAG),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut sink = crate::stream::Rows::new(names, &mut consume)?;
+    for row in rows.by_ref() {
+        let row = row.map_err(|_| DriverError::Native("流式结果读取失败".into()))?;
+        sink.push(
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(n, (kind, charset, unsigned))| {
+                    row.as_ref(n)
+                        .map(|v| decode_value(v, *kind, *charset, *unsigned))
+                        .unwrap_or(Value::Null)
+                })
+                .collect(),
+        )?;
+    }
+    sink.finish()
 }

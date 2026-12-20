@@ -2,35 +2,68 @@ use super::*;
 
 impl NotePage {
     pub(super) fn bind_note(&mut self, cx: &mut Context<Self>) {
+        self.preview = Default::default();
+        let listen = |field: &'static str| {
+            let page = cx.entity().downgrade();
+            let id = self.selected.clone();
+            move |text: &str, app: &mut gpui::App| {
+                let Some(id) = id.clone() else { return };
+                let page = page.clone();
+                let text = text.to_owned();
+                app.defer(move |app| {
+                    let _ = page.update(app, |page, cx| page.update_note(&id, field, text, cx));
+                });
+            }
+        };
+        let (title, tags, body) = (listen("title"), listen("tags"), listen("body"));
         let note = self.current().cloned().unwrap_or_default();
-        let enabled = !note.deleted && self.selected.is_some();
+        self.bind_body(&note, cx);
+        if matches!(self.desk.panel, Some(Panel::History)) {
+            self.desk.panel = None;
+        }
+        let enabled = note.deferred.is_none() && !note.deleted && self.selected.is_some();
         self.title_editor.update(cx, |e, cx| {
+            e.set_on_change(title, cx);
             e.set_text(note.title, cx);
             e.set_enabled(enabled, cx);
         });
         self.tags_editor.update(cx, |e, cx| {
+            e.set_on_change(tags, cx);
             e.set_text(note.tags, cx);
             e.set_enabled(enabled, cx);
         });
         self.body_editor.update(cx, |e, cx| {
-            e.set_text(note.body, cx);
+            e.set_on_change(body, cx);
+
             e.set_enabled(enabled, cx);
         });
     }
 
-    pub(super) fn update_note(&mut self, field: &str, text: String, cx: &mut Context<Self>) {
-        let Some(note) = self.current_mut() else {
+    pub(super) fn update_note(
+        &mut self,
+        id: &str,
+        field: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.notebook.notes.iter_mut().find(|note| note.id == id) else {
             return;
         };
-        if note.deleted {
+        if note.deleted || note.deferred.is_some() {
             return;
         }
         match field {
             "title" => note.title = text,
             "tags" => note.tags = text,
-            _ => note.body = text,
+            _ => {
+                note.body = text;
+                if self.selected.as_ref().map(|s| s.as_str()) == Some(id) {
+                    self.preview = Default::default();
+                }
+            }
         }
         note.updated_at = Some(chrono::Utc::now());
+        self.query.refresh(note);
         self.changed(cx);
     }
 
@@ -327,7 +360,43 @@ impl NotePage {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
+        if self.closing || self.groups_open || self.delete_focus.is_focused(window) {
+            return;
+        }
+        if event.keystroke.key == "escape"
+            && self.search.read(cx).focus_handle(cx).is_focused(window)
+        {
+            self.reset_search(cx);
+            self.filter_notes("", cx);
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key == "escape" && self.desk.finding {
+            self.close_find(cx);
+            self.body_editor.read(cx).focus_handle(cx).focus(window);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if !modifiers.secondary() {
+            return;
+        }
+        if event.keystroke.key == "f" && !modifiers.alt {
+            if !modifiers.shift
+                && self.current().is_some()
+                && !self.search.read(cx).focus_handle(cx).is_focused(window)
+            {
+                self.open_find(cx);
+                self.find.read(cx).focus_handle(cx).focus(window);
+                cx.stop_propagation();
+                return;
+            }
+            self.desk.collapsed = false;
+            self.desk.focus = false;
+            cx.notify();
+            self.search.update(cx, |e, cx| e.select_all_text(cx));
+            self.search.read(cx).focus_handle(cx).focus(window);
+            cx.stop_propagation();
             return;
         }
         // ⌘S 不依赖焦点：标题、标签、正文里都可以立即落盘。

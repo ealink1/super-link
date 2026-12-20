@@ -24,6 +24,7 @@ impl NotePage {
                 .iter()
                 .map(|g| (g.id.clone(), g.name.clone())),
         );
+        groups[1..].sort_by(|a, b| a.1.cmp(&b.1));
         groups
     }
 }

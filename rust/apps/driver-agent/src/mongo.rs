@@ -108,15 +108,25 @@ impl Mongo {
         ordered.insert(name, verb);
         ordered.extend(command);
         let mut command = ordered;
+        let mut bound = if limit == 0 { 10000 } else { limit as usize };
+        let mut batch_size = 256i64;
         if command.contains_key("find") {
-            let count = value["limit"]
+            // Read one extra document only when capped by the client. Let the
+            // cursor survive a short first batch caused by MongoDB's byte limit.
+            let requested = value["limit"].as_u64().filter(|v| *v > 0);
+            let (visible, fetch) = find_window(bound, requested);
+            bound = visible;
+            let single_batch = value["singleBatch"].as_bool() == Some(true);
+            let initial_max = if single_batch { fetch } else { fetch.min(256) };
+            let initial = value["batchSize"]
                 .as_u64()
-                .unwrap_or(1000)
-                .min(if limit == 0 { 10000 } else { limit.into() })
-                .clamp(1, 10000) as i64;
-            command.insert("batchSize", count);
-            command.insert("singleBatch", true);
-            command.insert("limit", count);
+                .unwrap_or(u64::MAX)
+                .min(initial_max as u64) as i64;
+            command.insert("batchSize", initial);
+            if initial > 0 {
+                batch_size = initial;
+            }
+            command.insert("limit", fetch as i64);
         }
         if command.contains_key("aggregate") && !command.contains_key("cursor") {
             command.insert("cursor", doc! {"batchSize":256});
@@ -141,7 +151,6 @@ impl Mongo {
         let mut documents = Vec::new();
         let mut bytes = 0;
         let mut truncated = false;
-        let bound = if limit == 0 { 10000 } else { limit as usize };
         let mut cursor;
         let mut collection = String::new();
         loop {
@@ -180,7 +189,9 @@ impl Mongo {
             let response = self
                 .client
                 .database(&self.database)
-                .run_command(doc! {"getMore":cursor,"collection":&collection,"batchSize":256})
+                .run_command(
+                    doc! {"getMore":cursor,"collection":&collection,"batchSize":batch_size},
+                )
                 .run()
                 .map_err(|_| "MongoDB 游标读取失败")?;
             value = serde_json::to_value(response).map_err(|_| "MongoDB 响应编码失败")?;
@@ -213,5 +224,24 @@ impl Mongo {
             .run()
             .map(|v| v.into_iter().take(10000).collect())
             .map_err(|_| "MongoDB 集合目录读取失败".into())
+    }
+}
+
+fn find_window(budget: usize, requested: Option<u64>) -> (usize, usize) {
+    let visible = budget.min(if requested.is_none() { 1000 } else { 10000 });
+    let count = requested.unwrap_or(u64::MAX).min(10001) as usize;
+    (visible.min(count), (visible + 1).min(count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lookahead_respects_explicit_find_limit() {
+        assert_eq!(find_window(100, None), (100, 101));
+        assert_eq!(find_window(100, Some(200)), (100, 101));
+        assert_eq!(find_window(100, Some(100)), (100, 100));
+        assert_eq!(find_window(100, Some(12)), (12, 12));
+        assert_eq!(find_window(20000, Some(u64::MAX)), (10000, 10001));
     }
 }

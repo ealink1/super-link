@@ -24,6 +24,15 @@ fn targets(ids: &[String], anchor: &str, scope: CloseScope) -> Vec<String> {
         .collect()
 }
 
+fn cycle_tab(active: Option<usize>, count: usize, back: bool) -> usize {
+    match (active, back) {
+        (None, true) => count - 1,
+        (None, false) => 0,
+        (Some(i), true) => (i + count - 1) % count,
+        (Some(i), false) => (i + 1) % count,
+    }
+}
+
 impl ShellWorkspace {
     /// Left click: switch to the tab only, never open the context menu.
     pub(super) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -31,6 +40,7 @@ impl ShellWorkspace {
             return;
         }
         self.active = Some(index);
+        self.sync_foreground(cx);
         self.home = false;
         self.tab_menu = None;
         self.tabs[index]
@@ -45,6 +55,7 @@ impl ShellWorkspace {
         };
         self.tab_menu = Some(tab.id.clone());
         self.active = Some(index);
+        self.sync_foreground(cx);
         self.tabs[index]
             .page
             .update(cx, |p, cx| p.request_focus(cx));
@@ -59,6 +70,13 @@ impl ShellWorkspace {
         if !self.tabs.iter().any(|t| t.id == id) {
             return None;
         }
+        let anchor_id = id.to_owned();
+        let can_copy = self.tabs.len() < 32
+            && self
+                .tabs
+                .iter()
+                .find(|t| t.id == id)
+                .is_some_and(|t| t.page.read(cx).can_copy_session());
         let ids = self.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         let theme = self.theme;
         Some(
@@ -79,6 +97,22 @@ impl ShellWorkspace {
                     this.tab_menu = None;
                     cx.notify();
                 }))
+                .when(can_copy, |menu| {
+                    menu.child(
+                        div()
+                            .id("shell-tab-duplicate")
+                            .px_3()
+                            .py_2()
+                            .text_size(crate::ui_typography::size(12.))
+                            .text_color(theme.text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.accent.opacity(0.1)))
+                            .child("复制会话（独立终端）")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.duplicate(&anchor_id, cx)),
+                            ),
+                    )
+                })
                 .children(
                     [
                         (CloseScope::Left, "关闭左边标签"),
@@ -144,19 +178,8 @@ impl ShellWorkspace {
             }
         } else if modifiers.control && key == "tab" && !self.tabs.is_empty() {
             let count = self.tabs.len();
-            let active = self.active.unwrap_or(count - 1);
-            self.active = Some(if modifiers.shift {
-                (active + count - 1) % count
-            } else {
-                (active + 1) % count
-            });
-            self.home = false;
-            self.tab_menu = None;
-            if let Some(index) = self.active {
-                self.tabs[index]
-                    .page
-                    .update(cx, |p, cx| p.request_focus(cx));
-            }
+            let index = cycle_tab(self.active, count, modifiers.shift);
+            self.activate(index, cx);
             cx.stop_propagation();
             cx.notify();
         } else if primary
@@ -164,12 +187,7 @@ impl ShellWorkspace {
             && index > 0
             && index <= self.tabs.len()
         {
-            self.active = Some(index - 1);
-            self.tabs[index - 1]
-                .page
-                .update(cx, |p, cx| p.request_focus(cx));
-            self.home = false;
-            self.tab_menu = None;
+            self.activate(index - 1, cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -179,6 +197,14 @@ impl ShellWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tab_cycle_handles_picker_and_wraparound() {
+        assert_eq!(cycle_tab(None, 4, true), 3);
+        assert_eq!(cycle_tab(None, 4, false), 0);
+        assert_eq!(cycle_tab(Some(0), 4, true), 3);
+        assert_eq!(cycle_tab(Some(3), 4, false), 0);
+    }
+
     #[test]
     fn batch_close_scopes_keep_order_and_reject_stale_anchors() {
         let ids: Vec<String> = ["a", "b", "c", "d"].map(str::to_string).into();

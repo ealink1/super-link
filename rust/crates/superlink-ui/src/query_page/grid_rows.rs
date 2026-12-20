@@ -24,7 +24,7 @@ impl QueryPage {
                         .flex()
                         .w_full()
                         .items_center()
-                        .h(px(28.))
+                        .h(px(crate::ui_typography::row_height(30.)))
                         .flex_shrink_0()
                         .border_b_1()
                         .border_color(theme.border.opacity(0.55))

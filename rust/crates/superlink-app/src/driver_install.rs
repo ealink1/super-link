@@ -117,24 +117,31 @@ impl QueryService {
                 .map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
             drop(file);
+            if cancel.is_cancelled() {
+                return Err("驱动安装已停止".into());
+            }
             let destination = root.join(&name);
             let backup = scratch.join("previous-driver");
             let previous = destination.exists();
             if previous {
                 std::fs::rename(&destination, &backup).map_err(|e| e.to_string())?;
             }
-            if let Err(error) = std::fs::rename(&staged, &destination)
-                .and_then(|_| std::fs::rename(&staged_marker, &marker))
-            {
-                let _ = std::fs::remove_file(&destination);
-                if previous {
-                    let _ = std::fs::rename(&backup, &destination);
+            let publish = std::fs::rename(&staged, &destination).and_then(|_| {
+                std::fs::rename(&staged_marker, &marker).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&destination);
+                })
+            });
+            if let Err(error) = publish {
+                if previous && std::fs::rename(&backup, &destination).is_err() {
+                    return Err(format!("驱动安装失败，旧驱动保留在 {}", backup.display()));
                 }
                 return Err(error.to_string());
             }
             self.refresh_drivers()
         })();
-        let _ = std::fs::remove_dir_all(scratch);
+        if result.is_ok() || matches!(scratch.join("previous-driver").try_exists(), Ok(false)) {
+            let _ = std::fs::remove_dir_all(scratch);
+        }
         result
     }
 }

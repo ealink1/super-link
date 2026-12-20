@@ -527,7 +527,7 @@ impl ConnectionForm {
     }
 
     /// 本地数据库文件选择：写入数据库字段（驱动读取的是文件路径）。
-    pub(super) fn pick_database_file(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn pick_database_file(&mut self, cx: &mut Context<Self>) {
         let generation = self.generation;
         let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,

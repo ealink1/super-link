@@ -150,7 +150,7 @@ impl Iris {
         if !args.is_empty() {
             text = bind_placeholders(&text, args.len())?;
         }
-        let read = crate::oracle::is_query(&text);
+        let read = crate::sql::is_query(&text);
         let mut body = Vec::new();
         let chunks = sql_chunks(&text);
         body.extend(encode(&json!(chunks.len()))?);

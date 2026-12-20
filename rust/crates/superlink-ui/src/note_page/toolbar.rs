@@ -60,98 +60,99 @@ impl NotePage {
             .border_color(theme.border.opacity(0.7))
             .bg(theme.toolbar);
 
-        // 标题没有对应图标，用短文字按钮，仍保持 28px 方块的节奏。
-        for (spec, prefix) in [
-            (Tool::label("note-h1", "H1", "一级标题"), "# "),
-            (Tool::label("note-h2", "H2", "二级标题"), "## "),
-            (Tool::label("note-h3", "H3", "三级标题"), "### "),
-        ] {
-            let active = formats.active(prefix);
-            row = row.child(self.label_tool(spec, active, cx, move |this, cx| {
-                this.body_editor
-                    .update(cx, |editor, cx| editor.format(prefix, "", cx));
-            }));
+        if !self.desk.compact || self.desk.panel == Some(Panel::Tools) {
+            // 标题没有对应图标，用短文字按钮，仍保持 28px 方块的节奏。
+            for (spec, prefix) in [
+                (Tool::label("note-h1", "H1", "一级标题"), "# "),
+                (Tool::label("note-h2", "H2", "二级标题"), "## "),
+                (Tool::label("note-h3", "H3", "三级标题"), "### "),
+            ] {
+                let active = formats.active(prefix);
+                row = row.child(self.label_tool(spec, active, cx, move |this, cx| {
+                    this.body_editor
+                        .update(cx, |editor, cx| editor.format(prefix, "", cx));
+                }));
+            }
+            row = row.child(divider(theme));
+
+            for (spec, prefix, suffix) in [
+                (
+                    Tool::icon("note-bold", "shell/bold.svg", "加粗（⌘B）"),
+                    "**",
+                    "**",
+                ),
+                (
+                    Tool::icon("note-italic", "shell/italic.svg", "斜体（⌘I）"),
+                    "*",
+                    "*",
+                ),
+                (
+                    Tool::icon("note-strike", "shell/strikethrough.svg", "删除线（⇧⌘X）"),
+                    "~~",
+                    "~~",
+                ),
+                (
+                    Tool::icon("note-code", "shell/code.svg", "行内代码（⌘E）"),
+                    "`",
+                    "`",
+                ),
+            ] {
+                let active = formats.active(prefix);
+                let spec = spec.disabled(formats.disabled(prefix, suffix));
+                row = row.child(self.icon_tool(spec, active, cx, move |this, cx| {
+                    this.body_editor
+                        .update(cx, |editor, cx| editor.format(prefix, suffix, cx));
+                }));
+            }
+            row = row.child(divider(theme));
+
+            for (spec, prefix) in [
+                (Tool::icon("note-list", "shell/list.svg", "无序列表"), "- "),
+                (
+                    Tool::icon("note-ordered", "shell/list-ordered.svg", "有序列表"),
+                    "1. ",
+                ),
+                (Tool::icon("note-quote", "shell/quote.svg", "引用"), "> "),
+            ] {
+                let active = formats.active(prefix);
+                row = row.child(self.icon_tool(spec, active, cx, move |this, cx| {
+                    this.body_editor
+                        .update(cx, |editor, cx| editor.format(prefix, "", cx));
+                }));
+            }
+            row = row.child(self.icon_tool(
+                Tool::icon("note-link", "superlink/link.svg", "链接（⌘K）"),
+                formats.active("["),
+                cx,
+                |this, cx| {
+                    this.body_editor
+                        .update(cx, |editor, cx| editor.format("[", "](https://)", cx));
+                },
+            ));
+            row = row.child(self.icon_tool(
+                Tool::icon("note-codeblock", "shell/code-xml.svg", "代码块"),
+                formats.active("```"),
+                cx,
+                |this, cx| {
+                    this.body_editor
+                        .update(cx, |editor, cx| editor.format("\n```\n", "\n```\n", cx));
+                },
+            ));
+            row = row.child(divider(theme));
+
+            row = row.child(self.icon_tool(
+                Tool::icon("note-undo", "shell/undo-2.svg", "撤销（⌘Z）"),
+                false,
+                cx,
+                |this, cx| this.body_editor.update(cx, |editor, cx| editor.undo(cx)),
+            ));
+            row = row.child(self.icon_tool(
+                Tool::icon("note-redo", "shell/redo-2.svg", "重做（⇧⌘Z）"),
+                false,
+                cx,
+                |this, cx| this.body_editor.update(cx, |editor, cx| editor.redo(cx)),
+            ));
         }
-        row = row.child(divider(theme));
-
-        for (spec, prefix, suffix) in [
-            (
-                Tool::icon("note-bold", "shell/bold.svg", "加粗（⌘B）"),
-                "**",
-                "**",
-            ),
-            (
-                Tool::icon("note-italic", "shell/italic.svg", "斜体（⌘I）"),
-                "*",
-                "*",
-            ),
-            (
-                Tool::icon("note-strike", "shell/strikethrough.svg", "删除线（⇧⌘X）"),
-                "~~",
-                "~~",
-            ),
-            (
-                Tool::icon("note-code", "shell/code.svg", "行内代码（⌘E）"),
-                "`",
-                "`",
-            ),
-        ] {
-            let active = formats.active(prefix);
-            let spec = spec.disabled(formats.disabled(prefix, suffix));
-            row = row.child(self.icon_tool(spec, active, cx, move |this, cx| {
-                this.body_editor
-                    .update(cx, |editor, cx| editor.format(prefix, suffix, cx));
-            }));
-        }
-        row = row.child(divider(theme));
-
-        for (spec, prefix) in [
-            (Tool::icon("note-list", "shell/list.svg", "无序列表"), "- "),
-            (
-                Tool::icon("note-ordered", "shell/list-ordered.svg", "有序列表"),
-                "1. ",
-            ),
-            (Tool::icon("note-quote", "shell/quote.svg", "引用"), "> "),
-        ] {
-            let active = formats.active(prefix);
-            row = row.child(self.icon_tool(spec, active, cx, move |this, cx| {
-                this.body_editor
-                    .update(cx, |editor, cx| editor.format(prefix, "", cx));
-            }));
-        }
-        row = row.child(self.icon_tool(
-            Tool::icon("note-link", "superlink/link.svg", "链接（⌘K）"),
-            formats.active("["),
-            cx,
-            |this, cx| {
-                this.body_editor
-                    .update(cx, |editor, cx| editor.format("[", "](https://)", cx));
-            },
-        ));
-        row = row.child(self.icon_tool(
-            Tool::icon("note-codeblock", "shell/code-xml.svg", "代码块"),
-            formats.active("```"),
-            cx,
-            |this, cx| {
-                this.body_editor
-                    .update(cx, |editor, cx| editor.format("\n```\n", "\n```\n", cx));
-            },
-        ));
-        row = row.child(divider(theme));
-
-        row = row.child(self.icon_tool(
-            Tool::icon("note-undo", "shell/undo-2.svg", "撤销（⌘Z）"),
-            false,
-            cx,
-            |this, cx| this.body_editor.update(cx, |editor, cx| editor.undo(cx)),
-        ));
-        row = row.child(self.icon_tool(
-            Tool::icon("note-redo", "shell/redo-2.svg", "重做（⇧⌘Z）"),
-            false,
-            cx,
-            |this, cx| this.body_editor.update(cx, |editor, cx| editor.redo(cx)),
-        ));
-
         row = row.child(div().flex_1());
 
         // 模式切换：四段贴在一起，选中项高亮，和标题栏的分段切换一致。
@@ -204,6 +205,7 @@ impl NotePage {
 
     pub(super) fn set_mode(&mut self, mode: EditorMode, cx: &mut Context<Self>) {
         self.editor_mode = mode;
+        self.schedule_view(cx);
         self.body_editor.update(cx, |editor, cx| {
             editor.set_rich_markdown(mode == EditorMode::Edit, cx)
         });

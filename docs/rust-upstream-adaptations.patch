@@ -417,3 +417,50 @@
              options: c_int,
          ) -> ssize_t;
      }
+--- a/rust/vendor/mysql/src/conn/mod.rs
++++ b/rust/vendor/mysql/src/conn/mod.rs
+@@ -1266,2 +1266,44 @@
+         self.write_command(Command::COM_STMT_PREPARE, query)?;
++        self.read_prepared()
++    }
++
++    // SuperLink: keep each command's independent packet sequence, including
++    // when both replies arrive in one read. No EXECUTE until both succeed.
++    // The lease owner MUST discard the connection on any failure.
++    pub fn prepare_read_only(&mut self, query: &str) -> Result<Statement> {
++        let parsed = ParsedNamedParams::parse(query.as_bytes())?;
++        let sql = parsed.borrow().query();
++        if self.0.opts.get_compress().is_some() || sql.len() >= MAX_PAYLOAD_LEN - 1 {
++            self.query_drop("START TRANSACTION READ ONLY")?;
++            return self.prep(query);
++        }
++        self.write_command(Command::COM_QUERY, b"START TRANSACTION READ ONLY")?;
++        let start = mem::take(self.stream_mut().codec_mut());
++        self.stream_mut().codec_mut().max_allowed_packet = start.max_allowed_packet;
++        self.write_command(Command::COM_STMT_PREPARE, sql)?;
++        let prepare = mem::replace(self.stream_mut().codec_mut(), start);
++        self.0.last_command = Command::COM_QUERY as u8;
++        if !matches!(self.handle_result_set()?, ResultSetInfo::Empty(_)) || self.more_results_exists() {
++            return Err(DriverError(UnexpectedPacket));
++        }
++        *self.stream_mut().codec_mut() = prepare;
++        self.0.last_command = Command::COM_STMT_PREPARE as u8;
++        let names = parsed.params();
++        let names = (!names.is_empty()).then(|| names.iter().map(|n| n.to_vec()).collect());
++        Ok(Statement::new(Arc::new(self.read_prepared()?), names))
++    }
++
++    // SuperLink: allow a non-consuming idle probe on Winsock (also under TLS).
++    #[cfg(windows)]
++    pub fn idle_tcp(&self) -> Option<&std::net::TcpStream> {
++        use crate::io::TcpStream;
++        match self.stream_ref().get_ref() {
++            Stream::TcpStream(TcpStream::Insecure(s)) => Some(s.get_ref()),
++            #[cfg(any(feature = "rustls", feature = "native-tls"))]
++            Stream::TcpStream(TcpStream::Secure(s)) => Some(s.get_ref().get_ref()),
++            _ => None,
++        }
++    }
++
++    fn read_prepared(&mut self) -> Result<InnerStmt> {
+         let pld = self.read_packet()?;

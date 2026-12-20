@@ -29,9 +29,7 @@ use crate::transfer::CancelToken;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// TCP-only budget before the handshake starts.
 const TCP_TIMEOUT: Duration = Duration::from_secs(15);
-/// banner 交换超时：只为测延迟，不需要等完整握手。
-const BANNER_TIMEOUT: Duration = Duration::from_secs(3);
-/// 单次延迟测量的总时限：超过即判定不可达，卡片不能一直停在「测速中」。
+/// One deadline covers both TCP connection and the server banner.
 const LATENCY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Terminal geometry clamped to a sane, allocatable range.
@@ -192,54 +190,53 @@ impl SshClient {
         })
     }
 
-    /// Measures SSH protocol handshake latency without authenticating.
-    ///
-    /// 纯 TCP 握手在 TUN 模式代理下会被本地接管，测到的是到代理的延迟，
-    /// 而不是到服务器的；SSH 密钥交换必须由真实服务器完成，能反映真实
-    /// 往返。代价是每个主机多花几秒，因此卡片上是并发测量的。
+    /// Measures time to an SSH banner without authenticating.
     pub fn latency(host: &ShellHost, cancel: &CancelToken) -> Result<u64> {
-        host.validate()?;
-        let runtime = runtime()?;
-        let address = socket_address(host);
-        runtime.block_on(async {
-            use tokio::io::AsyncReadExt as _;
-
-            let started = Instant::now();
-            // 不可路由的内网地址会让 TCP 阶段一直重试到通用超时（15 秒），
-            // 卡片上就长期停在「测速中」。延迟测量总时长硬性封顶 10 秒。
-            let socket = tokio::time::timeout(LATENCY_TIMEOUT, connect_tcp(&address, cancel))
-                .await
-                .map_err(|_| TerminalError::Timeout)??;
-            let (mut reader, _writer) = socket.into_split();
-            let _ = _writer;
-            // 服务器必须先发自己的 SSH 版本串，读取它就是一次真实往返。
-            // 完整密钥交换要几秒，而 banner 通常几百毫秒内就到达。
-            let mut buffer = [0u8; 64];
-            let read = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(TerminalError::Cancelled),
-                result = tokio::time::timeout(BANNER_TIMEOUT, reader.read(&mut buffer)) => {
-                    match result {
-                        Ok(Ok(read)) => read,
-                        Ok(Err(error)) => return Err(TerminalError::Connect(error.to_string())),
-                        Err(_) => return Err(TerminalError::Timeout),
-                    }
-                }
-            };
-            let elapsed = started.elapsed();
-            if read == 0 {
-                return Err(TerminalError::Handshake("连接被服务器关闭".into()));
-            }
-            // 一些代理会先返回本地欢迎页；确认真的是 SSH 才算数。
-            if !buffer[..read].starts_with(b"SSH-") {
-                return Err(TerminalError::Handshake("不是 SSH 服务或经过代理".into()));
-            }
-            let millis = elapsed.as_micros().div_ceil(1_000);
-            Ok(millis.clamp(1, u64::MAX as u128) as u64)
-        })
+        runtime()?.block_on(Self::measure_banner(host, cancel))
     }
 
-    /// Opens an additional interactive PTY over the verified transport.
+    /// Run on the shared transport runtime without parking a thread per host.
+    pub async fn latency_async(host: ShellHost, cancel: CancelToken) -> Result<u64> {
+        runtime()?
+            .spawn(async move { Self::measure_banner(&host, &cancel).await })
+            .await
+            .map_err(|_| TerminalError::Cancelled)?
+    }
+
+    async fn measure_banner(host: &ShellHost, cancel: &CancelToken) -> Result<u64> {
+        use tokio::io::AsyncReadExt;
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+        host.validate()?;
+        let _permit = tokio::select! {
+            biased;
+            _=cancel.cancelled()=>return Err(TerminalError::Cancelled),
+            permit=SLOTS.acquire()=>permit.map_err(|_|TerminalError::Cancelled)?,
+        };
+        let started = Instant::now();
+        let measure = async {
+            let mut socket = connect_tcp(&socket_address(host), cancel).await?;
+            // TCP may split the version prefix over several packets.
+            let mut prefix = [0; 4];
+            socket
+                .read_exact(&mut prefix)
+                .await
+                .map_err(|_| TerminalError::Handshake("无法读取 SSH 版本".into()))?;
+            if &prefix != b"SSH-" {
+                return Err(TerminalError::Handshake("不是 SSH 服务或经过代理".into()));
+            }
+            Ok(started
+                .elapsed()
+                .as_micros()
+                .div_ceil(1_000)
+                .clamp(1, u64::MAX as u128) as u64)
+        };
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(TerminalError::Cancelled),
+            result=tokio::time::timeout(LATENCY_TIMEOUT,measure)=>result.map_err(|_|TerminalError::Timeout)?,
+        }
+    }
+
     pub fn spawn_shell(&self, cols: u16, rows: u16, cancel: &CancelToken) -> Result<ShellSession> {
         let geometry = TerminalGeometry::new(cols, rows);
         runtime()?.block_on(ShellSession::open(
@@ -266,10 +263,10 @@ impl SshClient {
     /// Closes the transport; live sessions and SFTP clients observe EOF.
     pub fn disconnect(&self) -> Result<()> {
         runtime()?.block_on(async {
-            match self
-                .handle
-                .disconnect(Disconnect::ByApplication, "", "en")
+            let close = self.handle.disconnect(Disconnect::ByApplication, "", "en");
+            match tokio::time::timeout(Duration::from_secs(2), close)
                 .await
+                .map_err(|_| TerminalError::Timeout)?
             {
                 Ok(()) => Ok(()),
                 Err(_) if self.handle.is_closed() => Ok(()),
@@ -338,7 +335,11 @@ async fn connect_tcp(address: &str, cancel: &CancelToken) -> Result<TcpStream> {
         _ = cancel.cancelled() => Err(TerminalError::Cancelled),
         result = tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect(address)) => {
             match result {
-                Ok(Ok(socket)) => Ok(socket),
+                Ok(Ok(socket)) => {
+                    // connect_stream receives an already connected socket.
+                    let _ = socket.set_nodelay(true);
+                    Ok(socket)
+                },
                 Ok(Err(error)) => Err(TerminalError::Connect(error.to_string())),
                 Err(_) => Err(TerminalError::Timeout),
             }
@@ -466,6 +467,37 @@ mod tests {
     }
 
     #[test]
+    fn latency_caps_live_connections_and_cancels_queued_probes() {
+        use tokio::{io::AsyncReadExt, net::TcpListener, time::timeout};
+        runtime().unwrap().block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut local = host();
+            local.port = listener.local_addr().unwrap().port();
+            let cancel = CancelToken::new();
+            let jobs: Vec<_> = (0..32)
+                .map(|_| tokio::spawn(SshClient::latency_async(local.clone(), cancel.clone())))
+                .collect();
+            let bound = Duration::from_secs(1);
+            let mut sockets = vec![timeout(bound, listener.accept()).await.unwrap().unwrap().0];
+            while let Ok(conn) = timeout(Duration::from_millis(100), listener.accept()).await {
+                sockets.push(conn.unwrap().0);
+                assert!(sockets.len() <= 6);
+            }
+            cancel.cancel();
+            timeout(bound, async {
+                for job in jobs {
+                    assert!(matches!(job.await.unwrap(), Err(TerminalError::Cancelled)));
+                }
+                for mut socket in sockets {
+                    assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+                }
+            })
+            .await
+            .unwrap();
+        });
+    }
+
+    #[test]
     fn latency_requires_an_ssh_banner_not_just_a_tcp_handshake() {
         // 只建立 TCP、不发 SSH banner：必须报错，不能把 TCP 握手当成延迟。
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -491,7 +523,9 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let banner = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.write_all(b"SSH-2.0-OpenSSH_9.6\r\n").unwrap();
+            stream.write_all(b"SS").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            stream.write_all(b"H-2.0-OpenSSH_9.6\r\n").unwrap();
             std::thread::sleep(Duration::from_millis(300));
         });
         let mut local = host();

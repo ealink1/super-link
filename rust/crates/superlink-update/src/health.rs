@@ -84,13 +84,14 @@ pub fn await_handshake(
         }
         if let Some(health) = read(path)
             && health.matches(token, version)
+            && health.pid == child.id()
         {
             return Ok(());
         }
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("新版本未在限时内确认启动，已回滚".into());
+            return Err("新版本未在限时内确认启动，已停止启动".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(POLL_MILLIS));
     }
@@ -127,14 +128,13 @@ mod tests {
     fn accepts_a_handshake_from_a_live_child() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("health.json");
-        let script = format!(
-            "sleep 0.2; echo '{{\"token\":\"tok\",\"version\":\"0.3.0\",\"pid\":{}}}' > {}; sleep 60",
-            std::process::id(),
-            path.display()
-        );
         let mut child = std::process::Command::new("sh")
             .arg("-c")
-            .arg(script)
+            .arg(
+                r#"printf '{"token":"tok","version":"0.3.0","pid":%s}' "$$" > "$1"; exec sleep 60"#,
+            )
+            .arg("health")
+            .arg(&path)
             .spawn()
             .unwrap();
         let outcome = await_handshake(
@@ -167,6 +167,27 @@ mod tests {
             std::time::Duration::from_secs(2),
         );
         assert!(outcome.unwrap_err().contains("提前退出"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ignores_handshake_from_another_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("health.json");
+        write(&path, &Health::current("tok", "0.3.0")).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let result = await_handshake(
+            &mut child,
+            &path,
+            "tok",
+            "0.3.0",
+            std::time::Duration::from_millis(150),
+        );
+        assert!(result.is_err());
+        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[cfg(unix)]

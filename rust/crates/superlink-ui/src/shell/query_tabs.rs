@@ -15,6 +15,7 @@ impl SuperLinkApp {
                 div()
                     .id(SharedString::from(format!("query-workspace-{id}")))
                     .group("sql-tab")
+                    .tooltip(theme.hint(title.clone()))
                     .flex()
                     .items_center()
                     .flex_shrink_0()
@@ -22,14 +23,12 @@ impl SuperLinkApp {
                     .h(px(28.))
                     .w(px(if table_draft_active { 122. } else { 150. }))
                     .px_3()
-                    .rounded_lg()
+                    .rounded_md()
                     .border_1()
                     .bg(if active {
-                        theme.accent.opacity(0.10)
-                    } else if table_draft_active {
-                        gpui::transparent_black()
+                        theme.accent_soft
                     } else {
-                        theme.muted.opacity(0.10)
+                        gpui::transparent_black()
                     })
                     .border_color(if active {
                         theme.accent.opacity(0.38)
@@ -59,7 +58,7 @@ impl SuperLinkApp {
                         }
                     }))
                     .child(icons::icon(
-                        "superlink/table.svg",
+                        "superlink/sql-doc.svg",
                         12.,
                         if active { theme.accent } else { theme.muted },
                     ))
@@ -69,7 +68,7 @@ impl SuperLinkApp {
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(crate::ui_typography::size(11.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(if active { theme.text } else { theme.muted })
                             .child(SharedString::from(title)),
                     )
@@ -80,10 +79,20 @@ impl SuperLinkApp {
                             )))
                             .opacity(if active { 1.0 } else { 0.0 })
                             .group_hover("sql-tab", |style| style.opacity(1.0))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .tooltip(theme.hint("关闭标签"))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .hover(move |s| s.bg(theme.hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.query_page
-                                    .update(cx, |page, cx| page.close_workspace_tab(&close_id, cx));
+                                this.request_tab_close(
+                                    vec![tab_menu::TabId::Query(close_id.clone())],
+                                    window,
+                                    cx,
+                                );
                                 cx.notify();
                             }))
                             .child(icons::icon("shell/x.svg", 10., theme.muted)),

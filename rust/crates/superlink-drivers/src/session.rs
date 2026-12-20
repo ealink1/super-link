@@ -28,6 +28,9 @@ pub struct ConnectInfo {
     pub protocol_schema: String,
     pub in_flight_cancel: bool,
     pub typed_arguments: bool,
+    pub reader_reset: bool,
+    pub combined_reader: bool,
+    pub catalog_reader: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,14 +62,15 @@ impl DriverSession {
         database: &str,
         table: &str,
     ) -> Result<Value, DriverError> {
-        Ok(self.agent.call(
-            method,
-            named([
-                ("dbName", json!(database)),
-                ("tableName", json!(table)),
-                ("timeoutMs", json!(self.timeout_ms)),
-            ]),
-        )?)
+        let mut fields = named([
+            ("dbName", json!(database)),
+            ("tableName", json!(table)),
+            ("timeoutMs", json!(self.timeout_ms)),
+        ]);
+        if !self.session_id.is_empty() {
+            fields.insert("sessionId".into(), json!(self.session_id));
+        }
+        Ok(self.agent.call(method, fields)?)
     }
     pub fn set_cancellation(&self, cancel: &superlink_infra::QueryCancel) {
         self.agent.set_cancellation(cancel);
@@ -127,6 +131,8 @@ impl DriverSession {
     /// never persisted or logged by this layer.
     pub fn connect(&mut self, config: &ConnectionConfig) -> Result<&ConnectInfo, DriverError> {
         // Go 侧语义：queryTimeout 为秒，0 表示不设自动截止。
+        self.session_id.clear();
+        self.connect = ConnectInfo::default();
         self.search_index = config.database.clone();
         self.timeout_ms = u64::from(config.query_timeout).saturating_mul(1000);
         let config = serde_json::to_value(config).map_err(|_| DriverError::Malformed("config"))?;
@@ -142,6 +148,9 @@ impl DriverSession {
                 .and_then(|item| item.get("inFlightCancel"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            catalog_reader: data["catalogReader"] == true,
+            combined_reader: data["combinedReader"] == true,
+            reader_reset: data["readerReset"] == true,
             typed_arguments: object
                 .and_then(|item| item.get("typedArguments"))
                 .and_then(Value::as_bool)
@@ -196,6 +205,98 @@ impl DriverSession {
             Err(error) => Err(error.into()),
         }
     }
+    pub fn reader_transition(&mut self, begin: bool) -> Result<(), DriverError> {
+        if !self.connect.reader_reset || self.session_id.is_empty() {
+            return Err(DriverError::Malformed("reader capability"));
+        }
+        let method = if begin { "beginReader" } else { "resetReader" };
+        self.reader_command(method)
+    }
+    pub fn plan_reader(&mut self) -> Result<(), DriverError> {
+        if !self.connect.combined_reader || !self.connect.reader_reset || self.session_id.is_empty()
+        {
+            return Err(DriverError::Malformed("combined reader capability"));
+        }
+        self.reader_command("planReader")
+    }
+    pub fn start_catalog(&mut self) -> Result<(), DriverError> {
+        if !self.connect.catalog_reader || self.session_id.is_empty() {
+            return Err(DriverError::Malformed("catalog capability"));
+        }
+        self.reader_command("startCatalog")
+    }
+    fn reader_command(&mut self, method: &str) -> Result<(), DriverError> {
+        let ok = self.agent.call(
+            method,
+            named([
+                ("sessionId", json!(self.session_id)),
+                ("timeoutMs", json!(self.timeout_ms)),
+            ]),
+        )?;
+        if ok != true {
+            return Err(DriverError::Malformed("reader transition"));
+        }
+        Ok(())
+    }
+
+    /// Reaching the display limit abandons the remaining frames. A truncated
+    /// stream must never be returned to the idle pool.
+    pub fn query_display(
+        &mut self,
+        sql: &str,
+        args: &[Value],
+        limit: u32,
+        mut rows: crate::budget::DisplayRows<'_>,
+    ) -> Result<ResultSet, DriverError> {
+        self.validate_arguments(args)?;
+        rows.agent_limit();
+        let mut fields = query_request(sql, args, limit, self.timeout_ms);
+        if !self.session_id.is_empty() {
+            fields.insert("sessionId".into(), json!(self.session_id));
+        }
+        let id = self.agent.send_request("streamQuery", fields)?;
+        let mut out = ResultSet::default();
+        'frames: loop {
+            let frame = self.agent.read_frame(id)?;
+            match frame.chunk_type.as_str() {
+                "columns" if out.columns.is_empty() && !frame.fields.is_empty() => {
+                    out.columns = frame
+                        .fields
+                        .into_iter()
+                        .map(|name| Column {
+                            id: name.clone(),
+                            name,
+                        })
+                        .collect();
+                }
+                "rows" if !out.columns.is_empty() => {
+                    let Value::Array(chunk) = frame.data else {
+                        return Err(DriverError::Malformed("row batch"));
+                    };
+                    for item in chunk {
+                        let Value::Array(values) = item else {
+                            return Err(DriverError::Malformed("row"));
+                        };
+                        if values.len() != out.columns.len() {
+                            return Err(DriverError::Malformed("column count"));
+                        }
+                        if rows.count() >= limit as usize || !rows.push(&out.columns, values)? {
+                            // Unread frames remain in the pipe. Kill on drop without
+                            // sending a reset or reading frames for another request.
+                            self.connect.reader_reset = false;
+                            out.truncated = true;
+                            break 'frames;
+                        }
+                    }
+                }
+                "done" if !out.columns.is_empty() => break,
+                _ => return Err(DriverError::Malformed("stream frame")),
+            }
+        }
+        out.rows = rows.tail();
+        Ok(out)
+    }
+
     /// Delivers bounded frames directly to a consumer, retaining no earlier rows.
     pub fn stream_query(
         &mut self,
@@ -420,6 +521,35 @@ mod tests {
         );
         session.close().unwrap();
         let _ = std::fs::remove_file(&database);
+    }
+
+    #[test]
+    fn editor_agent_batches_keep_arguments_and_truncate_exactly_once() {
+        let Some(binary) = sqlite_agent() else { return };
+        let mut session = DriverSession::open(binary, "sqlite").unwrap();
+        session
+            .connect(&ConnectionConfig {
+                kind: "sqlite".into(),
+                database: ":memory:".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        session.open_sql_session().unwrap();
+        let mut received = Vec::new();
+        let mut accept = |mut chunk: ResultSet| {
+            received.append(&mut chunk.rows);
+            true
+        };
+        let mut budget = crate::budget::ResultBudget::default();
+        let mut result=session.query_display("WITH RECURSIVE x(n) AS (VALUES(?) UNION ALL SELECT n+1 FROM x WHERE n<3000) SELECT n FROM x",&[json!(7)],777,
+            crate::budget::DisplayRows::new(&mut budget,Some(&mut accept))).unwrap();
+        assert!(result.truncated);
+        assert_eq!(received.len(), 640);
+        received.append(&mut result.rows);
+        assert_eq!(received.len(), 777);
+        for (i, row) in received.iter().enumerate() {
+            assert_eq!(row[0], i + 7)
+        }
     }
 
     #[test]

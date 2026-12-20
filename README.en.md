@@ -28,7 +28,7 @@ The project provides 37 data source entries spanning relational databases, cache
 | **Table data and structure** | Filter, sort, and page through records; stage inserts, updates, and deletes, then preview SQL before applying changes; inspect DDL and edit fields, indexes, and other structures where supported by the driver. |
 | **Import and export** | Preview and import CSV, TSV, JSON, and XLSX; export Excel, CSV, JSON, Markdown, HTML, and SQL, or create database SQL dumps, with progress and cancellation. |
 | **Shell · Terminals and servers** | Work with local terminals and multiple SSH sessions; manage hosts and credentials; browse and transfer files over SFTP; monitor remote resources and processes. |
-| **Note · Markdown notes** | Write, preview, or read Markdown in split view; organize notes with groups and tags; save automatically; import and export Markdown; manage deleted notes in the recycle bin. |
+| **Note · Markdown notes** | Organize up to 10,000 notes with groups and tags. Write in split view, resume after restart, recover drafts and versions, import and export Markdown, and move encrypted backups between devices. |
 | **Appearance and connection protection** | Switch between light and dark themes and adjust fonts; store credentials encrypted, verify SSH host fingerprints, and use read-only or write protection for supported operations. |
 
 Available operations depend on each source's protocol, SQL dialect, and driver capabilities. SQL, transactions, and schema editing are not uniform across all entries.
@@ -77,6 +77,12 @@ You need Rust stable (minimum Rust 1.89), Python 3, and native build tools for y
 # Run workspace tests
 cargo test --manifest-path rust/Cargo.toml --workspace
 
+# Run fast regression, release tooling and workflow checks
+make -k -j 3 quickcheck
+
+# macOS drivers, 10 million rows, workspace recovery and temporary installation
+make -k -j 3 local-acceptance
+
 # Build all data source drivers
 python3 tools/build.py --all-drivers --skip-app
 
@@ -87,7 +93,9 @@ python3 tools/dev_run.py
 python3 tools/build.py --package
 ```
 
-The development app uses its own `bin/dev/data` workspace by default and can run alongside the installed version. The launcher manages only development artifacts and processes within the repository; it does not replace `/Applications/SuperLink.app`.
+The regression targets require Python 3.11 or newer, Rustfmt, Clippy and actionlint. On macOS, install psutil and use a non-root desktop session. The extended checks use historical Git tags and temporary directories. They run independently of external databases and the eight-hour soak.
+
+`make run` and the development launcher use a separate `bin/dev/data` workspace by default and can run alongside the installed version. The launcher only manages development artifacts and processes inside the repository.
 
 To explicitly use the installed version's data directory, run `python3 tools/dev_run.py --shared-data`. Only one application process can open a given data directory at a time.
 

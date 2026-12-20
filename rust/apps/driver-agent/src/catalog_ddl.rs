@@ -2,15 +2,19 @@ use crate::{
     sql::Sql,
     sql_catalog::{identifier, literal, qualified},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(duck_only))]
+use serde_json::json;
 impl Sql {
     pub fn create_statement(&mut self, database: &str, table: &str) -> Result<String, String> {
         let exact = match self {
+            #[cfg(not(duck_only))]
             Self::Sqlite(_) => Some((
                 "SELECT sql FROM sqlite_master WHERE name=?1".into(),
                 vec![json!(table)],
                 0,
             )),
+            #[cfg(not(duck_only))]
             Self::Mysql(_) | Self::Navicat(_) => Some((
                 format!(
                     "SHOW CREATE TABLE {}",
@@ -23,6 +27,7 @@ impl Sql {
                 vec![],
                 1,
             )),
+            #[cfg(oracle_sdk)]
             Self::Oracle(_) => {
                 let (schema, name) = table.split_once('.').unwrap_or((database, table));
                 Some((
@@ -39,9 +44,11 @@ impl Sql {
                     0,
                 ))
             }
+            #[cfg(extended_sdk)]
             Self::ClickHouse(_) => {
                 Some((format!("SHOW CREATE TABLE {}", qualified(table)), vec![], 0))
             }
+            #[cfg(duckdb_sdk)]
             Self::DuckDb(_) => Some((
                 format!(
                     "SELECT sql FROM duckdb_tables() WHERE table_name={}",
@@ -50,6 +57,7 @@ impl Sql {
                 vec![],
                 0,
             )),
+            #[cfg(service_agent)]
             Self::Rest(rest) if rest.config.kind == "elasticsearch" => {
                 return rest
                     .call(
@@ -61,11 +69,13 @@ impl Sql {
                         serde_json::to_string_pretty(&v).map_err(|_| "映射编码失败".into())
                     });
             }
+            #[cfg(service_agent)]
             Self::Rest(rest)
                 if ["qdrant", "chroma", "milvus"].contains(&rest.config.kind.as_str()) =>
             {
                 return rest.object_definition(table);
             }
+            #[cfg(not(duck_only))]
             _ => None,
         };
         if let Some((sql, args, column)) = exact {
@@ -136,14 +146,17 @@ impl Sql {
             lines.join(",\n")
         ))
     }
+    #[cfg(not(duck_only))]
     pub fn triggers(&mut self, database: &str, table: &str) -> Result<Value, String> {
         let (schema, name) = table.split_once('.').unwrap_or((database, table));
         let query = match self {
+            #[cfg(not(duck_only))]
             Self::Sqlite(_) => format!(
                 "SELECT name,'','',sql,'ROW' FROM sqlite_master WHERE type='trigger' AND tbl_name={}",
                 literal(table)
             ),
-            Self::Oracle(_) | Self::Dameng(_) => format!(
+            #[cfg(any(oracle_sdk, extended_sdk))]
+            _ if self.oracle_catalog() => format!(
                 "SELECT trigger_name,trigger_type,triggering_event,trigger_body,'ROW' FROM all_triggers WHERE table_owner={} AND table_name={}",
                 if schema.is_empty() {
                     "USER".into()
@@ -152,11 +165,15 @@ impl Sql {
                 },
                 literal(name)
             ),
-            Self::SqlServer(_) => format!(
+            #[cfg(sqlserver_sdk)]
+            Self::Mssql(_) => format!(
                 "SELECT name,'','',OBJECT_DEFINITION(object_id),'STATEMENT' FROM sys.triggers WHERE parent_id=OBJECT_ID({})",
                 literal(table)
             ),
-            Self::ClickHouse(_) | Self::DuckDb(_) | Self::IotDb(_) => return Ok(json!([])),
+            #[cfg(extended_sdk)]
+            Self::ClickHouse(_) | Self::IotDb(_) => return Ok(json!([])),
+            #[cfg(duckdb_sdk)]
+            Self::DuckDb(_) => return Ok(json!([])),
             _ if !self.transactional() && !matches!(self, Self::Navicat(_)) => {
                 return Ok(json!([]));
             }
@@ -174,6 +191,7 @@ impl Sql {
         Ok(json!(rows.rows.into_iter().map(|r|json!({"name":r.first(),"timing":r.get(1),"event":r.get(2),"statement":r.get(3),"orientation":r.get(4)})).collect::<Vec<_>>()))
     }
 }
+#[cfg(not(duck_only))]
 fn mysql_name(s: &str) -> String {
     format!("`{}`", s.replace('`', "``"))
 }

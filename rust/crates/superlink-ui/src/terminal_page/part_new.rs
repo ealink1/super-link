@@ -29,6 +29,7 @@ impl TerminalPage {
             connect_log: Vec::new(),
             changed_key: None,
             needs_focus: false,
+            finder: None,
             privacy: settings
                 .get("shell.privacy")
                 .and_then(|v| v.as_bool())
@@ -53,11 +54,18 @@ impl TerminalPage {
             back_handler: None,
             connect_cancel: CancelToken::new(),
             transport: None,
+            foreground: true,
             auxiliary: auxiliary::Auxiliary::new(cx),
             editing_host: None,
             confirm_host_delete: false,
             screen_bounds: None,
-            screen_lines: Vec::new(),
+            screen_lines: Default::default(),
+            row_index: Default::default(),
+            line_key: None,
+            #[cfg(feature = "shell-bench")]
+            paint_sample: None,
+            #[cfg(feature = "shell-bench")]
+            benchmark_baseline: false,
             screen_cell_width: 8.0,
             screen_line_height: px(16.0),
             write_queue: None,
@@ -70,7 +78,7 @@ impl TerminalPage {
             host_rows_scroll: Default::default(),
             host_list,
             host_latency: std::collections::HashMap::new(),
-            latency_inflight: std::collections::HashSet::new(),
+            latency_inflight: std::collections::HashMap::new(),
             latency_sweeper_running: false,
             selected: 0,
             status: "选择主机或打开本地终端".into(),
@@ -305,6 +313,7 @@ impl TerminalPage {
         self.auxiliary.busy = false;
         self.auxiliary.monitor_sampling = false;
         self.auxiliary.reset_files(cx);
+        self.finder = None;
         self.transport = None;
         self.write_queue = None;
         self.running.store(false, Ordering::Release);
@@ -327,6 +336,46 @@ impl TerminalPage {
     }
 
     pub(super) fn begin(&mut self, target: Target, clear_screen: bool, cx: &mut Context<Self>) {
+        self.begin_channel(target, clear_screen, None, cx);
+    }
+
+    pub(crate) fn can_copy_session(&self) -> bool {
+        self.session.is_some()
+            && match &self.target {
+                Some(Target::Local(_)) => true,
+                Some(Target::Remote { .. }) => {
+                    self.transport.as_ref().is_some_and(|c| !c.is_closed())
+                }
+                None => false,
+            }
+    }
+
+    pub(crate) fn copy_session(&self) -> Option<SessionCopy> {
+        self.session.as_ref()?;
+        let mut target = self.target.clone()?;
+        let transport = self.transport.clone();
+        if let Target::Remote { policy, .. } = &mut target {
+            let client = transport.as_ref()?;
+            if client.is_closed() {
+                return None;
+            }
+            *policy = HostKeyPolicy::Pinned(client.fingerprint().to_owned());
+        }
+        Some(SessionCopy { target, transport })
+    }
+
+    pub(crate) fn start_copy(&mut self, source: SessionCopy, cx: &mut Context<Self>) {
+        self.auto_reconnect = true;
+        self.begin_channel(source.target, true, source.transport, cx);
+    }
+
+    fn begin_channel(
+        &mut self,
+        target: Target,
+        clear_screen: bool,
+        shared: Option<Arc<SshClient>>,
+        cx: &mut Context<Self>,
+    ) {
         let target = match target {
             Target::Local(None) => Target::Local(self.settings.shell_default_program()),
             other => other,
@@ -346,6 +395,7 @@ impl TerminalPage {
         self.auxiliary.metrics = None;
         self.auxiliary.monitor_sampling = false;
         self.auxiliary.reset_files(cx);
+        self.finder = None;
         self.transport = None;
         self.target = Some(target.clone());
         self.error = None;
@@ -357,18 +407,30 @@ impl TerminalPage {
         self.connect_steps = [None; 4];
         self.status = "连接中…".into();
         self.needs_focus = true;
+        self.selecting_text = false;
+        self.selection = None;
+        self.composing.clear();
         if clear_screen {
+            self.attempts = 0;
             self.parser = vte::Parser::new();
             self.screen = Screen::new(GEOMETRY.cols as usize, GEOMETRY.rows as usize);
             self.scroll_offset = 0;
             self.wheel = scroll::WheelAccumulator::default();
+        } else {
+            self.screen.end_session(&mut self.parser);
         }
         cx.notify();
 
-        let (tx, rx) = mpsc::sync_channel(64);
+        let (tx, rx) = async_channel::bounded(64);
         let running = Arc::new(AtomicBool::new(true));
         self.running = running.clone();
-        spawn_worker(target, tx, self.connect_cancel.clone(), self.hosts.clone());
+        spawn_worker(
+            target,
+            shared,
+            tx,
+            self.connect_cancel.clone(),
+            self.hosts.clone(),
+        );
         self.poll(rx, running, cx);
     }
 }

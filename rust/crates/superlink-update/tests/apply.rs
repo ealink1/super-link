@@ -293,3 +293,143 @@ fn apply_report_is_written_as_json() {
     assert!(raw.contains("\"rolledBack\""), "{raw}");
     assert!(raw.contains("\"success\": true"), "{raw}");
 }
+
+#[test]
+fn refuses_stale_candidate_even_if_the_request_matches_it() {
+    for candidate in ["0.2.0-rc.2", "0.2.0", "bogus"] {
+        let temp = TempDir::new();
+        let target = package_path(&temp);
+        create_package(&target, "0.2.0", platform());
+        let stage = staged(&temp, &target, "same", candidate);
+        let request = request(&target, stage, "same", candidate);
+        assert!(!apply_staged(&request).success);
+        assert!(target.is_dir() && !request.backup.exists());
+    }
+}
+
+#[test]
+fn failed_state_replacement_preserves_database_and_wal() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let state = temp.join("data/state.db");
+    let backup = temp.join("updates/pre.db");
+    common::write_file(&state, b"old");
+    let request = request(&target, stage, "abc", "0.2.0").with_state(&state, &backup);
+    let wal = temp.join("data/state.db-wal");
+    let report = apply_staged_with(&request, |_| {
+        common::write_file(&state, b"new");
+        common::write_file(&wal, b"pending");
+        fs::create_dir(temp.join("data/state.db-shm")).unwrap();
+        Err(UpdateError::Request("failed launch".into()))
+    });
+    assert!(!report.success && !report.rolled_back);
+    assert!(fs::read(state).unwrap() == b"new");
+    assert!(fs::read(wal).unwrap() == b"pending");
+    assert!(fs::read(backup).unwrap() == b"old");
+}
+
+#[test]
+fn losing_the_state_backup_cannot_report_a_complete_rollback() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let state = temp.join("data/state.db");
+    let backup = temp.join("updates/pre.db");
+    common::write_file(&state, b"old");
+    let request = request(&target, stage, "abc", "0.2.0").with_state(&state, &backup);
+    let report = apply_staged_with(&request, |_| {
+        fs::remove_file(&backup).unwrap();
+        Err(UpdateError::Request("lost backup".into()))
+    });
+    assert!(!report.success && !report.rolled_back);
+}
+
+#[test]
+fn corrupted_snapshot_never_replaces_live_data_or_wal() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let state = temp.join("data/state.db");
+    let wal = temp.join("data/state.db-wal");
+    let backup = temp.join("updates/pre.db");
+    common::write_file(&state, b"old");
+    let req = request(&target, stage, "abc", "0.2.0").with_state(&state, &backup);
+    let report = apply_staged_with(&req, |_| {
+        common::write_file(&state, b"new");
+        common::write_file(&wal, b"pending");
+        common::write_file(&backup, b"bad");
+        Err(UpdateError::Request("failed launch".into()))
+    });
+    assert!(!report.success && !report.rolled_back);
+    assert!(report.message.contains("verification failed"));
+    assert_eq!(
+        superlink_update::read_package(&target).unwrap().version,
+        "0.2.0"
+    );
+    assert_eq!(
+        superlink_update::read_package(&req.backup).unwrap().version,
+        "0.1.0"
+    );
+    assert_eq!(fs::read(state).unwrap(), b"new");
+    assert_eq!(fs::read(wal).unwrap(), b"pending");
+}
+
+#[test]
+fn recovery_requires_unambiguous_paths_and_matching_versions() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let mut req = request(&target, stage, "abc", "0.2.0");
+    let failed = temp.join(".superlink-stage-abc.failed");
+    fs::create_dir(&failed).unwrap();
+    assert!(validate_request(&req).is_err());
+    fs::rename(&target, &req.backup).unwrap();
+    assert!(superlink_update::recover_interrupted(&req).is_err());
+    fs::remove_dir(failed).unwrap();
+    req.version = "0.2.1".into();
+    assert!(superlink_update::recover_interrupted(&req).is_err());
+    assert!(!target.exists() && req.backup.is_dir());
+    req.version = "0.2.0".into();
+    let result = superlink_update::recover_interrupted(&req)
+        .unwrap()
+        .unwrap();
+    assert!(!result.success && result.rolled_back);
+    assert_eq!(
+        superlink_update::read_package(&target).unwrap().version,
+        "0.1.0"
+    );
+    assert!(
+        superlink_update::recover_interrupted(&req)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn rollback_refuses_to_replace_a_busy_workspace() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let state = temp.join("data/state.db");
+    let backup = temp.join("updates/pre.db");
+    common::write_file(&state, b"old");
+    let req = request(&target, stage, "abc", "0.2.0").with_state(&state, &backup);
+    let report = superlink_update::apply_staged_guarded(
+        &req,
+        |_| {
+            common::write_file(&state, b"active");
+            Err(UpdateError::Request("failed launch".into()))
+        },
+        || Err::<(), _>(UpdateError::Request("busy".into())),
+    );
+    assert!(!report.success && !report.rolled_back);
+    assert_eq!(fs::read(state).unwrap(), b"active");
+    assert_eq!(fs::read(backup).unwrap(), b"old");
+    assert!(target.exists() && req.backup.exists());
+}

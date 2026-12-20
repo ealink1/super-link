@@ -67,7 +67,7 @@ impl Dameng {
         };
         let values = args.iter().map(bind).collect::<Result<Vec<_>, _>>()?;
         let refs: Vec<_> = values.iter().map(|v| v.as_ref()).collect();
-        if !crate::oracle::is_query(text) {
+        if !crate::sql::is_query(text) {
             return Ok(ResultSet {
                 rows_affected: self
                     .connection

@@ -357,7 +357,7 @@ impl SuperLinkApp {
                 gpui::transparent_black()
             })
             .cursor_pointer()
-            .hover(move |style| style.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)))
+            .hover(move |style| style.bg(theme.accent_soft))
             .child(
                 div()
                     .w(px(NAME_WIDTH))

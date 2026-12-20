@@ -45,7 +45,6 @@ pub trait Session: Send {
 enum SessionCommand {
     Write(Vec<u8>),
     Resize { cols: u16, rows: u16 },
-    Close,
 }
 
 /// Bounded output queue that never blocks after the producer is gone.
@@ -65,35 +64,43 @@ impl OutputQueue {
     }
 
     pub(crate) fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
-        if buffer.is_empty() {
-            return Ok(0);
-        }
+        let mut written = 0;
+        // Block only for the first byte. Pack already queued fragments into
+        // this read so small SSH packets do not each cost a GPUI event.
+        let mut fragments = 0;
         loop {
-            if self.offset < self.chunk.len() {
-                let available = &self.chunk[self.offset..];
-                let take = available.len().min(buffer.len());
-                buffer[..take].copy_from_slice(&available[..take]);
-                self.offset += take;
-                if self.offset == self.chunk.len() {
-                    self.chunk.clear();
-                    self.offset = 0;
-                }
-                return Ok(take);
+            if written == buffer.len() || fragments == SESSION_QUEUE {
+                break;
             }
-            let Some(receiver) = self.receiver.as_mut() else {
-                return Ok(0);
-            };
-            match receiver.blocking_recv() {
-                Some(chunk) => {
-                    self.chunk = chunk;
-                    self.offset = 0;
-                }
-                None => {
-                    self.receiver = None;
-                    return Ok(0);
-                }
+            if self.offset == self.chunk.len() {
+                let Some(receiver) = self.receiver.as_mut() else {
+                    break;
+                };
+                let chunk = if written == 0 {
+                    receiver.blocking_recv()
+                } else {
+                    receiver.try_recv().ok()
+                };
+                let Some(chunk) = chunk else {
+                    if written == 0 {
+                        self.receiver = None;
+                    }
+                    break;
+                };
+                self.chunk = chunk;
+                self.offset = 0;
             }
+            if self.chunk.is_empty() {
+                continue;
+            }
+            fragments += 1;
+            let available = &self.chunk[self.offset..];
+            let take = available.len().min(buffer.len() - written);
+            buffer[written..written + take].copy_from_slice(&available[..take]);
+            written += take;
+            self.offset += take;
         }
+        Ok(written)
     }
 
     /// Drops the queue so a blocked reader wakes up with EOF.
@@ -107,6 +114,7 @@ impl OutputQueue {
 /// A PTY channel over a verified SSH transport.
 pub struct ShellSession {
     commands: Option<mpsc::Sender<SessionCommand>>,
+    stop: CancelToken,
     output: OutputQueue,
     state: SessionState,
     geometry: TerminalGeometry,
@@ -125,6 +133,7 @@ impl ShellSession {
         let (commands, command_rx) = mpsc::channel(SESSION_QUEUE);
         let (output_tx, output_rx) = mpsc::channel(SESSION_QUEUE);
         let (setup_tx, setup_rx) = oneshot::channel();
+        let stop = CancelToken::new();
         tokio::spawn(run_shell(
             Arc::clone(&handle),
             geometry,
@@ -132,10 +141,12 @@ impl ShellSession {
             output_tx,
             setup_tx,
             cancel.clone(),
+            stop.clone(),
         ));
         match setup_rx.await {
             Ok(Ok(())) => Ok(Self {
                 commands: Some(commands),
+                stop,
                 output: OutputQueue::new(output_rx),
                 state: SessionState::Open,
                 geometry,
@@ -152,9 +163,14 @@ impl ShellSession {
         let commands = self.commands.clone()?;
         let write = commands.clone();
         let resize = commands.clone();
-        let close = commands.clone();
+        let close = self.stop.clone();
+        let write_stop = self.stop.clone();
+        let resize_stop = self.stop.clone();
         Some(SessionHandle::new(
             move |data| {
+                if write_stop.is_cancelled() {
+                    return Err(closed_error());
+                }
                 if data.is_empty() {
                     return Ok(());
                 }
@@ -163,6 +179,9 @@ impl ShellSession {
                     .map_err(|_| TerminalError::Channel("终端已关闭".into()))
             },
             move |cols, rows| {
+                if resize_stop.is_cancelled() {
+                    return Err(closed_error());
+                }
                 let geometry = TerminalGeometry::new(cols, rows);
                 resize
                     .blocking_send(SessionCommand::Resize {
@@ -172,7 +191,7 @@ impl ShellSession {
                     .map_err(|_| TerminalError::Channel("终端已关闭".into()))
             },
             move || {
-                let _ = close.blocking_send(SessionCommand::Close);
+                close.cancel();
                 Ok(())
             },
         ))
@@ -184,7 +203,7 @@ impl ShellSession {
 
     /// Whether reads and writes are still forwarded.
     pub fn is_open(&self) -> bool {
-        self.state == SessionState::Open
+        self.state == SessionState::Open && !self.stop.is_cancelled()
     }
 }
 
@@ -194,7 +213,7 @@ impl Session for ShellSession {
     }
 
     fn write(&mut self, data: &[u8]) -> Result<()> {
-        if self.state == SessionState::Closed {
+        if !self.is_open() {
             return Err(closed_error());
         }
         if data.is_empty() {
@@ -213,7 +232,7 @@ impl Session for ShellSession {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
-        if self.state == SessionState::Closed {
+        if !self.is_open() {
             return Err(closed_error());
         }
         let geometry = TerminalGeometry::new(cols, rows);
@@ -238,15 +257,18 @@ impl Session for ShellSession {
             return Ok(());
         }
         self.state = SessionState::Closed;
-        if let Some(commands) = self.commands.take() {
-            let _ = commands.try_send(SessionCommand::Close);
-        }
+        self.stop.cancel();
+        self.commands = None;
         self.output.close();
         Ok(())
     }
 
     fn state(&self) -> SessionState {
-        self.state
+        if self.is_open() {
+            SessionState::Open
+        } else {
+            SessionState::Closed
+        }
     }
 }
 
@@ -268,11 +290,13 @@ async fn run_shell(
     output: mpsc::Sender<Vec<u8>>,
     setup: oneshot::Sender<Result<()>>,
     cancel: CancelToken,
+    stop: CancelToken,
 ) {
     let channel = match tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(TerminalError::Cancelled),
-        result = handle.channel_open_session() => result.map_err(TerminalError::channel),
+        result = tokio::time::timeout(SHELL_REQUEST_TIMEOUT, handle.channel_open_session()) =>
+            result.map_err(|_| TerminalError::Timeout).and_then(|channel| channel.map_err(TerminalError::channel)),
     } {
         Ok(channel) => channel,
         Err(error) => {
@@ -292,19 +316,91 @@ async fn run_shell(
         let _ = writer.close().await;
         return;
     }
-    for chunk in buffered {
-        if output.send(chunk).await.is_err() {
-            let _ = writer.close().await;
-            return;
+    // The read and write futures progress independently. Neither a saturated
+    // UI nor a peer with a zero receive window can prevent cancellation.
+    let receive = receive_output(reader, buffered, &output);
+    let send = async {
+        while let Some(command) = commands.recv().await {
+            let result = match command {
+                SessionCommand::Write(bytes) => writer.data_bytes(bytes).await,
+                SessionCommand::Resize { cols, rows } => {
+                    writer.window_change(cols.into(), rows.into(), 0, 0).await
+                }
+            };
+            if result.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        _ = stop.cancelled() => {},
+        _ = receive => {},
+        _ = send => {},
+    }
+    drop(commands);
+    drop(output);
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        let _ = writer.eof().await;
+        let _ = writer.close().await;
+    })
+    .await;
+}
+
+/// A burst of small packets can exhaust both the UI queue and russh's
+/// per-channel queue, stalling unrelated writes on the shared SSH transport.
+/// Coalesce only under backpressure. At the byte limit, wait without losing data.
+async fn receive_output(
+    mut reader: ChannelReadHalf,
+    buffered: Vec<u8>,
+    output: &mpsc::Sender<Vec<u8>>,
+) {
+    const BURST_BYTES: usize = 256 * 1024;
+    let mut pending = buffered;
+    loop {
+        let message = tokio::select! {
+            biased;
+            slot = output.reserve(), if !pending.is_empty() => {
+                let Ok(slot) = slot else {return};
+                slot.send(std::mem::take(&mut pending));
+                continue;
+            }
+            message = reader.wait(), if pending.len() < BURST_BYTES => message,
+        };
+        match message {
+            Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
+                if data.is_empty() {
+                    continue;
+                }
+                if pending.is_empty() {
+                    match output.try_send(data.to_vec()) {
+                        Ok(()) => continue,
+                        Err(mpsc::error::TrySendError::Full(chunk)) => pending = chunk,
+                        Err(mpsc::error::TrySendError::Closed(_)) => return,
+                    }
+                } else if data.len() <= BURST_BYTES - pending.len() {
+                    pending.extend_from_slice(&data);
+                } else {
+                    if output.send(std::mem::take(&mut pending)).await.is_err() {
+                        return;
+                    }
+                    pending = data.to_vec();
+                }
+            }
+            Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {
+                if !pending.is_empty() {
+                    let _ = output.send(pending).await;
+                }
+                return;
+            }
+            _ => {}
         }
     }
-    pump(reader, writer, &mut commands, output).await;
 }
 
 async fn negotiate_shell(
     writer: &ChannelWriteHalf<Msg>,
     reader: &mut ChannelReadHalf,
-    buffered: &mut Vec<Vec<u8>>,
+    buffered: &mut Vec<u8>,
     geometry: TerminalGeometry,
     cancel: &CancelToken,
 ) -> Result<()> {
@@ -345,7 +441,7 @@ async fn await_request(
 /// Waits for the reply to a request with a reply flag, keeping early output.
 async fn await_reply(
     reader: &mut ChannelReadHalf,
-    buffered: &mut Vec<Vec<u8>>,
+    buffered: &mut Vec<u8>,
     cancel: &CancelToken,
     rejection: &'static str,
 ) -> Result<()> {
@@ -365,57 +461,15 @@ async fn await_reply(
                 return Err(TerminalError::Channel(rejection.to_owned()));
             }
             Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                let total: usize = buffered.iter().map(Vec::len).sum();
-                if total + data.len() > MAX_SETUP_OUTPUT {
+                if data.len() > MAX_SETUP_OUTPUT - buffered.len() {
                     return Err(TerminalError::Channel("终端启动输出超过预算".into()));
                 }
-                buffered.push(data.to_vec());
+                buffered.extend_from_slice(&data);
             }
             Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
                 return Err(TerminalError::Channel("远程终端在启动时关闭".into()));
             }
             _ => {}
-        }
-    }
-}
-
-/// Owns both channel halves so reads and writes never borrow each other.
-async fn pump(
-    mut reader: ChannelReadHalf,
-    writer: ChannelWriteHalf<Msg>,
-    commands: &mut mpsc::Receiver<SessionCommand>,
-    output: mpsc::Sender<Vec<u8>>,
-) {
-    loop {
-        tokio::select! {
-            biased;
-            message = reader.wait() => match message {
-                Some(ChannelMsg::Data { data })
-                | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    if output.send(data.to_vec()).await.is_err() {
-                        let _ = writer.close().await;
-                        break;
-                    }
-                }
-                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
-                _ => {}
-            },
-            command = commands.recv() => match command {
-                Some(SessionCommand::Write(bytes)) => {
-                    if writer.data_bytes(bytes).await.is_err() {
-                        let _ = writer.close().await;
-                        break;
-                    }
-                }
-                Some(SessionCommand::Resize { cols, rows }) => {
-                    let _ = writer.window_change(cols as u32, rows as u32, 0, 0).await;
-                }
-                Some(SessionCommand::Close) | None => {
-                    let _ = writer.eof().await;
-                    let _ = writer.close().await;
-                    break;
-                }
-            },
         }
     }
 }
@@ -433,12 +487,46 @@ mod tests {
         let (output_tx, output_rx) = mpsc::channel(SESSION_QUEUE);
         let session = ShellSession {
             commands: Some(command_tx),
+            stop: CancelToken::new(),
             output: OutputQueue::new(output_rx),
             state: SessionState::Open,
             geometry: TerminalGeometry::default(),
             _client: None,
         };
         (session, command_rx, output_tx)
+    }
+
+    #[test]
+    fn close_bypasses_saturated_input() {
+        let (session, _commands, _output) = detached();
+        let handle = session.handle().unwrap();
+        for _ in 0..SESSION_QUEUE {
+            handle.write(b"x").unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(handle.close());
+        });
+        rx.recv_timeout(Duration::from_millis(500))
+            .expect("close waited for writer")
+            .unwrap();
+    }
+
+    #[test]
+    fn drains_ready_fragments_without_waiting_for_more() {
+        let (mut session, _commands, output) = detached();
+        for byte in 0..64 {
+            output.blocking_send(vec![byte]).unwrap();
+        }
+        let mut buf = [0; 128];
+        let mut offset = 0;
+        let mut reads = 0;
+        while offset < 64 {
+            offset += session.read(&mut buf[offset..]).unwrap();
+            reads += 1;
+        }
+        assert_eq!(&buf[..64], (0..64).collect::<Vec<_>>());
+        assert_eq!(reads, 1);
     }
 
     #[test]

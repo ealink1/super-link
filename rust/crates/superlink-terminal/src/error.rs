@@ -62,3 +62,57 @@ impl TerminalError {
         Self::Sftp(error.to_string())
     }
 }
+
+impl TerminalError {
+    /// Only an interrupted transport is eligible for the UI's bounded retry
+    /// loop. A local key-file error, rejection or trust decision needs the user.
+    pub fn is_transport_interruption(&self) -> bool {
+        use io::ErrorKind::*;
+        use russh::Error as Ssh;
+        match self {
+            Self::Connect(_)
+            | Self::Timeout
+            | Self::Russh(
+                Ssh::HUP
+                | Ssh::Disconnect
+                | Ssh::ConnectionTimeout
+                | Ssh::KeepaliveTimeout
+                | Ssh::InactivityTimeout,
+            ) => true,
+            Self::Russh(Ssh::IO(error)) => matches!(
+                error.kind(),
+                UnexpectedEof
+                    | TimedOut
+                    | ConnectionReset
+                    | ConnectionAborted
+                    | ConnectionRefused
+                    | NotConnected
+                    | NetworkUnreachable
+                    | HostUnreachable
+                    | BrokenPipe
+            ),
+            _ => false,
+        }
+    }
+}
+
+#[test]
+fn reconnect_recognizes_transport_loss_but_not_local_errors() {
+    use io::ErrorKind;
+    for kind in [
+        ErrorKind::ConnectionReset,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::TimedOut,
+    ] {
+        assert!(TerminalError::Russh(russh::Error::IO(kind.into())).is_transport_interruption());
+        assert!(!TerminalError::Io(kind.into()).is_transport_interruption());
+    }
+    assert!(TerminalError::Russh(russh::Error::HUP).is_transport_interruption());
+    assert!(!TerminalError::Channel("refused".into()).is_transport_interruption());
+    assert!(
+        !TerminalError::HostKeyUnknown {
+            fingerprint: String::new()
+        }
+        .is_transport_interruption()
+    );
+}

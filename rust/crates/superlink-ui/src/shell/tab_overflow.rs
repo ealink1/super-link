@@ -5,6 +5,7 @@ impl SuperLinkApp {
         let theme = self.theme;
         div()
             .id("sql-tab-overflow")
+            .tooltip(theme.hint("查看全部标签"))
             .w(px(24.))
             .h_full()
             .flex_shrink_0()

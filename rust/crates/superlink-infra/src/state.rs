@@ -35,10 +35,15 @@ pub type StoreResult<T> = Result<T, StoreError>;
 /// A previous Rust snapshot must not hide later edits made in the original app.
 pub fn workspace_path(root: &Path) -> PathBuf {
     let shared = root.join("state.sqlite");
-    if shared.is_file() {
+    let current = root.join("state.db");
+    // An interrupted legacy startup can leave an empty placeholder.
+    if shared.is_file()
+        && !(shared.metadata().is_ok_and(|m| m.len() == 0)
+            && current.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    {
         shared
     } else {
-        root.join("state.db")
+        current
     }
 }
 
@@ -68,11 +73,30 @@ impl Store {
         harden_file(path)?;
 
         let connection = Connection::open(path)?;
-        connection.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;",
-        )?;
-        migrate(&connection)?;
-        ensure_optional_tables(&connection)?;
+        connection.execute_batch("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(StoreError::NewerSchema(version));
+        }
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        let transaction = connection.unchecked_transaction()?;
+        migrate(&transaction)?;
+        ensure_optional_tables(&transaction)?;
+        // Reject partial schemas before the UI can mistake failed reads for
+        // an empty workspace and overwrite existing settings or drafts.
+        for query in [
+            "SELECT id,name,metadata,secret_ref,revision FROM profiles",
+            "SELECT id,profile_id,metadata FROM drafts",
+            "SELECT id,profile_id,text,success,rows_count,duration_ns,created_at FROM history",
+            "SELECT key,value FROM settings",
+            "SELECT id,profile_id,title,scope,schema_name,text,revision,updated_at FROM saved_queries",
+            "SELECT id,secret_ref,revision FROM notebook",
+            "SELECT id,payload FROM note_bodies",
+            "SELECT id,metadata,secret_ref,revision FROM shell_hosts",
+        ] {
+            transaction.prepare(query)?;
+        }
+        transaction.commit()?;
         Ok(Self {
             path: path.to_path_buf(),
             db: Arc::new(Mutex::new(connection)),
@@ -198,8 +222,17 @@ impl Store {
     }
 
     pub fn drafts(&self) -> StoreResult<Vec<Draft>> {
+        self.read_drafts("SELECT metadata FROM drafts ORDER BY rowid")
+    }
+
+    /// Closed legacy tabs stay on disk. Older drafts lack the closed flag.
+    pub fn open_drafts(&self) -> StoreResult<Vec<Draft>> {
+        self.read_drafts("SELECT metadata FROM drafts WHERE json_extract(metadata,'$.closed') IS NOT 1 ORDER BY rowid")
+    }
+
+    fn read_drafts(&self, sql: &str) -> StoreResult<Vec<Draft>> {
         let db = self.lock();
-        let mut statement = db.prepare("SELECT metadata FROM drafts ORDER BY rowid")?;
+        let mut statement = db.prepare(sql)?;
         let rows = statement.query_map([], |row| {
             let raw: String = row.get(0)?;
             Ok(raw)
@@ -260,7 +293,7 @@ impl Store {
             "SELECT id,profile_id,text,success,rows_count,duration_ns,created_at
              FROM history WHERE profile_id=? ORDER BY id DESC LIMIT ?",
         )?;
-        let rows = statement.query_map(params![profile_id, limit as i64], |row| {
+        let rows = statement.query_map(params![profile_id, limit.min(10000) as i64], |row| {
             Ok(History {
                 id: row.get(0)?,
                 profile_id: row.get(1)?,
@@ -442,8 +475,7 @@ impl Store {
         Ok(())
     }
 
-    /// The notebook is one encrypted snapshot; only its reference and revision
-    /// live in the metadata database.
+    /// Publish the encrypted index and any batch of independently sealed bodies atomically.
     pub fn notebook_ref(&self) -> StoreResult<Option<(String, i64)>> {
         let db = self.lock();
         db.query_row(
@@ -458,7 +490,30 @@ impl Store {
     /// Publishes a new snapshot reference only when the caller saw the latest
     /// revision, so two windows cannot silently drop notes.
     pub fn save_notebook_ref(&self, secret_ref: &str, expected_revision: i64) -> StoreResult<i64> {
+        self.publish_notes(secret_ref, expected_revision, None, &[])
+    }
+
+    pub fn note_ciphertext(&self, id: &str) -> StoreResult<Option<Vec<u8>>> {
         let db = self.lock();
+        let mut read =
+            db.prepare_cached("SELECT payload FROM note_bodies WHERE id=? AND length(payload)<=?")?;
+        Ok(read
+            .query_row(
+                params![id, (superlink_domain::note::MAX_NOTE_BODY + 64) as i64],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn publish_notes(
+        &self,
+        secret_ref: &str,
+        expected_revision: i64,
+        batch: Option<&crate::secrets::NoteBatch>,
+        discard: &[&str],
+    ) -> StoreResult<i64> {
+        let mut conn = self.lock();
+        let db = conn.transaction()?;
         let changed = if expected_revision == 0 {
             db.execute(
                 "INSERT INTO notebook(id,secret_ref,revision) VALUES(1,?,1)
@@ -474,6 +529,19 @@ impl Store {
         if changed != 1 {
             return Err(StoreError::Domain(DomainError::Conflict));
         }
+        if let Some(batch) = batch {
+            let mut insert = db.prepare("INSERT INTO note_bodies(id,payload) VALUES(?,?)")?;
+            for (id, data) in &batch.entries {
+                insert.execute(params![id, data])?;
+            }
+        }
+        if !discard.is_empty() {
+            let mut delete = db.prepare("DELETE FROM note_bodies WHERE id=?")?;
+            for id in discard {
+                delete.execute([id])?;
+            }
+        }
+        db.commit()?;
         Ok(expected_revision + 1)
     }
 
@@ -489,7 +557,8 @@ impl Store {
 
     pub fn settings_snapshot(&self) -> StoreResult<std::collections::HashMap<String, Value>> {
         let db = self.lock();
-        let mut statement = db.prepare("SELECT key,value FROM settings LIMIT 4096")?;
+        let mut statement =
+            db.prepare("SELECT key,value FROM settings ORDER BY rowid DESC LIMIT 65536")?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -550,50 +619,40 @@ fn migrate(connection: &Connection) -> StoreResult<()> {
     if version == SCHEMA_VERSION {
         return Ok(());
     }
-    connection.execute_batch("BEGIN")?;
-    let result = (|| -> StoreResult<()> {
-        if version == 0 {
-            connection.execute_batch(
+    if version == 0 {
+        connection.execute_batch(
                 "CREATE TABLE profiles(id TEXT PRIMARY KEY, name TEXT NOT NULL, metadata TEXT NOT NULL, secret_ref TEXT NOT NULL, revision INTEGER NOT NULL);
                  CREATE TABLE drafts(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, metadata TEXT NOT NULL);
                  CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, text TEXT NOT NULL, success INTEGER NOT NULL, rows_count INTEGER NOT NULL, duration_ns INTEGER NOT NULL, created_at INTEGER NOT NULL);
                  CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
                  PRAGMA user_version=1;",
             )?;
-        }
-        connection.execute_batch(
+    }
+    connection.execute_batch(
             "CREATE TABLE saved_queries(id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, title TEXT NOT NULL, scope TEXT NOT NULL, schema_name TEXT NOT NULL, text TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL);
              PRAGMA user_version=2;",
         )?;
-        Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            connection.execute_batch("COMMIT")?;
-            Ok(())
-        }
-        Err(err) => {
-            let _ = connection.execute_batch("ROLLBACK");
-            Err(err)
-        }
-    }
+    Ok(())
 }
 
 /// Tables the Go build creates on first use. Keeping them idempotent lets both
 /// implementations share one workspace without a migration bump.
 fn ensure_optional_tables(connection: &Connection) -> StoreResult<()> {
     connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS notebook(id INTEGER PRIMARY KEY CHECK(id=1), secret_ref TEXT NOT NULL, revision INTEGER NOT NULL);
+        "CREATE INDEX IF NOT EXISTS history_profile_recent ON history(profile_id,id DESC);
+         CREATE TABLE IF NOT EXISTS note_bodies(id TEXT PRIMARY KEY, payload BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS notebook(id INTEGER PRIMARY KEY CHECK(id=1), secret_ref TEXT NOT NULL, revision INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS shell_hosts(id TEXT PRIMARY KEY, metadata TEXT NOT NULL, secret_ref TEXT NOT NULL, revision INTEGER NOT NULL);",
     )?;
     Ok(())
 }
 
 /// 复制顺序保证子表先有父行，外键开启时也能一次导入。
-const LEGACY_TABLES: [&str; 6] = [
+const LEGACY_TABLES: [&str; 7] = [
     "profiles",
     "shell_hosts",
     "notebook",
+    "note_bodies",
     "saved_queries",
     "drafts",
     "history",
@@ -617,22 +676,35 @@ fn table_columns(db: &Connection, schema: &str, table: &str) -> StoreResult<Vec<
 
 /// 逐表检查列是否一致后再复制，旧版本缺列时放弃而不是留下半份数据。
 fn copy_legacy(db: &Connection) -> StoreResult<bool> {
-    for table in LEGACY_TABLES {
-        let source = table_columns(db, "legacy", table)?;
-        let target = table_columns(db, "main", table)?;
-        if source.is_empty() || source != target {
+    let transaction = db.unchecked_transaction()?;
+    let version: i64 = transaction.query_row("PRAGMA legacy.user_version", [], |r| r.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(StoreError::NewerSchema(version));
+    }
+    let mut tables = Vec::new();
+    for table in LEGACY_TABLES.into_iter().chain(["settings"]) {
+        let source = table_columns(&transaction, "legacy", table)?;
+        if source.is_empty()
+            && (matches!(table, "shell_hosts" | "notebook" | "note_bodies")
+                || (table == "saved_queries" && version == 1))
+        {
+            continue;
+        }
+        if source.is_empty() || source != table_columns(&transaction, "main", table)? {
             return Ok(false);
         }
+        if table != "settings" {
+            tables.push(table);
+        }
     }
-    let transaction = db.unchecked_transaction()?;
-    for table in LEGACY_TABLES {
+    for table in tables {
         transaction.execute(
             &format!("INSERT INTO main.{table} SELECT * FROM legacy.{table}"),
             [],
         )?;
     }
     transaction.execute(
-        "INSERT OR REPLACE INTO settings SELECT * FROM legacy.settings",
+        "INSERT OR IGNORE INTO settings SELECT * FROM legacy.settings",
         [],
     )?;
     if let Some(appearance) = transaction
@@ -650,7 +722,7 @@ fn copy_legacy(db: &Connection) -> StoreResult<bool> {
             _ => "system",
         };
         transaction.execute(
-            "INSERT OR REPLACE INTO settings(key,value) VALUES('theme',?)",
+            "INSERT OR IGNORE INTO settings(key,value) VALUES('theme',?)",
             [serde_json::to_string(&Value::String(mode.to_string()))?],
         )?;
     }

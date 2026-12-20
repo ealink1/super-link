@@ -1,7 +1,26 @@
 use super::*;
 
+fn poll_active(foreground: bool, mode: Mode, paused: bool) -> bool {
+    foreground && mode == Mode::Monitor && !paused
+}
+
 impl TerminalPage {
+    pub(crate) fn set_foreground(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.foreground == visible {
+            return;
+        }
+        self.foreground = visible;
+        if self.session.is_some()
+            && poll_active(visible, self.auxiliary.mode, self.auxiliary.monitor.paused)
+        {
+            self.refresh_monitor(cx);
+        }
+    }
+
     pub(in crate::terminal_page) fn refresh_monitor(&mut self, cx: &mut Context<Self>) {
+        if !self.foreground {
+            return;
+        }
         if matches!(self.target, Some(Target::Remote { .. })) && self.transport.is_none() {
             self.auxiliary.message = "远程会话尚未连接，无法读取主机监控".into();
             cx.notify();
@@ -51,8 +70,11 @@ impl TerminalPage {
             let _ = this.update(cx, |this, cx| {
                 if this.generation == generation
                     && this.auxiliary.monitor_job == job
-                    && this.auxiliary.mode == Mode::Monitor
-                    && !this.auxiliary.monitor.paused
+                    && poll_active(
+                        this.foreground,
+                        this.auxiliary.mode,
+                        this.auxiliary.monitor.paused,
+                    )
                 {
                     this.refresh_monitor(cx);
                 }
@@ -61,4 +83,19 @@ impl TerminalPage {
         .detach();
         cx.notify();
     }
+}
+
+#[test]
+fn only_the_visible_unpaused_monitor_keeps_polling() {
+    for active in 0..8 {
+        assert_eq!(
+            (0..8)
+                .filter(|&tab| poll_active(tab == active, Mode::Monitor, false))
+                .count(),
+            1
+        );
+    }
+    assert!(!poll_active(true, Mode::Monitor, true));
+    assert!(!poll_active(true, Mode::Files, false));
+    assert!(!poll_active(false, Mode::Monitor, false));
 }

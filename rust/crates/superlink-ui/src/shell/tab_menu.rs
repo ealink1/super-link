@@ -115,10 +115,10 @@ impl SuperLinkApp {
                             .hover(move |style| style.bg(theme.accent_soft))
                     })
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if enabled {
-                            this.close_workspace_tabs(&anchor, scope, cx);
+                            this.close_workspace_tabs(&anchor, scope, window, cx);
                         }
                         this.sql_tab_menu = None;
                         cx.notify();
@@ -128,8 +128,75 @@ impl SuperLinkApp {
         Some(panel.into_any_element())
     }
 
-    fn close_workspace_tabs(&mut self, anchor: &TabId, scope: CloseScope, cx: &mut Context<Self>) {
+    fn close_workspace_tabs(
+        &mut self,
+        anchor: &TabId,
+        scope: CloseScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selected = targets(&self.workspace_tab_ids(cx), anchor, scope);
+        self.request_tab_close(selected, window, cx);
+    }
+
+    pub(super) fn request_tab_close(
+        &mut self,
+        selected: Vec<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut snapshots = Vec::new();
+        for tab in &selected {
+            if let TabId::Query(id) = tab {
+                match self.query_page.read(cx).close_snapshot(id, cx) {
+                    Ok(text) => snapshots.push((id.clone(), text)),
+                    Err(message) => {
+                        self.error = Some(message.into());
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
+        let count = snapshots.iter().filter(|(_, s)| !s.is_empty()).count();
+        if count == 0 {
+            self.finish_tab_close(selected, cx);
+            return;
+        }
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("关闭并删除 {count} 份查询草稿？"),
+            Some("已保存到查询库的内容不受影响。选择取消可返回编辑器继续保存。"),
+            &["取消", "删除草稿并关闭"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if snapshots.iter().all(|(id, text)| {
+                    this.query_page.read(cx).close_snapshot(id, cx).as_ref() == Ok(text)
+                }) {
+                    this.finish_tab_close(selected, cx);
+                } else {
+                    this.error = Some("查询已变化，请重新确认关闭".into());
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn finish_tab_close(&mut self, selected: Vec<TabId>, cx: &mut Context<Self>) {
+        if self
+            .workbench
+            .as_ref()
+            .is_some_and(|b| selected.contains(&TabId::Table(b.id.clone())))
+            && self.protect_cell(cx)
+        {
+            return;
+        }
         let blocked = self
             .workbench
             .iter()

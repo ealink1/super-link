@@ -9,13 +9,16 @@ impl SqlTextEditor {
         cx.notify();
     }
     pub(super) fn rebuild(&mut self) {
+        self.refresh_note_hits();
         self.source_revision = self.source_revision.wrapping_add(1);
         self.cached_starts = std::sync::Arc::new(line_starts(&self.content));
+        // Large logical lines are expensive to shape even in short documents.
+        self.simple_wrap = self.plain
+            && (self.content.len() > 256 << 10
+                || (self.content.len() > 8192 && self.content.lines().any(|s| s.len() > 8192)));
         self.cached_tokens = std::sync::Arc::new(if self.plain {
-            vec![superlink_sql::Token {
-                text: self.content.to_string(),
-                kind: superlink_sql::TokenKind::Plain,
-            }]
+            // Plain editors draw visible source slices directly.
+            Vec::new()
         } else {
             tokenize(&self.content)
         });
@@ -75,8 +78,8 @@ impl SqlTextEditor {
     /// 1-based 行列位置，编辑器底部状态行使用。
     pub fn caret_position(&self) -> (usize, usize) {
         let caret = self.cursor_offset();
-        let starts = line_starts(&self.content);
-        let line = line_of(&starts, caret);
+        let starts = self.cached_starts.as_ref();
+        let line = line_of(starts, caret);
         let start = starts.get(line).copied().unwrap_or(0);
         let column = self.content[start..caret].chars().count() + 1;
         (line + 1, column)

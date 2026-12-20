@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+async-channel = "2.5"
+regex = "1"
 superlink-domain = { path = "../superlink-domain" }
 superlink-app = { path = "../superlink-app" }
 superlink-drivers = { path = "../superlink-drivers" }
@@ -13,6 +15,8 @@ superlink-sql = { path = "../superlink-sql" }
 superlink-terminal = { path = "../superlink-terminal" }
 gpui.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+zeroize.workspace = true
 unicode-segmentation = "1"
 uuid.workspace = true
 chrono.workspace = true
@@ -20,3 +24,19 @@ vte = "0.13"
 
 unicode-width = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
+
+[features]
+shell-bench = []
+note-check = []
+
+[dev-dependencies]
+superlink-infra = { path = "../superlink-infra" }
+tempfile = "3"
+
+[[example]]
+name = "shell_render"
+required-features = ["shell-bench"]
+
+[[example]]
+name = "note_check"
+required-features = ["note-check"]

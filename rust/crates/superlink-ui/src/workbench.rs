@@ -4,6 +4,7 @@
 //! 结构条目映射成建表模型。
 
 mod column_widths;
+pub(crate) mod comparison;
 mod preview;
 pub(crate) use column_widths::{COLUMN_DRAG_MAX, COLUMN_WIDTH_MIN};
 pub use preview::json_preview;
@@ -176,6 +177,17 @@ pub struct Workbench {
     pub page: u32,
     pub page_size: u32,
     pub tools_open: bool,
+    pub er_center: Option<String>,
+    pub compare_open: bool,
+    pub(crate) full_preview: Option<crate::shell::full_sync::Preview>,
+    pub(crate) full_source: Option<String>,
+    pub(crate) sync_progress: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    pub compare_error: Option<String>,
+    pub(crate) comparison: Option<comparison::Comparison>,
+    pub(crate) compare_page: usize,
+    pub sync_source: Option<String>,
+    pub row_details: bool,
+    pub diff_index: Option<usize>,
     pub inspected: Option<(usize, usize)>,
     pub text_view: bool,
     pub column_page: usize,
@@ -220,6 +232,17 @@ impl Workbench {
             page: 1,
             page_size: PAGE_SIZE,
             tools_open: false,
+            er_center: None,
+            compare_open: false,
+            full_preview: None,
+            full_source: None,
+            sync_progress: None,
+            compare_error: None,
+            comparison: None,
+            compare_page: 0,
+            sync_source: None,
+            row_details: false,
+            diff_index: None,
             inspected: None,
             text_view: false,
             column_page: 0,
@@ -419,6 +442,9 @@ impl Workbench {
                 .and_then(|value| value.as_i64())
         });
         self.edits.clear();
+        self.comparison = None;
+        self.full_preview = None;
+        self.sync_source = None;
         self.selected.clear();
         self.cell = None;
         self.inspected = None;

@@ -1,7 +1,9 @@
 use super::*;
 use crate::workbench::WorkbenchTab;
 
-pub(super) const ROW_HEIGHT: f32 = 30.;
+pub(super) fn row_height() -> f32 {
+    crate::ui_typography::row_height(30.)
+}
 pub(super) const COLUMN_PAGE_SIZE: usize = 40;
 pub(super) const INDEX_COLUMN_WIDTH: f32 = 70.;
 
@@ -67,15 +69,15 @@ impl SuperLinkApp {
             }
             let cell_width = bench.column_width(column);
             let vertical = bench.vertical_scroll();
-            let top = px(row as f32 * ROW_HEIGHT);
+            let top = px(row as f32 * row_height());
             let viewport = vertical.bounds().size.height;
             let visible_top = -vertical.offset().y;
             if top < visible_top {
                 vertical.set_offset(point(vertical.offset().x, -top));
-            } else if top + px(ROW_HEIGHT) > visible_top + viewport {
+            } else if top + px(row_height()) > visible_top + viewport {
                 vertical.set_offset(point(
                     vertical.offset().x,
-                    -(top + px(ROW_HEIGHT) - viewport),
+                    -(top + px(row_height()) - viewport),
                 ));
             }
             let horizontal = bench.horizontal.clone();

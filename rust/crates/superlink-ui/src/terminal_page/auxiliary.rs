@@ -1,5 +1,5 @@
 mod file_actions;
-mod file_controls;
+pub(super) mod file_controls;
 mod file_menu;
 mod file_rows;
 mod file_transfers;
@@ -20,6 +20,17 @@ pub(super) enum Mode {
     Monitor,
     Settings,
 }
+// Only the owning tab can lend this channel to one job at a time. Dropping
+// a stale completion also releases the channel without I/O on the GPUI thread.
+struct Channel(Option<SftpClient>);
+impl Drop for Channel {
+    fn drop(&mut self) {
+        if let Some(client) = self.0.take() {
+            client.close_background();
+        }
+    }
+}
+
 pub(super) struct Auxiliary {
     pub(in crate::terminal_page) monitor: monitor::State,
     pub mode: Mode,
@@ -42,16 +53,24 @@ pub(super) struct Auxiliary {
     edit: Option<file_actions::Edit>,
     page: usize,
     filter: Entity<SqlEditor>,
+    visible: Vec<usize>,
     filter_text: String,
     show_hidden: bool,
     loaded_path: String,
     file_job: u64,
+    channel: Option<Channel>,
+    channel_expiry: Option<gpui::Task<()>>,
     pub(in crate::terminal_page) monitor_sampling: bool,
-    monitor_job: u64,
+    pub(in crate::terminal_page) monitor_job: u64,
 }
 impl Auxiliary {
     pub(in crate::terminal_page) fn reset_files(&mut self, cx: &mut Context<TerminalPage>) {
+        self.channel_expiry = None;
+        self.channel = None;
+        self.file_job += 1;
+        self.busy = false;
         self.files.clear();
+        self.visible.clear();
         self.selected = None;
         self.file_menu = None;
         self.loaded_path.clear();
@@ -79,6 +98,7 @@ impl Auxiliary {
                 move |text, app| {
                     let _ = weak.update(app, |page, cx| {
                         page.auxiliary.filter_text = text.to_string();
+                        page.auxiliary.refilter();
                         page.auxiliary.page = 0;
                         page.auxiliary.selected = None;
                         page.auxiliary.file_menu = None;
@@ -91,9 +111,12 @@ impl Auxiliary {
         Self {
             filter,
             filter_text: String::new(),
+            visible: Vec::new(),
             show_hidden: true,
             loaded_path: String::new(),
             file_job: 0,
+            channel: None,
+            channel_expiry: None,
             monitor_sampling: false,
             monitor_job: 0,
             monitor: monitor::State::new(cx),

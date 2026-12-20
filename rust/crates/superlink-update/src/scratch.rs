@@ -35,6 +35,11 @@ impl Scratch {
         )))
     }
 
+    /// Transfer ownership to the operator when automatic recovery fails.
+    pub(crate) fn keep(mut self) -> PathBuf {
+        std::mem::take(&mut self.path)
+    }
+
     /// Directory created for this scratch space.
     pub(crate) fn path(&self) -> &Path {
         &self.path
@@ -43,7 +48,9 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        if !self.path.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 

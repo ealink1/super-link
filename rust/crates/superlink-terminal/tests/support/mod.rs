@@ -140,6 +140,10 @@ impl server::Handler for FixtureHandler {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        // The echo handler consumes data directly. russh also forwards every
+        // packet to Channel, whose unread queue would stall the server at 100.
+        // Only SFTP needs to retain that receiver for into_stream().
+        self.channels.remove(&channel);
         let _ = session.channel_success(channel);
         Ok(())
     }
@@ -245,7 +249,9 @@ impl SftpFixture {
 
     fn local(&self, path: &str) -> Result<PathBuf, StatusCode> {
         let trimmed = path.trim_start_matches('/');
-        if trimmed.split('/').any(|part| part == "..") {
+        if (cfg!(windows) && trimmed.contains(['\\', ':']))
+            || trimmed.split('/').any(|part| part == "..")
+        {
             return Err(StatusCode::PermissionDenied);
         }
         Ok(if trimmed.is_empty() {
@@ -369,12 +375,20 @@ impl SftpHandlerTrait for SftpFixture {
         attrs: FileAttributes,
     ) -> Result<Status, StatusCode> {
         let path = self.local(&path)?;
-        if let Some(mode) = attrs.permissions {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
-                .map_err(io_status)?;
+        #[cfg(not(unix))]
+        {
+            let _ = (attrs, path, id);
+            Err(StatusCode::OpUnsupported)
         }
-        Ok(ok(id))
+        #[cfg(unix)]
+        {
+            if let Some(mode) = attrs.permissions {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
+                    .map_err(io_status)?;
+            }
+            Ok(ok(id))
+        }
     }
 
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, StatusCode> {
@@ -443,6 +457,7 @@ impl SftpHandlerTrait for SftpFixture {
                     .strip_prefix(std::fs::canonicalize(&self.root).map_err(io_status)?)
                     .map_err(|_| StatusCode::PermissionDenied)?
                     .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
             ))],
         })
     }
@@ -467,10 +482,22 @@ fn io_status(error: std::io::Error) -> StatusCode {
 }
 
 fn attributes(metadata: &std::fs::Metadata) -> FileAttributes {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let mut attrs = FileAttributes::empty();
     attrs.size = Some(metadata.len());
-    attrs.permissions = Some(metadata.mode());
+    #[cfg(unix)]
+    {
+        attrs.permissions = Some(metadata.mode());
+    }
+    #[cfg(not(unix))]
+    {
+        attrs.permissions = Some(if metadata.is_dir() {
+            0o040755
+        } else {
+            0o100644
+        });
+    }
     attrs.mtime = metadata
         .modified()
         .ok()

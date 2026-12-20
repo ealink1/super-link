@@ -166,11 +166,14 @@ impl TerminalPage {
                     },
                     cx,
                 ))
+                .child(self.aux_button("terminal-find", "查找输出", Self::open_find, cx))
                 .child(self.aux_button(
                     "terminal-clear",
                     "清空终端",
                     |this, cx| {
                         this.screen = Screen::new(this.screen.cols(), this.screen.rows());
+                        this.selection = None;
+                        this.selecting_text = false;
                         this.scroll_offset = 0;
                         cx.notify();
                     },
@@ -180,16 +183,14 @@ impl TerminalPage {
                     "terminal-copy-screen",
                     "复制屏幕",
                     |this, cx| {
-                        let text = (0..this.screen.rows())
-                            .map(|i| {
+                        let text = this.screen.selected_text(
+                            (this.screen.absolute_row(0, this.scroll_offset), 0),
+                            (
                                 this.screen
-                                    .visible_row(i, this.scroll_offset)
-                                    .0
-                                    .trim_end()
-                                    .to_string()
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
+                                    .absolute_row(this.screen.rows() - 1, this.scroll_offset),
+                                usize::MAX,
+                            ),
+                        );
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
                     },
                     cx,
@@ -236,11 +237,22 @@ impl TerminalPage {
         self.auxiliary.cancel = CancelToken::new();
         let cancel = self.auxiliary.cancel.clone();
         let generation = self.generation;
+        self.auxiliary.channel_expiry = None;
+        let cached = self.auxiliary.channel.take();
         let task = cx.background_executor().spawn(async move {
-            let sftp = client.open_sftp()?;
-            let result = operation(&sftp, &cancel);
-            let _ = sftp.close();
-            result
+            let channel = match cached {
+                Some(channel) => channel,
+                None => Channel(Some(SftpClient::open_cancellable(&client, &cancel)?)),
+            };
+            if cancel.is_cancelled() {
+                return Err(TerminalError::Cancelled);
+            }
+            let mut result = operation(channel.0.as_ref().expect("live SFTP channel"), &cancel)?;
+            if let FileResult::List(_, files) = &mut result {
+                // Fold each filename once, outside the GPUI update.
+                files.sort_by_cached_key(|f| (!f.directory, f.name.to_lowercase(), f.name.clone()));
+            }
+            Ok((result, channel))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -249,19 +261,30 @@ impl TerminalPage {
                     return;
                 }
                 this.auxiliary.busy = false;
+                let result = result.map(|(result, channel)| {
+                    if !this.auxiliary.cancel.is_cancelled() {
+                        this.auxiliary.channel = Some(channel);
+                        this.auxiliary.channel_expiry = Some(cx.spawn(async move |page, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_secs(30))
+                                .await;
+                            let _ = page.update(cx, |page, _| {
+                                if page.generation == generation && page.auxiliary.file_job == job {
+                                    page.auxiliary.channel = None;
+                                }
+                            });
+                        }));
+                    }
+                    result
+                });
                 match result {
-                    Ok(FileResult::List(path, mut files)) => {
-                        files.sort_by(|a, b| {
-                            b.directory
-                                .cmp(&a.directory)
-                                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                                .then_with(|| a.name.cmp(&b.name))
-                        });
+                    Ok(FileResult::List(path, files)) => {
                         this.auxiliary
                             .path
                             .update(cx, |e, cx| e.set_text(path.clone(), cx));
                         this.auxiliary.loaded_path = path;
                         this.auxiliary.files = files;
+                        this.auxiliary.refilter();
                         this.auxiliary.page = 0;
                         this.auxiliary.selected = None;
                     }

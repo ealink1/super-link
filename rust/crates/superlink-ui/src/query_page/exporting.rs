@@ -40,6 +40,10 @@ impl QueryPage {
                     .id("stream-export")
                     .cursor_pointer()
                     .child("完整导出 CSV")
+                    .tooltip(
+                        self.theme
+                            .hint("重新执行只读查询，最多 1,000 万行或 8 GiB。"),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.choose_export("csv", true, cx))),
             );
         }
@@ -47,6 +51,12 @@ impl QueryPage {
     }
 
     fn choose_export(&mut self, extension: &'static str, stream: bool, cx: &mut Context<Self>) {
+        if self.running {
+            self.status = "请等待查询完成".into();
+            cx.notify();
+            return;
+        }
+
         if self.export_operation.is_some() {
             return;
         }
@@ -68,6 +78,19 @@ impl QueryPage {
                 schema: self.schema.clone(),
                 ..Default::default()
             });
+        if stream
+            && matches!(
+                request.action.as_str(),
+                superlink_app::batch::REHEARSE
+                    | superlink_app::batch::COMMIT
+                    | superlink_app::manual::ACTION
+                    | superlink_app::batch::PLAN
+            )
+        {
+            self.error = Some("计划和事务批次仅可导出已加载结果".into());
+            cx.notify();
+            return;
+        }
         if stream && (!request.args.is_empty() || !request.parameters.is_empty()) {
             self.error = Some("完整导出暂不支持绑定参数，请导出已加载结果".into());
             cx.notify();

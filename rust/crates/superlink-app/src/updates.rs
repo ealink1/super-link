@@ -306,8 +306,29 @@ pub fn prepare(
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let target = superlink_update::running_root(&executable)
         .map_err(|_| "开发构建不能自动替换安装版，请手动安装下载的正式发布包")?;
-    superlink_update::prepare_update(archive, updates, &target, &release.manifest.version)
-        .map_err(|e| e.to_string())
+    let request =
+        superlink_update::prepare_update(archive, updates, &target, &release.manifest.version)
+            .map_err(|e| e.to_string())?;
+    if let Err(error) = verify_offline_driver(&request.stage) {
+        let _ = std::fs::remove_dir_all(&request.stage);
+        return Err(error);
+    }
+    Ok(request)
+}
+
+fn verify_offline_driver(stage: &Path) -> Result<(), String> {
+    let folder = if cfg!(target_os = "macos") {
+        "Contents/Resources/drivers"
+    } else {
+        "drivers"
+    };
+    let drivers = superlink_drivers::registry::scan_one(&stage.join(folder), "sqlite")
+        .map_err(|e| format!("更新包内的 SQLite 驱动校验失败：{e}"))?;
+    if !matches!(drivers.as_slice(),[driver] if driver.is_usable() && !driver.revision.trim().is_empty())
+    {
+        return Err("更新包缺少可用的 SQLite 驱动，已停止更新".into());
+    }
+    Ok(())
 }
 
 /// Launches a copied helper after document queues have flushed, immediately before quitting.

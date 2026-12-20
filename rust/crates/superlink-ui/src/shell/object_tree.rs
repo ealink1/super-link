@@ -43,11 +43,12 @@ impl SuperLinkApp {
         let theme = self.theme;
         let mut groups: BTreeMap<String, Vec<&TableEntry>> = BTreeMap::new();
         let needle = self.sql_search.read(cx).text().to_lowercase();
-        let connection_match = self.profiles.get(conn).is_some_and(|p| {
-            p.name.to_lowercase().contains(&needle)
-                || p.group.to_lowercase().contains(&needle)
-                || p.sql_dialect().to_lowercase().contains(&needle)
-        });
+        let connection_match = database.to_lowercase().contains(&needle)
+            || self.profiles.get(conn).is_some_and(|p| {
+                p.name.to_lowercase().contains(&needle)
+                    || p.group.to_lowercase().contains(&needle)
+                    || p.sql_dialect().to_lowercase().contains(&needle)
+            });
         for entry in tables.iter().filter(|entry| {
             self.matches_filter(entry)
                 && (needle.is_empty()
@@ -71,7 +72,7 @@ impl SuperLinkApp {
                 .id(SharedString::from(format!("saved-in-{conn}-{database}")))
                 .flex()
                 .items_center()
-                .h(px(tree_style::ROW))
+                .h(px(tree_style::row()))
                 .flex_shrink_0()
                 .gap(px(tree_style::GAP))
                 .pl(px(tree_style::object_indent(database)
@@ -80,7 +81,7 @@ impl SuperLinkApp {
                 .text_size(crate::ui_typography::size(tree_style::FONT))
                 .text_color(theme.muted)
                 .cursor_pointer()
-                .hover(move |s| s.bg(gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)))
+                .hover(move |s| s.bg(theme.accent_soft))
                 .child(icons::icon(
                     "superlink/folder-open.svg",
                     tree_style::ICON,
@@ -100,7 +101,7 @@ impl SuperLinkApp {
         );
         for (label, entries) in groups {
             let key = format!("{conn}/{database}/{label}");
-            let collapsed = self.collapsed_object_groups.contains(&key);
+            let collapsed = needle.is_empty() && self.collapsed_object_groups.contains(&key);
             let fold_key = key.clone();
             let preview_db = database.to_owned();
             let preview_tables = label == "表";
@@ -109,7 +110,7 @@ impl SuperLinkApp {
                     .id(SharedString::from(format!("object-group-{key}")))
                     .flex()
                     .items_center()
-                    .h(px(tree_style::ROW))
+                    .h(px(tree_style::row()))
                     .flex_shrink_0()
                     .gap(px(tree_style::GAP))
                     .pl(px(tree_style::object_indent(database)))
@@ -181,6 +182,8 @@ impl SuperLinkApp {
 impl SuperLinkApp {
     /// 侧栏对象类型过滤（表/视图等）。
     pub(super) fn matches_filter(&self, entry: &superlink_drivers::TableEntry) -> bool {
-        self.filter_kind.is_empty() || entry.kind == self.filter_kind
+        self.filter_kind.is_empty()
+            || entry.kind == self.filter_kind
+            || (entry.kind.is_empty() && self.filter_kind == "table")
     }
 }

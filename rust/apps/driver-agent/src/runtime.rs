@@ -7,7 +7,9 @@ pub struct Runtime {
     kind: String,
     driver: Option<Sql>,
     cancel: QueryCancel,
-    session: bool,
+    session: Option<String>,
+    generation: u64,
+    #[cfg(not(duck_only))]
     network: Option<crate::network::Network>,
 }
 impl Runtime {
@@ -16,7 +18,9 @@ impl Runtime {
             kind,
             driver: None,
             cancel,
-            session: false,
+            session: None,
+            generation: 0,
+            #[cfg(not(duck_only))]
             network: None,
         }
     }
@@ -33,33 +37,51 @@ impl Runtime {
             request["timeoutMs"].as_u64().unwrap_or(0),
         );
         if method == "connect" {
+            // A failed reconnect must not leave the previous transaction reachable.
+            self.driver = None;
+            #[cfg(not(duck_only))]
+            {
+                self.network = None;
+            }
+            self.session = None;
             let mut config: ConnectionConfig =
                 serde_json::from_value(request["config"].clone()).map_err(|_| "连接配置无效")?;
             if config.kind != self.kind {
                 return Err("驱动与连接类型不匹配".into());
             }
+            #[cfg(not(duck_only))]
             crate::connection::normalize(&mut config)?;
             if config.timeout == 0 {
                 config.timeout = 10;
             }
-            self.driver = None;
-            self.network = None;
+            #[cfg(not(duck_only))]
             let network = crate::network::Network::prepare(&mut config, &self.cancel)?;
             self.driver = Some(Sql::open(&config, &self.cancel)?);
-            self.network = Some(network);
+            #[cfg(not(duck_only))]
+            {
+                self.network = Some(network);
+            }
+            #[cfg(not(duck_only))]
+            let readers = matches!(self.driver, Some(Sql::Mysql(_) | Sql::Postgres(_)));
+            #[cfg(duck_only)]
+            let readers = false;
             return Ok(
-                json!({"data":{"protocolSchema":"json-lines-v3-rust","typedArguments":true,"inFlightCancel":true}}),
+                json!({"data":{"protocolSchema":"json-lines-v3-rust","typedArguments":true,
+                    "inFlightCancel":true,"combinedReader":readers,"catalogReader":readers,"readerReset":readers}}),
             );
         }
         if method == "close" {
             self.driver = None;
-            self.network = None;
-            self.session = false;
+            #[cfg(not(duck_only))]
+            {
+                self.network = None;
+            }
+            self.session = None;
             return Ok(json!({"data":null}));
         }
         let driver = self.driver.as_mut().ok_or("尚未连接")?;
-        if let Some(id) = request["sessionId"].as_str()
-            && (!self.session || id != "rust-session")
+        if request.get("sessionId").is_some_and(|id| !id.is_string())
+            || request["sessionId"].as_str() != self.session.as_deref()
         {
             return Err("SQL 会话已失效".into());
         }
@@ -67,20 +89,61 @@ impl Runtime {
             return crate::streaming::query(driver, request, output);
         }
         match method {
+            #[cfg(not(duck_only))]
+            "planReader" if self.session.is_some() => {
+                match driver {
+                    Sql::Mysql(db) => db.plan_reader(),
+                    Sql::Postgres(db) => db.plan_reader(),
+                    _ => return Err("不支持合并只读事务".into()),
+                }
+                .map_err(|e| e.to_string())?;
+                Ok(json!({"data":true}))
+            }
+            #[cfg(not(duck_only))]
+            "startCatalog" if self.session.is_some() => {
+                match driver {
+                    Sql::Postgres(db) => db.start_catalog(),
+                    Sql::Mysql(db) => db.start_catalog(),
+                    _ => return Err("驱动不支持只读目录会话".into()),
+                }
+                .map_err(|e| e.to_string())?;
+                Ok(json!({"data":true}))
+            }
+            #[cfg(not(duck_only))]
+            "beginReader" | "resetReader" if self.session.is_some() => {
+                let begin = method == "beginReader";
+                match driver {
+                    Sql::Postgres(db) if begin => db.begin_reader(),
+                    Sql::Mysql(db) if begin => db.begin_reader(),
+                    Sql::Postgres(db) => db.reset_reader(),
+                    Sql::Mysql(db) => db.reset_reader(),
+                    _ => return Err("驱动不支持重置只读会话".into()),
+                }
+                .map_err(|e| e.to_string())?;
+                Ok(json!({"data":true}))
+            }
             "openSession" => {
                 if !driver.transactional() {
                     return Err("不支持 SQL 编辑器托管事务".into());
                 }
-                self.session = true;
-                Ok(json!({"data":"rust-session"}))
-            }
-            "closeSession" => {
-                if self.session {
-                    let _ = driver.query("ROLLBACK", &[], 1);
+                if self.session.is_some() {
+                    return Err("SQL 会话已打开".into());
                 }
-                self.session = false;
+                self.generation += 1;
+                self.session = Some(format!("rust-session-{}", self.generation));
+                Ok(json!({"data":self.session}))
+            }
+            "closeSession" if self.session.is_some() => {
+                // Dropping the physical connection also discards session variables and temp tables.
+                self.session = None;
+                self.driver = None;
+                #[cfg(not(duck_only))]
+                {
+                    self.network = None;
+                }
                 Ok(json!({"data":null}))
             }
+            #[cfg(service_agent)]
             "executeElasticsearchConsoleRequest" => {
                 let Sql::Rest(rest) = driver else {
                     return Err("此连接不是 Elasticsearch".into());

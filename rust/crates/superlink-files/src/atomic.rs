@@ -85,9 +85,21 @@ impl AtomicTemp {
     /// With overwrite the destination is atomically replaced. Without it a hard
     /// link fails when the destination already exists, so an existing file is
     /// never truncated or replaced.
-    pub fn commit(mut self, destination: &Path, overwrite: bool) -> Result<()> {
+    pub fn commit(self, destination: &Path, overwrite: bool) -> Result<()> {
+        self.commit_checked(destination, overwrite, &crate::cancel::NeverCancelled)
+    }
+
+    pub fn commit_checked(
+        mut self,
+        destination: &Path,
+        overwrite: bool,
+        cancel: &dyn crate::Cancellation,
+    ) -> Result<()> {
+        crate::cancel::check(cancel)?;
         self.sync()?;
         self.close();
+        // A cancellation during sync must still preserve the previous file.
+        crate::cancel::check(cancel)?;
         if overwrite {
             fs::rename(&self.path, destination).map_err(|error| {
                 FileError::io(format!("publish {}", destination.display()), error)
@@ -145,4 +157,32 @@ pub fn parent_directory(path: &Path) -> Result<PathBuf> {
 /// Makes a path absolute without requiring it to exist yet.
 pub fn absolute(path: &Path) -> Result<PathBuf> {
     std::path::absolute(path).map_err(|error| FileError::io("resolve destination path", error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::io::Write;
+
+    #[test]
+    fn cancellation_after_sync_preserves_the_original() {
+        struct DuringSync(Cell<bool>);
+        impl crate::Cancellation for DuringSync {
+            fn is_cancelled(&self) -> bool {
+                self.0.replace(true)
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.sql");
+        fs::write(&path, "previous").unwrap();
+        let mut tmp = AtomicTemp::create(dir.path(), ".test-").unwrap();
+        tmp.file_mut().unwrap().write_all(b"new").unwrap();
+        assert!(matches!(
+            tmp.commit_checked(&path, true, &DuringSync(Cell::new(false))),
+            Err(FileError::Cancelled)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"previous");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

@@ -177,7 +177,7 @@ impl Element for EditorElement {
                 if right > left {
                     selection.push(fill(
                         Bounds::from_corners(point(left, top), point(right, top + line_height)),
-                        rgba(0x3311ff30),
+                        rgba(0x22a66445),
                     ));
                 }
             }
@@ -475,7 +475,7 @@ impl Render for SqlTextEditor {
         } else if !focused && self.blink_running {
             self.blink_running = false;
         }
-        let caret = self.caret_position();
+
         div()
             .id("sql-text-editor-frame")
             .flex()
@@ -491,7 +491,7 @@ impl Render for SqlTextEditor {
                     .min_h(px(0.))
                     .w_full()
                     .bg(if plain { theme.surface } else { theme.canvas })
-                    .text_size(crate::ui_typography::size(if plain { 16.0 } else { 12.0 }))
+                    .text_size(crate::ui_typography::size(if plain { 16.0 } else { 14.0 }))
                     .cursor(if !self.enabled || self.popup_hover {
                         CursorStyle::Arrow
                     } else {
@@ -594,24 +594,5 @@ impl Render for SqlTextEditor {
                         editor: cx.entity(),
                     }),
             )
-            .children((!plain).then(|| {
-                div()
-                    .id("sql-caret-position")
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_end()
-                    .h(px(20.))
-                    .pr_2()
-                    .bg(theme.canvas)
-                    .border_t_1()
-                    .border_color(theme.border.opacity(0.6))
-                    .text_size(crate::ui_typography::size(11.))
-                    .text_color(theme.muted)
-                    .child(SharedString::from(format!(
-                        "Line: {}  Col: {}",
-                        caret.0, caret.1
-                    )))
-            }))
     }
 }

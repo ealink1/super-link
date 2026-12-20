@@ -85,7 +85,6 @@ pub(super) fn type_key(data_type: &str) -> String {
     data_type
         .trim()
         .trim_end_matches("[]")
-        .trim()
         .split_whitespace()
         .map(str::to_ascii_lowercase)
         .collect::<Vec<_>>()

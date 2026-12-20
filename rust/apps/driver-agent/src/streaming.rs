@@ -23,14 +23,17 @@ pub fn query(driver: &mut Sql, request: &Value, output: &Output) -> Result<Value
         Ok(())
     };
     match driver {
+        #[cfg(not(duck_only))]
         Sql::Sqlite(d) => {
             d.stream_query(sql, &args, &mut consume)
                 .map_err(|e| e.to_string())?;
         }
+        #[cfg(not(duck_only))]
         Sql::Mysql(d) => {
             d.stream_query(sql, &args, &mut consume)
                 .map_err(|e| e.to_string())?;
         }
+        #[cfg(not(duck_only))]
         Sql::Postgres(d) => {
             d.stream_query(sql, &args, &mut consume)
                 .map_err(|e| e.to_string())?;

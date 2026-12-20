@@ -99,7 +99,7 @@ impl SqlEditor {
             }
             "a" if modifiers.secondary() => self.select_all(cx),
             "c" if modifiers.secondary() => self.copy(cx),
-            "x" if modifiers.secondary() => {
+            "x" if modifiers.secondary() && !self.masked => {
                 self.copy(cx);
                 self.replace_text_in_range(None, "", window, cx);
             }
@@ -114,7 +114,7 @@ impl SqlEditor {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.masked && !self.selected_range.is_empty() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));

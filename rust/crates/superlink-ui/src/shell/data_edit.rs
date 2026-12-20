@@ -2,7 +2,39 @@ use super::*;
 use serde_json::{Map, Value};
 use superlink_sql::{RowChange, TableChanges};
 
+fn cell_input(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        _ => value.to_string(),
+    }
+}
+
 impl SuperLinkApp {
+    // The input entity is shared by all tables. Never detach it with un-staged text.
+    pub(super) fn protect_cell(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(bench) = self.workbench.as_mut() else {
+            return false;
+        };
+        let Some((row, column)) = bench.cell else {
+            return false;
+        };
+        let Some(value) = bench
+            .result
+            .as_ref()
+            .and_then(|r| r.rows.get(row))
+            .and_then(|r| r.get(column))
+        else {
+            return false;
+        };
+        if cell_input(value) == self.wb_editor.read(cx).text() {
+            return false;
+        }
+        bench.error = Some("当前单元格尚未暂存，请先暂存或取消编辑".into());
+        cx.notify();
+        true
+    }
+
     pub(super) fn edit_button(
         &self,
         id: &'static str,
@@ -52,24 +84,56 @@ impl SuperLinkApp {
                         |this, cx| this.delete_data_rows(cx),
                         cx,
                     ))
+                    .when(!bench.edits.is_empty(), |bar| {
+                        bar.child(self.edit_button(
+                            "data-diff",
+                            "变更对比",
+                            |this, cx| {
+                                if let Some(b) = this.workbench.as_mut() {
+                                    b.diff_index = Some(0);
+                                }
+                                cx.notify();
+                            },
+                            cx,
+                        ))
+                    })
                     .child(self.edit_button(
                         "data-preview",
                         "SQL 预览",
                         |this, cx| this.preview_data(cx),
                         cx,
                     ))
-                    .child(self.edit_button(
-                        "data-commit",
-                        "确认提交",
-                        |this, cx| this.commit_data(cx),
-                        cx,
-                    ))
+                    .child(
+                        self.edit_button(
+                            "data-commit",
+                            if self
+                                .profiles
+                                .get(bench.conn)
+                                .is_some_and(|p| p.environment == "prod")
+                            {
+                                "确认提交到生产"
+                            } else {
+                                "确认提交"
+                            },
+                            |this, cx| this.commit_data(cx),
+                            cx,
+                        ),
+                    )
                     .child(self.edit_button(
                         "data-discard",
                         "撤销变更",
                         |this, cx| {
+                            if this.protect_cell(cx) {
+                                return;
+                            }
                             if let Some(b) = this.workbench.as_mut() {
+                                if b.loading {
+                                    return;
+                                }
+                                b.cell = None;
                                 b.edits.clear();
+                                b.sync_source = None;
+                                b.diff_index = None;
                                 b.preview = None;
                             }
                             this.fetch_workbench_data(cx);
@@ -103,25 +167,50 @@ impl SuperLinkApp {
                         cx,
                     ))
                     .child(self.edit_button(
+                        "data-cell-cancel",
+                        "取消编辑",
+                        |this, cx| {
+                            if let Some(b) = this.workbench.as_mut() {
+                                b.cell = None;
+                                b.error = None;
+                            }
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.edit_button(
                         "data-cell-null",
                         "设为 NULL",
                         |this, cx| this.stage_data_cell(true, cx),
                         cx,
                     ))
             }))
-            .children(bench.preview.as_ref().map(|preview| {
-                div()
-                    .id("data-sql-preview")
-                    .max_h(px(160.0))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .bg(self.theme.canvas)
-                    .text_size(crate::ui_typography::size(12.0))
-                    .child(SharedString::from(preview.clone()))
+            .children(bench.sync_source.as_ref().map(|source| {
+                div().text_color(self.theme.warning_text).child(format!(
+                    "同步来源 {source}   →   {} / {}  ·  更新时校验原值",
+                    bench.database, bench.table
+                ))
             }))
+            .children(self.changes_view(cx))
+            .children(
+                bench
+                    .preview
+                    .as_ref()
+                    .filter(|_| bench.diff_index.is_none())
+                    .map(|preview| {
+                        div()
+                            .id("data-sql-preview")
+                            .max_h(px(160.0))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .bg(self.theme.canvas)
+                            .text_size(crate::ui_typography::size(12.0))
+                            .child(SharedString::from(preview.clone()))
+                    }),
+            )
             .into_any_element()
     }
-    fn data_allowed(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn data_allowed(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(bench) = self.workbench.as_ref() else {
             return false;
         };
@@ -142,6 +231,9 @@ impl SuperLinkApp {
         true
     }
     pub(super) fn open_data_cell(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
+        if self.protect_cell(cx) {
+            return;
+        }
         if !self.data_allowed(cx) {
             return;
         }
@@ -157,13 +249,7 @@ impl SuperLinkApp {
             else {
                 return;
             };
-            let text = value.as_str().map(str::to_owned).unwrap_or_else(|| {
-                if value.is_null() {
-                    String::new()
-                } else {
-                    value.to_string()
-                }
-            });
+            let text = cell_input(value);
             bench.cell = Some((row, column));
             self.wb_editor.update(cx, |e, cx| e.set_text(text, cx));
             cx.notify();
@@ -177,6 +263,9 @@ impl SuperLinkApp {
         let Some(bench) = self.workbench.as_mut() else {
             return;
         };
+        if bench.loading || bench.stale {
+            return;
+        }
         let Some((row, column)) = bench.cell else {
             return;
         };
@@ -238,6 +327,7 @@ impl SuperLinkApp {
             bench.edits.remove(&row);
         }
         bench.preview = None;
+        bench.cell = None;
         bench.error = None;
         cx.notify();
     }
@@ -248,7 +338,7 @@ impl SuperLinkApp {
         if let Some(bench) = self.workbench.as_mut()
             && let Some(result) = bench.result.as_mut()
         {
-            if bench.edits.len() >= 1000 || bench.loading {
+            if bench.edits.len() >= 1000 || bench.loading || bench.stale {
                 return;
             }
             let row = result.rows.len();
@@ -267,12 +357,19 @@ impl SuperLinkApp {
         }
     }
     pub(super) fn delete_data_rows(&mut self, cx: &mut Context<Self>) {
+        if self.protect_cell(cx) {
+            return;
+        }
         if !self.data_allowed(cx) {
             return;
         }
         if let Some(bench) = self.workbench.as_mut()
             && let Some(result) = bench.result.as_mut()
         {
+            if bench.loading || bench.stale {
+                return;
+            }
+            bench.cell = None;
             let removed = bench
                 .selected
                 .iter()
@@ -329,6 +426,7 @@ impl SuperLinkApp {
             profile.clone(),
             TableChanges {
                 revision: profile.revision,
+                check_original: bench.sync_source.is_some(),
                 object: bench.object(),
                 rows: bench.edits.values().cloned().collect(),
                 confirmation: "apply".into(),
@@ -338,6 +436,9 @@ impl SuperLinkApp {
         ))
     }
     fn preview_data(&mut self, cx: &mut Context<Self>) {
+        if self.protect_cell(cx) {
+            return;
+        }
         let Some((profile, changes, info)) = self.data_request() else {
             return;
         };
@@ -345,6 +446,7 @@ impl SuperLinkApp {
         if let Some(b) = self.workbench.as_mut() {
             match result {
                 Ok(statements) => {
+                    b.diff_index = None;
                     b.preview = Some(superlink_sql::preview_changes(&statements));
                     b.error = None;
                 }
@@ -354,6 +456,9 @@ impl SuperLinkApp {
         cx.notify();
     }
     fn commit_data(&mut self, cx: &mut Context<Self>) {
+        if self.protect_cell(cx) {
+            return;
+        }
         let Some(bench) = self.workbench.as_mut() else {
             return;
         };
@@ -401,6 +506,8 @@ impl SuperLinkApp {
                 match outcome {
                     Ok(_) => {
                         bench.edits.clear();
+                        bench.sync_source = None;
+                        bench.diff_index = None;
                         bench.preview = None;
                         this.fetch_workbench_data(cx);
                     }

@@ -15,9 +15,9 @@ impl TerminalPage {
             cx.notify();
         }
         if let Some(queue) = &self.write_queue
-            && queue.try_send(bytes.to_vec()).is_err()
+            && let Err(message) = queue.write(bytes)
         {
-            self.error = Some("终端输入队列已满，请稍后重试".into());
+            self.error = Some(message.into());
             cx.notify();
         }
     }
@@ -30,6 +30,15 @@ impl TerminalPage {
         }
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
+        if key == "f"
+            && !modifiers.alt
+            && ((modifiers.platform && !modifiers.control && !modifiers.shift)
+                || (modifiers.control && modifiers.shift && !modifiers.platform))
+        {
+            self.open_find(cx);
+            cx.stop_propagation();
+            return;
+        }
         if cfg!(windows)
             && modifiers.control
             && !modifiers.alt
@@ -41,9 +50,12 @@ impl TerminalPage {
         if clipboard_shortcut(modifiers, cfg!(windows)) {
             if key == "v" {
                 cx.stop_propagation();
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                    && text.len() <= (1 << 20) - 12
-                {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    if text.len() > 1 << 20 {
+                        self.error = Some("单次粘贴不能超过 1 MiB".into());
+                        cx.notify();
+                        return;
+                    }
                     let bytes = self.screen.paste(&text);
                     self.send(&bytes, cx);
                 }
@@ -55,13 +67,20 @@ impl TerminalPage {
                 return;
             }
         }
-        if modifiers.shift && key == "pageup" {
-            self.scroll_offset = (self.scroll_offset + 5).min(self.screen.scrollback_len());
-            cx.notify();
-            return;
-        }
-        if modifiers.shift && key == "pagedown" {
-            self.scroll_offset = self.scroll_offset.saturating_sub(5);
+        if modifiers.shift
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !self.screen.alternate_screen()
+            && let Some(offset) = history_shortcut(
+                key,
+                self.scroll_offset,
+                self.screen.rows(),
+                self.screen.scrollback_len(),
+            )
+        {
+            self.scroll_offset = offset;
+            cx.stop_propagation();
             cx.notify();
             return;
         }
@@ -89,6 +108,24 @@ fn clipboard_shortcut(m: gpui::Modifiers, windows: bool) -> bool {
     }
 }
 
+fn history_shortcut(key: &str, current: usize, rows: usize, history: usize) -> Option<usize> {
+    let page = rows.saturating_sub(1).max(1);
+    Some(match key {
+        "pageup" => current.saturating_add(page).min(history),
+        "pagedown" => current.saturating_sub(page),
+        "home" => history,
+        "end" => 0,
+        _ => return None,
+    })
+}
+
+#[test]
+fn history_keys_keep_one_line_of_context() {
+    assert_eq!(history_shortcut("pageup", 0, 40, 2000), Some(39));
+    assert_eq!(history_shortcut("pagedown", 39, 40, 2000), Some(0));
+    assert_eq!(history_shortcut("home", 2, 40, 100), Some(100));
+    assert_eq!(history_shortcut("end", 2, 40, 100), Some(0));
+}
 #[cfg(test)]
 mod tests {
     use super::*;

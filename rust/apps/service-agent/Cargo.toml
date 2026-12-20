@@ -1,0 +1,39 @@
+[package]
+name = "superlink-service-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "../driver-agent/build.rs"
+
+[[bin]]
+name = "superlink-service-agent"
+path = "../driver-agent/src/main.rs"
+
+[dependencies]
+superlink-domain = { path = "../../crates/superlink-domain" }
+superlink-drivers = { path = "../../crates/superlink-drivers" }
+superlink-infra = { path = "../../crates/superlink-infra" }
+superlink-terminal = { path = "../../crates/superlink-terminal" }
+superlink-sql = { path = "../../crates/superlink-sql" }
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks"] }
+url = "2"
+shlex = "1"
+hex.workspace = true
+redis = { version = "0.32", features = ["tls-rustls", "sentinel", "cluster"] }
+mongodb = { version = "3.4", features = ["sync"] }
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls"] }
+rskafka = { version = "0.6", features = ["transport-tls", "transport-socks5"] }
+pulsar = { version = "6.9", default-features = false, features = ["tokio-rustls-runtime-ring", "compression"] }
+hmac = "0.12"
+sha1 = "0.10"
+flate2 = "1"
+futures-util = "0.3"
+chrono.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+rustls-native-certs = "0.8"

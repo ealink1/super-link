@@ -58,23 +58,13 @@ impl Drop for Agent {
     }
 }
 #[test]
-fn every_data_source_has_rust_protocol_identity() {
+fn sql_data_sources_have_rust_protocol_identity() {
     let kinds = [
         "mysql",
         "postgres",
         "oracle",
         "goldendb",
         "custom",
-        "redis",
-        "nacos",
-        "chroma",
-        "qdrant",
-        "milvus",
-        "rocketmq",
-        "mqtt",
-        "kafka",
-        "rabbitmq",
-        "pulsar",
         "mariadb",
         "oceanbase",
         "diros",
@@ -91,14 +81,10 @@ fn every_data_source_has_rust_protocol_identity() {
         "gaussdb",
         "iris",
         "cache",
-        "mongodb",
-        "tdengine",
         "iotdb",
         "clickhouse",
-        "elasticsearch",
-        "trino",
     ];
-    assert_eq!(kinds.len(), 37);
+    assert_eq!(kinds.len(), 23);
     for kind in kinds {
         let mut agent = Agent::new(kind);
         let value = agent.call(json!({"method":"metadata"}));
@@ -111,25 +97,30 @@ fn every_data_source_has_rust_protocol_identity() {
 fn sqlite_bound_values_transaction_catalog_and_stream_share_one_connection() {
     let mut agent = Agent::new("sqlite");
     agent.connect("sqlite");
-    agent.call(json!({"method":"openSession"}));
-    agent.call(json!({"method":"exec","query":"CREATE TABLE t(id INTEGER PRIMARY KEY,b BLOB)"}));
-    agent.call(json!({"method":"exec","query":"BEGIN"}));
-    agent.call(json!({"method":"exec","query":"INSERT INTO t VALUES(?1,?2)","args":["9223372036854775807","AP8="],"argTypes":["integer","binary"]}));
-    let value = agent.call(json!({"method":"query","query":"SELECT id,hex(b) FROM t"}));
+    let session = agent.call(json!({"method":"openSession"}))["data"].clone();
+    agent.call(json!({"sessionId":session,"method":"exec","query":"CREATE TABLE t(id INTEGER PRIMARY KEY,b BLOB)"}));
+    agent.call(json!({"sessionId":session,"method":"exec","query":"BEGIN"}));
+    agent.call(json!({"sessionId":session,"method":"exec","query":"INSERT INTO t VALUES(?1,?2)","args":["9223372036854775807","AP8="],"argTypes":["integer","binary"]}));
+    let value =
+        agent.call(json!({"sessionId":session,"method":"query","query":"SELECT id,hex(b) FROM t"}));
     assert_eq!(value["data"][0], json!([i64::MAX, "00FF"]));
-    agent.call(json!({"method":"exec","query":"ROLLBACK"}));
+    agent.call(json!({"sessionId":session,"method":"exec","query":"ROLLBACK"}));
     assert_eq!(
-        agent.call(json!({"method":"query","query":"SELECT count(*) FROM t"}))["data"][0][0],
+        agent.call(json!({"sessionId":session,"method":"query","query":"SELECT count(*) FROM t"}))
+            ["data"][0][0],
         0
     );
-    assert!(agent.call(json!({"method":"getColumns","tableName":"t"}))["data"][0]["key"] == "PRI");
     assert!(
-        agent.call(json!({"method":"getCreateStatement","tableName":"t"}))["data"]
+        agent.call(json!({"sessionId":session,"method":"getColumns","tableName":"t"}))["data"][0]["key"]
+            == "PRI"
+    );
+    assert!(
+        agent.call(json!({"sessionId":session,"method":"getCreateStatement","tableName":"t"}))["data"]
             .as_str()
             .unwrap()
             .contains("CREATE TABLE")
     );
-    agent.send(json!({"method":"streamQuery","query":"WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT x,printf('%04096d',x) FROM n"}));
+    agent.send(json!({"sessionId":session,"method":"streamQuery","query":"WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT x,printf('%04096d',x) FROM n"}));
     let mut rows = 0;
     loop {
         let frame = agent.frame();
@@ -192,16 +183,11 @@ fn duckdb_table_structure_and_exact_decimal_work_without_external_services() {
     assert!(agent.call(json!({"method":"getCreateStatement","tableName":"memory.main.\"a.b\""}))["data"].as_str().unwrap().contains("a.b"));
 }
 #[test]
-fn rejects_unknown_bound_types_and_never_bypasses_unsupported_routes() {
+fn rejects_unknown_bound_types() {
     let mut agent = Agent::new("sqlite");
     agent.connect("sqlite");
     agent.send(json!({"method":"query","query":"SELECT ?1","args":["x"],"argTypes":["unknown"]}));
     assert_eq!(agent.frame()["success"], false);
-    let mut agent = Agent::new("kafka");
-    agent.send(json!({"method":"connect","config":{"type":"kafka","host":"127.0.0.1","port":1,"useSSH":true,"ssh":{}}}));
-    let value = agent.frame();
-    assert_eq!(value["success"], false);
-    assert!(value["error"].as_str().unwrap().contains("动态节点"));
 }
 #[test]
 fn request_deadline_interrupts_an_in_flight_sqlite_query() {
@@ -211,4 +197,27 @@ fn request_deadline_interrupts_an_in_flight_sqlite_query() {
     agent.send(json!({"method":"query","timeoutMs":20,"query":"WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(x) FROM n"}));
     assert_eq!(agent.frame()["success"], false);
     assert!(start.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn reconnect_invalidates_old_sessions_even_when_the_config_is_rejected() {
+    let mut agent = Agent::new("sqlite");
+    agent.connect("sqlite");
+    let old = agent.call(json!({"method":"openSession"}))["data"].clone();
+    agent.connect("sqlite");
+    let current = agent.call(json!({"method":"openSession"}))["data"].clone();
+    assert_ne!(old, current);
+    for request in [
+        json!({"method":"query","query":"SELECT 1","sessionId":old}),
+        json!({"method":"query","query":"SELECT 1"}),
+        json!({"method":"closeSession","sessionId":old}),
+    ] {
+        agent.send(request);
+        assert_eq!(agent.frame()["success"], false);
+    }
+    agent.call(json!({"method":"query","query":"SELECT 1","sessionId":current}));
+    agent.send(json!({"method":"connect","config":{"type":"mysql"}}));
+    assert_eq!(agent.frame()["success"], false);
+    agent.send(json!({"method":"query","query":"SELECT 1","sessionId":current}));
+    assert_eq!(agent.frame()["success"], false);
 }

@@ -16,6 +16,7 @@ struct Preferences {
 thread_local! {
     // All SuperLink views render on the GPUI thread. Refreshing a preference
     // invalidates the window so cached child views rebuild from this snapshot.
+    static DENSITY: Cell<i64> = const { Cell::new(0) };
     static PREFERENCES: Cell<Preferences> = const { Cell::new(Preferences {
         size: DEFAULT_UI_FONT_SIZE, weight: DEFAULT_UI_FONT_WEIGHT,
     }) };
@@ -26,6 +27,13 @@ pub(crate) fn set_preferences(size: u32, weight: u32) {
         size: size.clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE),
         weight: weight.clamp(MIN_UI_FONT_WEIGHT, MAX_UI_FONT_WEIGHT),
     });
+}
+
+pub(crate) fn set_density(value: i64) {
+    DENSITY.set(value.clamp(-1, 1));
+}
+pub(crate) fn row_height(base: f32) -> f32 {
+    (base + DENSITY.get() as f32 * 4.).max(PREFERENCES.get().size as f32 + 10.)
 }
 
 pub(crate) fn size(base: f32) -> Pixels {
@@ -42,6 +50,18 @@ pub(crate) fn weight(base: FontWeight) -> FontWeight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn density_respects_the_minimum_text_height() {
+        let old = DENSITY.get();
+        set_density(-1);
+        assert_eq!(row_height(30.), 26.);
+        set_density(0);
+        assert_eq!(row_height(30.), 30.);
+        set_density(10);
+        assert_eq!(row_height(30.), 34.);
+        set_density(old);
+    }
 
     #[test]
     fn preferences_scale_text_and_keep_emphasis_relative_to_body() {

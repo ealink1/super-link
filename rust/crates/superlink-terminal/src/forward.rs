@@ -4,7 +4,7 @@ use crate::{
     error::{Result, TerminalError},
     runtime::runtime,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 pub struct TcpForward {
     address: std::net::SocketAddr,
     task: tokio::task::JoinHandle<()>,
@@ -23,21 +23,29 @@ impl SshClient {
             .local_addr()
             .map_err(|e| TerminalError::Connect(e.to_string()))?;
         let handle = Arc::clone(self.handle());
-        let task=rt.spawn(async move {
-            let mut streams=tokio::task::JoinSet::new();
-            loop {
-                tokio::select!{
-                    accepted=listener.accept(),if streams.len()<16=>{
-                        let Ok((mut socket,peer))=accepted else{break};
-                        let handle=Arc::clone(&handle);let host=host.clone();
+        let task = rt.spawn(async move {
+            let mut streams = tokio::task::JoinSet::new();
+            // russh exposes is_closed, but no async notification on a shared handle.
+            // Wake an idle accept loop too, dropping its listener and all copy tasks.
+            while !handle.is_closed() {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+                    accepted = listener.accept(), if streams.len() < 16 => {
+                        let Ok((mut socket, peer)) = accepted else { break };
+                        let _ = socket.set_nodelay(true);
+                        let handle = Arc::clone(&handle);
+                        let host = host.clone();
                         streams.spawn(async move {
-                            if let Ok(Ok(channel))=tokio::time::timeout(std::time::Duration::from_secs(15),handle.channel_open_direct_tcpip(host,port.into(),peer.ip().to_string(),peer.port().into())).await {
-                                let mut remote=channel.into_stream();
-                                let _=tokio::io::copy_bidirectional(&mut socket,&mut remote).await;
+                            let open = handle.channel_open_direct_tcpip(
+                                host, port.into(), peer.ip().to_string(), peer.port().into(),
+                            );
+                            if let Ok(Ok(channel)) = tokio::time::timeout(Duration::from_secs(15), open).await {
+                                let mut remote = channel.into_stream();
+                                let _ = tokio::io::copy_bidirectional(&mut socket, &mut remote).await;
                             }
                         });
                     },
-                    _=streams.join_next(),if !streams.is_empty()=>{},
+                    _ = streams.join_next(), if !streams.is_empty() => {},
                 }
             }
         });

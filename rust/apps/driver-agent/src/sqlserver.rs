@@ -11,7 +11,7 @@ impl SqlServer {
         let mut options = if config.dsn.is_empty() {
             tiberius::Config::new()
         } else {
-            tiberius::Config::from_ado_string(&config.dsn).map_err(|_| "SQL Server DSN 无效")?
+            ado_config(&config.dsn, !config.ssl_ca_path.is_empty())?
         };
         if config.dsn.is_empty() {
             options.host(&config.host);
@@ -26,11 +26,11 @@ impl SqlServer {
                 &config.password,
             ));
         }
-        options.encryption(if config.use_ssl {
-            tiberius::EncryptionLevel::Required
-        } else {
-            tiberius::EncryptionLevel::Off
-        });
+        if config.use_ssl {
+            options.encryption(tiberius::EncryptionLevel::Required);
+        } else if config.dsn.is_empty() {
+            options.encryption(tiberius::EncryptionLevel::Off);
+        }
         if !config.ssl_ca_path.is_empty() {
             options.trust_cert_ca(&config.ssl_ca_path);
         }
@@ -55,7 +55,15 @@ impl SqlServer {
                         .map_err(|_| "SQL Server 连接设置失败")?;
                     tiberius::Client::connect(options, tcp.compat_write())
                         .await
-                        .map_err(|_| "SQL Server 握手或认证失败")
+                        .map_err(|e| match e {
+                            tiberius::error::Error::Tls(_) => {
+                                "SQL Server TLS 握手失败，请检查证书信任链和主机名"
+                            }
+                            tiberius::error::Error::Server(_) => {
+                                "SQL Server 拒绝登录，请检查账户和数据库权限"
+                            }
+                            _ => "SQL Server 握手失败",
+                        })
                 },
             )
             .await
@@ -65,12 +73,31 @@ impl SqlServer {
     }
     pub fn query(&mut self, text: &str, args: &[Value], limit: u32) -> Result<ResultSet, String> {
         let control = text.trim().trim_end_matches(';').to_ascii_uppercase();
-        let text = if matches!(control.as_str(), "BEGIN" | "START TRANSACTION") {
-            "BEGIN TRANSACTION"
-        } else {
-            text
+        let command = match control.as_str() {
+            "BEGIN" | "BEGIN TRANSACTION" | "START TRANSACTION" => Some("BEGIN TRANSACTION"),
+            "COMMIT" | "COMMIT TRANSACTION" => Some("COMMIT TRANSACTION"),
+            "ROLLBACK" | "ROLLBACK TRANSACTION" => Some("ROLLBACK TRANSACTION"),
+            _ => None,
         };
         self.runtime.block_on(async {
+            // sp_executesql cannot return with a different transaction count.
+            if let Some(command) = command {
+                if !args.is_empty() {
+                    return Err("事务控制不接受参数".into());
+                }
+                let mut stream = self
+                    .client
+                    .simple_query(command)
+                    .await
+                    .map_err(|_| "SQL Server 事务控制失败")?;
+                while stream
+                    .try_next()
+                    .await
+                    .map_err(|_| "SQL Server 事务结果未确认")?
+                    .is_some()
+                {}
+                return Ok(ResultSet::default());
+            }
             let mut query = tiberius::Query::new(text);
             let binaries: Vec<_> = args
                 .iter()
@@ -91,7 +118,7 @@ impl SqlServer {
                     _ => return Err("绑定参数类型无效".into()),
                 }
             }
-            if !crate::oracle::is_query(text) {
+            if !crate::sql::is_query(text) {
                 let result = query
                     .execute(&mut self.client)
                     .await
@@ -172,7 +199,7 @@ fn convert(value: &tiberius::ColumnData<'static>) -> Result<Value, String> {
             .as_ref()
             .map(|v| superlink_drivers::arguments::bytes(v))
             .unwrap_or(Value::Null),
-        Numeric(v) => json!(v.map(|n| n.to_string())),
+        Numeric(v) => json!(v.map(|n| decimal(n.value(), n.scale()))),
         Xml(v) => json!(v.as_ref().map(|v| v.to_string())),
         DateTime(_) | SmallDateTime(_) | DateTime2(_) => temporal::<chrono::NaiveDateTime>(value)?,
         Time(_) => temporal::<chrono::NaiveTime>(value)?,
@@ -186,4 +213,61 @@ fn temporal<'a, T: tiberius::FromSql<'a> + ToString>(
     T::from_sql(value)
         .map(|v| json!(v.map(|v| v.to_string())))
         .map_err(|_| "SQL Server 日期时间解码失败".into())
+}
+
+// Format the signed coefficient once, including values between -1 and 0.
+fn decimal(value: i128, scale: u8) -> String {
+    if scale == 0 {
+        return value.to_string();
+    }
+    let scale = usize::from(scale);
+    let mut digits = format!("{:0width$}", value.unsigned_abs(), width = scale + 1);
+    digits.insert(digits.len() - scale, '.');
+    if value < 0 {
+        digits.insert(0, '-');
+    }
+    digits
+}
+
+#[test]
+fn decimal_preserves_sign_and_scale() {
+    assert_eq!(decimal(-123, 4), "-0.0123");
+    assert_eq!(decimal(-1200, 2), "-12.00");
+    assert_eq!(decimal(0, 2), "0.00");
+    assert_eq!(decimal(i128::MAX, 0), i128::MAX.to_string());
+    assert_eq!(decimal(1, 38).len(), 40);
+}
+
+fn ado_config(dsn: &str, external_ca: bool) -> Result<tiberius::Config, String> {
+    let fields = dsn
+        .parse::<connection_string::AdoNetString>()
+        .map_err(|_| "SQL Server DSN 无效")?;
+    if fields
+        .get("encrypt")
+        .is_some_and(|v| v == "DANGER_PLAINTEXT")
+    {
+        return Err("不支持禁用登录加密".into());
+    }
+    // Tiberius panics when trust_cert and trust_cert_ca are combined.
+    if fields
+        .get("trustservercertificate")
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "yes"))
+        && (external_ca || fields.contains_key("trustservercertificateca"))
+    {
+        return Err("SQL Server 证书信任设置与 CA 配置冲突".into());
+    }
+    tiberius::Config::from_ado_string(dsn).map_err(|_| "SQL Server DSN 无效".into())
+}
+
+#[test]
+fn rejects_conflicting_certificate_options() {
+    assert!(ado_config("server=localhost;TrustServerCertificate=true", true).is_err());
+    assert!(
+        ado_config(
+            "server=localhost;TrustServerCertificate=yes;TrustServerCertificateCA=cert.pem",
+            false
+        )
+        .is_err()
+    );
+    assert!(ado_config("server=localhost;Encrypt=true", true).is_ok());
 }

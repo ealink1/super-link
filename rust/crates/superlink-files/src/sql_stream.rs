@@ -78,15 +78,46 @@ pub fn statements<F>(
     cancel: &dyn Cancellation,
     input: impl Read,
     dialect: &str,
-    mut use_statement: F,
+    use_statement: F,
 ) -> Result<String>
 where
     F: FnMut(&str, u64) -> Result<()>,
 {
+    let mut hasher = Sha256::new();
+    let source = Source {
+        reader: BufReader::with_capacity(64 << 10, input),
+        hasher: Some(&mut hasher),
+        offset: 0,
+    };
+    scan(cancel, source, dialect, use_statement)?;
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// The editor already owns the entire text. Borrow it directly and apply the
+/// same scanner and byte offsets without allocating a file buffer or digest.
+pub fn text_statements(
+    cancel: &dyn Cancellation,
+    input: &str,
+    dialect: &str,
+    use_statement: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<()> {
+    let source = Source {
+        reader: input.as_bytes(),
+        hasher: None,
+        offset: 0,
+    };
+    scan(cancel, source, dialect, use_statement)
+}
+
+fn scan<R: BufRead>(
+    cancel: &dyn Cancellation,
+    mut source: Source<'_, R>,
+    dialect: &str,
+    mut use_statement: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<()> {
     let options = options_for_dialect(dialect);
     let sqlserver = normalize_dialect(dialect) == "sqlserver";
     let mysql = options.hash_comments;
-    let mut source = Source::new(input);
     let mut state = LexState::default();
     let mut previous = 0u8;
 
@@ -97,33 +128,27 @@ where
         let Some(byte) = source.next_byte()? else {
             break;
         };
-        let mut look = [0u8; 2];
-        let look_len = source.peek(&mut look)?;
-        let next = &look[..look_len];
+        let look = source.reader.fill_buf()?;
+        let next = look.first().copied();
+        let second = look.get(1).copied();
 
         if state.consume(byte, next, &mut source)? {
             continue;
         }
 
-        if byte == b'-' && next.first() == Some(&b'-') {
-            let mut two = [0u8; 2];
-            let two_len = source.peek(&mut two)?;
-            if !mysql || two_len < 2 || two[1] <= b' ' {
-                source.next_byte()?;
-                state.line_comment = true;
-                state.statement.push(b' ');
-                continue;
-            }
+        if byte == b'-' && next == Some(b'-') && (!mysql || second.is_none_or(|b| b <= b' ')) {
+            source.next_byte()?;
+            state.line_comment = true;
+            state.statement.push(b' ');
+            continue;
         }
         if mysql && byte == b'#' {
             state.line_comment = true;
             state.statement.push(b' ');
             continue;
         }
-        if byte == b'/' && next.first() == Some(&b'*') {
-            let mut two = [0u8; 2];
-            let two_len = source.peek(&mut two)?;
-            if two_len > 1 && two[1] == b'!' {
+        if byte == b'/' && next == Some(b'*') {
+            if second == Some(b'!') {
                 return Err(FileError::invalid(EXECUTABLE_COMMENT));
             }
             source.next_byte()?;
@@ -154,26 +179,16 @@ where
         state.statement.push(byte);
         previous = byte;
     }
-    state.finish(source.offset, &mut use_statement)?;
-    Ok(hex::encode(source.hasher.finalize()))
+    state.finish(source.offset, &mut use_statement)
 }
 
-/// Buffered reader that hashes every consumed byte.
-struct Source<R: Read> {
-    reader: BufReader<R>,
-    hasher: Sha256,
+struct Source<'a, R> {
+    reader: R,
+    hasher: Option<&'a mut Sha256>,
     offset: u64,
 }
 
-impl<R: Read> Source<R> {
-    fn new(input: R) -> Self {
-        Self {
-            reader: BufReader::with_capacity(64 << 10, input),
-            hasher: Sha256::new(),
-            offset: 0,
-        }
-    }
-
+impl<R: BufRead> Source<'_, R> {
     fn next_byte(&mut self) -> io::Result<Option<u8>> {
         let buffer = self.reader.fill_buf()?;
         if buffer.is_empty() {
@@ -181,16 +196,11 @@ impl<R: Read> Source<R> {
         }
         let byte = buffer[0];
         self.reader.consume(1);
-        self.hasher.update([byte]);
+        if let Some(hasher) = &mut self.hasher {
+            hasher.update([byte]);
+        }
         self.offset += 1;
         Ok(Some(byte))
-    }
-
-    fn peek(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        let buffer = self.reader.fill_buf()?;
-        let length = buffer.len().min(output.len());
-        output[..length].copy_from_slice(&buffer[..length]);
-        Ok(length)
     }
 }
 
@@ -205,7 +215,12 @@ struct LexState {
 }
 
 impl LexState {
-    fn consume<R: Read>(&mut self, byte: u8, next: &[u8], source: &mut Source<R>) -> Result<bool> {
+    fn consume<R: BufRead>(
+        &mut self,
+        byte: u8,
+        next: Option<u8>,
+        source: &mut Source<'_, R>,
+    ) -> Result<bool> {
         if self.line_comment {
             if byte == b'\n' {
                 self.line_comment = false;
@@ -214,11 +229,11 @@ impl LexState {
             return Ok(true);
         }
         if self.depth > 0 {
-            if byte == b'/' && next.first() == Some(&b'*') {
+            if byte == b'/' && next == Some(b'*') {
                 source.next_byte()?;
                 self.depth += 1;
             }
-            if byte == b'*' && next.first() == Some(&b'/') {
+            if byte == b'*' && next == Some(b'/') {
                 source.next_byte()?;
                 self.depth -= 1;
                 if self.depth == 0 {
@@ -230,10 +245,8 @@ impl LexState {
         if !self.dollar.is_empty() {
             self.statement.push(byte);
             if byte == b'$' {
-                let tail: Vec<u8> = self.dollar.as_bytes()[1..].to_vec();
-                let mut peeked = vec![0u8; tail.len()];
-                let length = source.peek(&mut peeked)?;
-                if length == tail.len() && peeked == tail {
+                let tail = &self.dollar.as_bytes()[1..];
+                if source.reader.fill_buf()?.starts_with(tail) {
                     for _ in 0..tail.len() {
                         if let Some(consumed) = source.next_byte()? {
                             self.statement.push(consumed);
@@ -256,7 +269,7 @@ impl LexState {
                 };
             }
             if byte == self.quote {
-                if next.first() == Some(&self.quote) {
+                if next == Some(self.quote) {
                     if let Some(consumed) = source.next_byte()? {
                         self.statement.push(consumed);
                     }
@@ -269,35 +282,27 @@ impl LexState {
         Ok(false)
     }
 
-    fn open_dollar<R: Read>(&mut self, source: &mut Source<R>) -> Result<()> {
-        let mut size = 1usize;
-        loop {
-            let mut peeked = vec![0u8; size];
-            let length = source.peek(&mut peeked)?;
-            if length < size {
-                return Ok(());
-            }
-            let character = peeked[size - 1];
-            if character == b'$' {
-                let tag = String::from_utf8_lossy(&peeked).into_owned();
-                self.dollar = String::from("$");
-                self.dollar.push_str(&tag);
-                let opened = self.dollar.clone();
-                self.statement.extend_from_slice(opened.as_bytes());
-                for _ in 0..size {
+    fn open_dollar<R: BufRead>(&mut self, source: &mut Source<'_, R>) -> Result<()> {
+        let look = source.reader.fill_buf()?;
+        for (i, &byte) in look.iter().enumerate() {
+            if byte == b'$' {
+                let tag = &look[..=i];
+                self.dollar.push('$');
+                // The tag characters above are all ASCII.
+                self.dollar.push_str(
+                    std::str::from_utf8(tag).map_err(|_| FileError::invalid(INVALID_TEXT))?,
+                );
+                self.statement.extend_from_slice(self.dollar.as_bytes());
+                for _ in 0..=i {
                     source.next_byte()?;
                 }
-                return Ok(());
+                break;
             }
-            let allowed = character == b'_'
-                || character.is_ascii_lowercase()
-                || character.is_ascii_uppercase()
-                || (size > 1 && character.is_ascii_digit());
-            if !allowed {
-                return Ok(());
+            if !(byte == b'_' || byte.is_ascii_alphabetic() || (i > 0 && byte.is_ascii_digit())) {
+                break;
             }
-            size += 1;
         }
+        Ok(())
     }
 
     fn emit<F>(&mut self, offset: u64, use_statement: &mut F) -> Result<()>
@@ -306,18 +311,14 @@ impl LexState {
     {
         let raw = std::mem::take(&mut self.statement);
         let text = String::from_utf8(raw).map_err(|_| FileError::invalid(INVALID_TEXT))?;
-        let text = text
-            .strip_prefix('\u{feff}')
-            .unwrap_or(&text)
-            .trim()
-            .to_string();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).trim();
         if text.is_empty() {
             return Ok(());
         }
         if text.contains('\0') {
             return Err(FileError::invalid(INVALID_TEXT));
         }
-        use_statement(&text, offset)
+        use_statement(text, offset)
     }
 
     fn finish<F>(&mut self, offset: u64, use_statement: &mut F) -> Result<()>
@@ -328,5 +329,68 @@ impl LexState {
             return Err(FileError::invalid(UNCLOSED));
         }
         self.emit(offset, use_statement)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cancel::{CancelFlag, NeverCancelled};
+
+    #[test]
+    fn borrowed_and_file_sql_have_the_same_statements_and_offsets() {
+        for (dialect, sql) in [
+            (
+                "postgres",
+                "\u{feff}SELECT $a1$汉字; $; $a1$, $$b;c$$; SELECT 1",
+            ),
+            ("mysql", "# skip;\n SELECT `x;y`, 'z;z'; -- skip\n SELECT 2"),
+            (
+                "sqlserver",
+                "SELECT [a;b], 'a'';b'; /* nested /* ; */ */ SELECT 3;",
+            ),
+            ("sqlite", "SELECT '😀;'; -- end\n SELECT 42"),
+        ] {
+            let mut file = Vec::new();
+            let digest = statements(&NeverCancelled, sql.as_bytes(), dialect, |s, n| {
+                file.push((s.to_owned(), n));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(digest, hex::encode(Sha256::digest(sql.as_bytes())));
+            let mut borrowed = Vec::new();
+            text_statements(&NeverCancelled, sql, dialect, |s, n| {
+                borrowed.push((s.to_owned(), n));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(file, borrowed);
+            assert_eq!(borrowed.len(), 2);
+        }
+    }
+
+    #[test]
+    fn editor_scans_across_file_buffer_boundaries_and_rejects_invalid_input() {
+        let text = format!("{}/* ; */ SELECT 1;", " ".repeat(65535));
+        let mut seen = vec![];
+        text_statements(&NeverCancelled, &text, "sqlite", |sql, _| {
+            seen.push(sql.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, ["SELECT 1"]);
+        for malformed in [
+            "SELECT '",
+            "/*! invalid */",
+            "SELECT \0",
+            "SELECT $tag$body",
+        ] {
+            assert!(
+                text_statements(&NeverCancelled, malformed, "postgres", |_, _| Ok(())).is_err()
+            );
+        }
+        let flag = CancelFlag::new();
+        flag.cancel();
+        assert!(text_statements(&flag, "SELECT 1", "sqlite", |_, _| Ok(())).is_err());
     }
 }

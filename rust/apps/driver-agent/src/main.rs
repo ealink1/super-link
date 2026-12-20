@@ -2,38 +2,70 @@
 mod catalog;
 mod catalog_constraints;
 mod catalog_ddl;
+#[cfg(service_agent)]
 mod catalog_objects;
+#[cfg(not(duck_only))]
 mod connection;
+#[cfg(extended_sdk)]
 mod dameng;
+#[cfg(duckdb_sdk)]
 mod duckdb;
+#[cfg(service_agent)]
 mod elasticsearch;
+#[cfg(extended_sdk)]
 mod gauss;
+#[cfg(service_agent)]
 mod http;
+#[cfg(extended_sdk)]
 mod iotdb;
+#[cfg(extended_sdk)]
 mod iris;
+#[cfg(extended_sdk)]
 mod iris_codec;
+#[cfg(service_agent)]
 mod kafka;
+#[cfg(service_agent)]
 mod mongo;
+#[cfg(service_agent)]
 mod mqtt;
+#[cfg(not(duck_only))]
 mod navicat;
+#[cfg(not(duck_only))]
 mod navicat_codec;
+#[cfg(not(duck_only))]
 mod network;
+#[cfg(extended_sdk)]
 mod numeric;
+#[cfg(oracle_sdk)]
 mod oracle;
 mod protocol;
+#[cfg(service_agent)]
 mod pulsar;
+#[cfg(not(core_agent))]
+mod query_kind;
+#[cfg(service_agent)]
 mod redis;
+#[cfg(service_agent)]
 mod rocketmq;
+#[cfg(service_agent)]
 mod rocketmq_decode;
 mod rows;
 mod runtime;
+#[cfg(service_agent)]
 mod services;
+#[cfg(not(duck_only))]
+mod sql;
+#[cfg(duck_only)]
+#[path = "duckdb/local.rs"]
 mod sql;
 mod sql_catalog;
 mod streaming;
+#[cfg(any(extended_sdk, service_agent))]
 mod tls;
 
+#[cfg(sqlserver_sdk)]
 mod sqlserver;
+#[cfg(service_agent)]
 mod vectors;
 
 use serde_json::{Value, json};
@@ -129,6 +161,61 @@ fn driver_kind() -> io::Result<String> {
             .unwrap_or_default()
             .to_string()
     };
+    if cfg!(service_agent)
+        != matches!(
+            kind.as_str(),
+            "redis"
+                | "mongodb"
+                | "kafka"
+                | "mqtt"
+                | "pulsar"
+                | "rocketmq"
+                | "qdrant"
+                | "chroma"
+                | "milvus"
+                | "nacos"
+                | "rabbitmq"
+                | "tdengine"
+                | "trino"
+                | "elasticsearch"
+        )
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "驱动与服务模块不匹配",
+        ));
+    }
+    #[cfg(all(core_agent, not(service_agent)))]
+    if !matches!(kind.as_str(), "sqlite" | "mysql" | "mariadb" | "postgres") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "非基础 SQL 驱动",
+        ));
+    }
+    let supported = match env!("CARGO_PKG_NAME") {
+        "superlink-oracle-agent" => matches!(kind.as_str(), "oracle" | "oceanbase"),
+        "superlink-sqlserver-agent" => kind == "sqlserver",
+        "superlink-duckdb-agent" => kind == "duckdb",
+        "superlink-extended-agent" => !matches!(
+            kind.as_str(),
+            "custom"
+                | "oracle"
+                | "oceanbase"
+                | "sqlserver"
+                | "duckdb"
+                | "sqlite"
+                | "mysql"
+                | "mariadb"
+                | "postgres"
+        ),
+        _ => true,
+    };
+    if !supported {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "驱动与数据库 SDK 不匹配",
+        ));
+    }
     superlink_domain::resolve(&kind)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "驱动类型无效"))?;
     Ok(kind)

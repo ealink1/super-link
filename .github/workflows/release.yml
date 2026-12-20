@@ -9,9 +9,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing immutable version tag, e.g. v0.2.0'
-        required: true
+        description: 'Immutable version tag. Leave blank only for native rehearsal on the selected commit.'
+        required: false
         type: string
+      rehearsal:
+        description: 'native runs unsigned. ga signs and notarizes. Both stop before creating releases.'
+        type: choice
+        default: 'none'
+        options: ['none', 'native', 'ga']
       publish:
         description: 'Publish publicly after validation (requires signing keys)'
         default: false
@@ -31,18 +36,37 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       sha: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.source.outputs.tag }}
-      signed: ${{ steps.keys.outputs.signed }}
+      signed: ${{ steps.keys.outputs.signed || 'false' }}
+      rehearsal: ${{ steps.mode.outputs.rehearsal }}
+      official: ${{ steps.mode.outputs.official }}
+      public: ${{ steps.mode.outputs.public }}
     steps:
       - name: Select workflow mode
         id: mode
-        run: echo "warm_cache=$WARM_CACHE" >> "$GITHUB_OUTPUT"
+        env:
+          REHEARSAL: ${{ inputs.rehearsal || 'none' }}
+          PUBLIC: ${{ (github.event_name == 'push' && github.ref_type == 'tag') || inputs.publish || false }}
+        run: |
+          if [[ "$REHEARSAL" != none && "$PUBLIC" == true ]]; then
+            echo "A rehearsal cannot publish" >&2
+            exit 1
+          fi
+          official=$PUBLIC
+          if [[ "$REHEARSAL" == ga ]]; then official=true; fi
+          {
+            echo "rehearsal=$REHEARSAL"
+            echo "official=$official"
+            echo "warm_cache=$WARM_CACHE"
+            echo "public=$PUBLIC"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: env.WARM_CACHE == 'false'
         with:
           fetch-depth: 0
           # 手动触发时默认检出 default 分支，而发布 tag 可能在别的分支上；
           # 这里检出全部历史与 tag，后续按解析出的 tag 提交构建。
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         if: env.WARM_CACHE == 'false'
         with:
@@ -52,38 +76,58 @@ jobs:
         id: source
         shell: bash
         env:
-          SUPERLINK_TAG: ${{ inputs.tag || github.ref_name }}
+          SUPERLINK_TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}
+          REHEARSAL: ${{ steps.mode.outputs.rehearsal }}
         run: |
           python3 - <<'PY'
           import os, subprocess, sys
           sys.path.insert(0, 'tools')
           from release_platforms import version_text
           tag = os.environ['SUPERLINK_TAG']
+          if not tag and os.environ['REHEARSAL'] == 'native':
+              import tomllib
+              with open('rust/Cargo.toml', 'rb') as file:
+                  version = version_text(tomllib.load(file)['workspace']['package']['version'])
+              sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  output.write(f'version={version}\nsha={sha}\n')
+              sys.exit(0)
           if not tag.startswith('v'):
               raise SystemExit('release tag must start with v')
           version = version_text(tag)
           sha = subprocess.check_output(
               ['git', 'rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}'],
               text=True).strip()
-          # 校验 tag 提交存在于本地历史即可；手动触发不再要求它在某个分支顶端。
+          if subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != sha:
+              raise SystemExit('checkout and immutable version tag differ')
           if subprocess.run(['git', 'cat-file', '-e', sha + '^{commit}']).returncode != 0:
               raise SystemExit('tag commit is unavailable in the checkout')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'tag={tag}\nversion={version}\nsha={sha}\n')
           PY
       - name: Report signing availability
-        if: env.WARM_CACHE == 'false'
+        if: env.WARM_CACHE == 'false' && steps.mode.outputs.rehearsal != 'native'
         id: keys
         env:
-          SUPERLINK_RELEASE_PRIVATE_KEY: ${{ secrets.SUPERLINK_RELEASE_PRIVATE_KEY }}
+          HAS_SIGNING_KEY: ${{ secrets.SUPERLINK_RELEASE_PRIVATE_KEY != '' }}
           SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
         run: |
-          if [ -n "$SUPERLINK_RELEASE_PRIVATE_KEY" ] && [ -n "$SUPERLINK_RELEASE_PUBLIC_KEY" ]; then
+          if [ "$HAS_SIGNING_KEY" = true ] && [ -n "$SUPERLINK_RELEASE_PUBLIC_KEY" ]; then
             echo 'signed=true' >> "$GITHUB_OUTPUT"
           else
             echo 'Release keys are not configured; the update manifest will not be published.' >&2
             echo 'signed=false' >> "$GITHUB_OUTPUT"
           fi
+      - name: Check GA prerequisites before building
+        if: steps.mode.outputs.official == 'true'
+        env:
+          SIGNED: ${{ steps.keys.outputs.signed }}
+          GA_RUNNER: ${{ vars.SUPERLINK_GA_RUNNER }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          test "$SIGNED" = true || { echo 'Missing update signing keys'; exit 1; }
+          test -n "$GA_RUNNER" || { echo 'Missing dedicated eight-hour GA runner'; exit 1; }
+          PYTHONPATH=tools python3 -c "import os; from freeze_trust import require_newer; require_newer(os.environ['VERSION'])"
 
   build:
     needs: prepare
@@ -105,7 +149,8 @@ jobs:
           - runner: windows-11-arm
             goos: windows
             goarch: arm64
-    runs-on: ${{ matrix.runner }}
+    # Only official builds select pre-provisioned signing images.
+    runs-on: ${{ needs.prepare.outputs.official == 'true' && fromJSON(vars.SUPERLINK_SIGNING_RUNNERS || '{}')[format('{0}-{1}', matrix.goos, matrix.goarch)] || matrix.runner }}
     env:
       # 四平台并行构建，每个 runner 用满核数；此前限制为 2 让矩阵最慢项
       # 从约 25 分钟涨到 54 分钟。
@@ -116,16 +161,26 @@ jobs:
       WARM_CACHE: ${{ needs.prepare.outputs.warm_cache }}
       SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
       SUPERLINK_VERSION: ${{ needs.prepare.outputs.version }}
+      SUPERLINK_MAC_SIGN_IDENTITY: ${{ needs.prepare.outputs.official == 'true' && vars.SUPERLINK_MAC_SIGN_IDENTITY || '' }}
+      SUPERLINK_MAC_NOTARY_PROFILE: ${{ needs.prepare.outputs.official == 'true' && vars.SUPERLINK_MAC_NOTARY_PROFILE || '' }}
+      SUPERLINK_WINDOWS_CERT_SHA1: ${{ needs.prepare.outputs.official == 'true' && vars.SUPERLINK_WINDOWS_CERT_SHA1 || '' }}
+      SUPERLINK_WINDOWS_TIMESTAMP_URL: ${{ needs.prepare.outputs.official == 'true' && vars.SUPERLINK_WINDOWS_TIMESTAMP_URL || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha || github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         id: rust
       - uses: actions/setup-python@v5
         if: env.WARM_CACHE == 'false'
         with:
           python-version: '3.12'
+      - name: Check native signing identity and notary access
+        if: needs.prepare.outputs.official == 'true'
+        env:
+          SUPERLINK_HOSTED_RUNNER: ${{ runner.environment }}
+        run: python tools/ga_signing.py "${{ matrix.goos }}" "${{ matrix.goarch }}"
       # 标签可以读取 main 的缓存，但不能读取其他标签写入的缓存。
       # 固定键避免每次发版重存数 GB；Cargo 按指纹重编发生变化的依赖。
       - name: Restore release compiler cache
@@ -176,7 +231,7 @@ jobs:
         if: env.WARM_CACHE == 'true' && steps.release-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          cargo build --locked --manifest-path rust/Cargo.toml --release -p superlink-driver-agent
+          cargo build --locked --manifest-path rust/Cargo.toml --release -p superlink-driver-agent -p superlink-sql-agent -p superlink-service-agent -p superlink-oracle-agent -p superlink-sqlserver-agent -p superlink-duckdb-agent -p superlink-extended-agent
           cargo build --locked --manifest-path rust/Cargo.toml --release -p superlink -p superlink-update-helper
       - name: Save release compiler cache on main
         if: env.WARM_CACHE == 'true' && steps.release-cache.outputs.cache-hit != 'true'
@@ -199,8 +254,24 @@ jobs:
           if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is unavailable' }
       - name: Build application package and drivers
         if: env.WARM_CACHE == 'false'
+        env:
+          SUPERLINK_NOTARY_RECEIPTS: ${{ runner.temp }}/superlink-notary-${{ github.run_id }}-${{ github.run_attempt }}
         shell: bash
         run: python tools/build.py --package --all-drivers --version "$SUPERLINK_VERSION" --dist dist
+      - name: Check workspace migration and rollback before upload
+        if: env.WARM_CACHE == 'false'
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path rust/Cargo.toml -p superlink-tools -p superlink-update -p superlink-update-helper -p superlink-infra --lib --bins --test apply
+          python tools/test_rc_release.py
+          python tools/test_freeze.py
+          python tools/test_ga.py
+          python tools/test_release_audit.py
+          python tools/test_ga_rehearsal.py
+      - name: Exercise packaged helper with disk and process faults
+        if: env.WARM_CACHE == 'false' && runner.os == 'macOS'
+        shell: bash
+        run: python tools/rc2_acceptance.py --faults-only bin/SuperLink.app/Contents/MacOS/update-helper
       - name: Verify Windows application manifest
         if: env.WARM_CACHE == 'false' && runner.os == 'Windows'
         shell: pwsh
@@ -229,8 +300,23 @@ jobs:
         if: env.WARM_CACHE == 'false'
         shell: bash
         run: |
-          python tools/verify_release.py --version "$SUPERLINK_VERSION" \
+          python tools/verify_release.py --require-all-drivers --version "$SUPERLINK_VERSION" \
             --platform "${{ matrix.goos }}/${{ matrix.goarch }}"
+      - name: Exercise isolated native installation, rollback and upgrade
+        if: env.WARM_CACHE == 'false'
+        shell: bash
+        env:
+          SUPERLINK_HOSTED_RUNNER: ${{ runner.environment }}
+          SUPERLINK_OFFICIAL: ${{ needs.prepare.outputs.official }}
+          SUPERLINK_NOTARY_RECEIPTS: ${{ runner.temp }}/superlink-notary-${{ github.run_id }}-${{ github.run_attempt }}
+          REHEARSAL: ${{ needs.prepare.outputs.rehearsal }}
+          SUPERLINK_SOURCE: ${{ needs.prepare.outputs.sha }}
+        run: |
+          python -m pip install psutil
+          args=(--version "$SUPERLINK_VERSION" --arch "${{ matrix.goarch }}" --source "$SUPERLINK_SOURCE")
+          if [[ "$SUPERLINK_OFFICIAL" == true ]]; then args+=(--official); fi
+          if [[ "$REHEARSAL" == native ]]; then args+=(--rehearsal); fi
+          python tools/freeze_native.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: env.WARM_CACHE == 'false'
         with:
@@ -239,17 +325,55 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  release:
+  ga:
     needs: [prepare, build]
-    if: needs.prepare.outputs.warm_cache == 'false'
+    if: needs.prepare.outputs.official == 'true'
+    runs-on: ${{ vars.SUPERLINK_GA_RUNNER || 'macos-15' }}
+    timeout-minutes: 600
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-darwin-arm64
+          path: candidate
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise the same packaged desktop and driver for eight hours
+        env:
+          SOURCE: ${{ needs.prepare.outputs.sha }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python -m pip install psutil
+          cargo build --locked --manifest-path rust/Cargo.toml -p superlink-app --example database_acceptance
+          python tools/ga_soak.py --official --version "$VERSION" --source "$SOURCE" --dist candidate --log ga-soak.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ga-soak
+          path: ga-soak.jsonl
+          if-no-files-found: error
+
+  audit:
+    needs: [prepare, build, ga]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' &&
+      needs.prepare.outputs.warm_cache == 'false' &&
+      (needs.prepare.outputs.official == 'false' || needs.ga.result == 'success')
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -258,17 +382,20 @@ jobs:
         with:
           pattern: dist-*
           path: incoming
-          merge-multiple: true
+          merge-multiple: false
       - name: Collect platform products
         run: |
-          mkdir -p dist
-          find incoming -type f -exec cp -n {} dist/ \;
-          ls -la dist
+          python tools/freeze_trust.py
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.official == 'true'
+        with:
+          name: ga-soak
+          path: qualification
       - name: Verify complete release matrix
         env:
           SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
         run: |
-          python tools/verify_release.py --version "${{ needs.prepare.outputs.version }}" \
+          python tools/verify_release.py --require-all-drivers --version "${{ needs.prepare.outputs.version }}" \
             --public-key "$SUPERLINK_RELEASE_PUBLIC_KEY"
       - name: Sign the update manifest
         if: needs.prepare.outputs.signed == 'true'
@@ -292,15 +419,68 @@ jobs:
           python tools/release_notes.py "${args[@]}"
       - name: Write release checksums
         run: |
-          python tools/verify_release.py --version "${{ needs.prepare.outputs.version }}" \
+          python tools/verify_release.py --require-all-drivers --version "${{ needs.prepare.outputs.version }}" \
             --public-key "${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}" --checksums
+      - name: Audit the final distribution before using release credentials
+        if: needs.prepare.outputs.official == 'true'
+        env:
+          SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
+        run: |
+          python tools/publish_release.py --audit-only --dist dist \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --tag "${{ needs.prepare.outputs.tag }}" --source "${{ needs.prepare.outputs.sha }}"
+      - name: Preserve audited release metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: audited-metadata
+          path: |
+            dist/SHA256SUMS.txt
+            dist/RELEASE_NOTES.md
+            dist/manifest.json
+            dist/manifest.json.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: [prepare, audit]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.audit.result == 'success' &&
+      needs.prepare.outputs.rehearsal == 'none' && needs.prepare.outputs.warm_cache == 'false'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: incoming
+          merge-multiple: false
+      - run: python tools/freeze_trust.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: audited-metadata
+          path: dist
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.public == 'true'
+        with:
+          name: ga-soak
+          path: qualification
       - name: Create draft releases and upload verified assets
         env:
+          SUPERLINK_RELEASE_PUBLIC_KEY: ${{ vars.SUPERLINK_RELEASE_PUBLIC_KEY }}
           GH_TOKEN: ${{ github.token }}
           SUPERLINK_DRIVER_RELEASE_TOKEN: ${{ secrets.SUPERLINK_DRIVER_RELEASE_TOKEN }}
           # tag 推送代表正式发版：两个仓库的 Release 构建校验后直接公开。
           # 手动触发仍按输入决定，留出先出草稿再检查的余地。
-          SUPERLINK_PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+          SUPERLINK_PUBLISH: ${{ needs.prepare.outputs.public }}
         run: |
           python tools/publish_release.py \
             --version "${{ needs.prepare.outputs.version }}" \

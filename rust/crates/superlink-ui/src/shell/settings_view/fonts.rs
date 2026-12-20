@@ -39,6 +39,44 @@ impl SuperLinkApp {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child("SQL 列表与表格行高")
+                        .children([(-1, "紧凑"), (0, "标准"), (1, "舒适")].into_iter().map(
+                            |(value, label)| {
+                                let chosen = self
+                                    .settings
+                                    .get("sql.density")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(0)
+                                    == value;
+                                div()
+                                    .id(label)
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(if chosen {
+                                        theme.accent_soft
+                                    } else {
+                                        theme.button
+                                    })
+                                    .text_color(if chosen { theme.accent } else { theme.text })
+                                    .hover(move |s| s.bg(theme.accent.opacity(0.16)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.settings.set("sql.density", serde_json::json!(value));
+                                        crate::ui_typography::set_density(value);
+                                        cx.refresh_windows();
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            },
+                        )),
+                )
                 .child(self.settings_label("调整界面基础字号与字重，立即生效并自动保存。"))
                 .child(
                     div()

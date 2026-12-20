@@ -41,7 +41,7 @@ impl Perform for Screen {
                     47 | 1047 | 1049 if enabled && self.alternate.is_none() => {
                         let grid = std::mem::replace(
                             &mut self.grid,
-                            vec![vec![Cell::default(); self.cols]; self.rows],
+                            vec![super::Row::from(vec![Cell::default(); self.cols]); self.rows],
                         );
                         self.alternate = Some((grid, self.cursor_row, self.cursor_col));
                         // 全屏程序会重新设置滚动区域；先复位，避免主屏带过来
@@ -52,17 +52,7 @@ impl Perform for Screen {
                         self.cursor_col = 0;
                     }
                     47 | 1047 | 1049 if !enabled => {
-                        if let Some((mut grid, row, col)) = self.alternate.take() {
-                            grid.resize(self.rows, vec![Cell::default(); self.cols]);
-                            for line in &mut grid {
-                                line.resize(self.cols, Cell::default());
-                            }
-                            self.grid = grid;
-                            self.scroll_top = 0;
-                            self.scroll_bottom = self.rows - 1;
-                            self.cursor_row = row.min(self.rows - 1);
-                            self.cursor_col = col.min(self.cols - 1);
-                        }
+                        self.restore_main_grid();
                     }
                     _ => {}
                 }

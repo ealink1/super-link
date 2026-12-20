@@ -11,7 +11,17 @@ impl DuckDb {
     }
 
     pub fn open(config: &ConnectionConfig) -> Result<Self, String> {
-        let connection = if config.database.is_empty() || config.database == ":memory:" {
+        let memory = config.database.is_empty() || config.database == ":memory:";
+        let connection = if config.read_only {
+            if memory {
+                return Err("DuckDB 只读连接需要已有的数据库文件".into());
+            }
+            let flags = duckdb::Config::default()
+                .access_mode(duckdb::AccessMode::ReadOnly)
+                .and_then(|flags| flags.enable_external_access(false))
+                .map_err(|_| "DuckDB 无法启用只读保护")?;
+            Connection::open_with_flags(&config.database, flags)
+        } else if memory {
             Connection::open_in_memory()
         } else {
             Connection::open(&config.database)
@@ -45,7 +55,7 @@ impl DuckDb {
             .connection
             .prepare(text)
             .map_err(|_| "DuckDB SQL 准备失败")?;
-        if !crate::oracle::is_query(text)
+        if !crate::sql::is_query(text)
             && !text.trim_start().to_ascii_uppercase().starts_with("PRAGMA")
         {
             return Ok(ResultSet {

@@ -1,6 +1,6 @@
 //! Streaming export of query results to six formats.
 //!
-//! The encoder enforces the Go budgets: at most 5,000,000 rows, 16,384
+//! The encoder enforces format-specific row limits, 16,384
 //! columns, 1 MiB per field and 8 GiB of output. Rows are written as they
 //! arrive so a large result never has to be materialised first.
 
@@ -19,7 +19,9 @@ use crate::atomic::{self, AtomicTemp};
 use crate::cancel::{self, Cancellation};
 use crate::dialect::{quote_identifier, sql_literal};
 use crate::error::{FileError, Result};
-use crate::limits::{MAX_EXPORT_BYTES, MAX_EXPORT_COLUMNS, MAX_EXPORT_ROWS, MAX_FIELD_BYTES};
+use crate::limits::{
+    MAX_CSV_ROWS, MAX_EXPORT_BYTES, MAX_EXPORT_COLUMNS, MAX_EXPORT_ROWS, MAX_FIELD_BYTES,
+};
 use crate::value::Cell;
 
 use self::budget::QuotaWriter;
@@ -206,8 +208,15 @@ impl<'a> Encoder<'a> {
         if !self.started || self.finished {
             return Err(FileError::invalid("export encoder is not accepting rows"));
         }
-        if self.count >= MAX_EXPORT_ROWS {
-            return Err(FileError::invalid("export exceeds 5,000,000 rows"));
+        let limit = if self.format == Format::Csv {
+            MAX_CSV_ROWS
+        } else {
+            MAX_EXPORT_ROWS
+        };
+        if self.count >= limit {
+            return Err(FileError::invalid(format!(
+                "导出超过 {limit} 行，请按主键范围分批导出"
+            )));
         }
         let mut row = Vec::with_capacity(self.indices.len());
         for (column, index) in self.indices.iter().enumerate() {
@@ -469,6 +478,26 @@ where
         encoder.finish()?;
         encoder.count()
     };
-    temp.commit(&destination, overwrite)?;
+    temp.commit_checked(&destination, overwrite, cancel)?;
     Ok(count)
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    #[test]
+    fn csv_has_a_separate_bounded_row_limit() {
+        for (format, limit) in [(Format::Csv, 10_000_000), (Format::Json, 5_000_000)] {
+            let mut encoder = Encoder::new(
+                io::sink(),
+                &crate::cancel::NeverCancelled,
+                ExportOptions::new(format),
+            )
+            .unwrap();
+            encoder.set_columns(&["n".to_string()]).unwrap();
+            encoder.count = limit - 1;
+            encoder.consume_row_values(&[Cell::Int(1)]).unwrap();
+            assert!(encoder.consume_row_values(&[Cell::Int(2)]).is_err());
+        }
+    }
 }

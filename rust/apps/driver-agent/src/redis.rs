@@ -101,9 +101,13 @@ impl Redis {
         for arg in args {
             command.arg(arg);
         }
-        let value: Reply = command
-            .query(self.connection.as_mut())
-            .map_err(|_| "Redis 命令执行失败")?;
+        let value: Reply = command.query(self.connection.as_mut()).map_err(|error| {
+            if error.is_io_error() {
+                "Redis 连接中断，执行结果未确认，请先核对再重试"
+            } else {
+                "Redis 命令执行失败"
+            }
+        })?;
         Ok(crate::rows::json_rows(json!({"value":reply(value)}), limit))
     }
     pub fn databases(&mut self) -> Result<Vec<String>, String> {

@@ -108,7 +108,7 @@ impl SuperLinkApp {
         cx.notify();
     }
 
-    fn focus_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.database_export.open {
             self.database_export.return_focus = window.focused(cx);
         }

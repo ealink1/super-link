@@ -56,6 +56,27 @@ pub fn save(
     overwrite: bool,
 ) -> Result<()> {
     validate(text)?;
+    save_text(cancel, path, text, overwrite)
+}
+
+/// A Markdown export may also contain the generated title and heading.
+pub fn save_note(
+    cancel: &dyn Cancellation,
+    path: impl AsRef<Path>,
+    text: &str,
+    overwrite: bool,
+) -> Result<()> {
+    if text.len() > superlink_domain::note::MAX_NOTE_BODY + 1024 || text.contains('\0') {
+        return Err(FileError::invalid("笔记过大或包含空字符"));
+    }
+    save_text(cancel, path, text, overwrite)
+}
+fn save_text(
+    cancel: &dyn Cancellation,
+    path: impl AsRef<Path>,
+    text: &str,
+    overwrite: bool,
+) -> Result<()> {
     cancel::check(cancel)?;
     let path = path.as_ref();
     if !path.is_absolute() {
@@ -69,5 +90,5 @@ pub fn save(
             .map_err(|error| FileError::io("write SQL file", error))?;
     }
     cancel::check(cancel)?;
-    temp.commit(path, overwrite)
+    temp.commit_checked(path, overwrite, cancel)
 }

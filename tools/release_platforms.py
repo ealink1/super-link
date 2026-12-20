@@ -61,3 +61,26 @@ def download_record(path, version, goos, arch, format_name):
     return {'os': goos, 'arch': arch, 'format': format_name, 'filename': path.name,
             'size': path.stat().st_size, 'sha256': digest(path),
             'url': (DRIVER_BASE_URL if format_name == 'agent' else BASE_URL) + 'v' + version + '/' + path.name}
+
+
+SERVICE_DRIVERS = frozenset({'redis', 'mongodb', 'mqtt', 'kafka', 'rocketmq', 'pulsar',
+                             'qdrant', 'chroma', 'milvus', 'nacos', 'rabbitmq', 'tdengine',
+                             'trino', 'elasticsearch'})
+SQL_DRIVERS = frozenset({'postgres', 'mysql', 'mariadb', 'sqlite'})
+
+
+def agent_package(kind):
+    if kind in SERVICE_DRIVERS:
+        return 'superlink-service-agent'
+    if kind in SQL_DRIVERS:
+        return 'superlink-sql-agent'
+    if kind in ('oracle', 'oceanbase'):
+        return 'superlink-oracle-agent'
+    if kind in ('duckdb', 'sqlserver'):
+        return f'superlink-{kind}-agent'
+    # Only custom profiles select their backend at runtime.
+    return 'superlink-driver-agent' if kind == 'custom' else 'superlink-extended-agent'
+
+
+def agent_build_args(kinds):
+    return [arg for name in sorted({agent_package(kind) for kind in kinds}) for arg in ('-p', name)]

@@ -144,7 +144,12 @@ where
             result = reader.read(&mut buffer) => result?,
         };
         if read == 0 {
-            writer.flush().await?;
+            tokio::select! {
+                biased;
+                _ = options.cancel.cancelled() => return Err(TerminalError::Cancelled),
+                result = writer.flush() => result?,
+            }
+            options.cancel.check()?;
             return Ok(total);
         }
         total = total.saturating_add(read as u64);

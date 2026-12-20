@@ -14,7 +14,7 @@
 //!    or [`receive_artifact`] streams a download into place after checking it.
 //! 2. [`prepare_update`] extracts the verified archive beside the installed
 //!    bundle and returns an [`ApplyRequest`].
-//! 3. [`apply_staged`] swaps the bundles with two renames, or
+//! 3. [`apply_staged`] swaps the bundles, or
 //!    [`apply_staged_with`] additionally rolls back when the new build fails
 //!    its first-launch check.
 //!
@@ -34,12 +34,14 @@ mod paths;
 mod platform;
 mod prepare;
 mod scratch;
+mod swap;
 mod trusted_url;
 mod verify;
 mod version;
 
 pub use apply::{
-    ApplyReport, ApplyRequest, StateRestore, apply_staged, apply_staged_with, validate_request,
+    ApplyReport, ApplyRequest, StateRestore, apply_staged, apply_staged_guarded, apply_staged_with,
+    recover_interrupted, validate_request,
 };
 pub use archive::{Limits, safe_archive_path, stage_archive, stage_archive_with};
 pub use cleanup::CleanupPlan;

@@ -6,9 +6,6 @@
 
 use super::*;
 
-/// 选中行沿用对象树的绿色底，保证两处选中语义一致。
-const SELECTED_GREEN: u32 = 0x17823b;
-const SELECTED_ALPHA: f32 = 0.18;
 const LIST_MAX_HEIGHT: f32 = 280.0;
 const ROW_HEIGHT: f32 = 30.0;
 /// 弹层与输入框之间的间距。
@@ -45,7 +42,7 @@ impl QueryPage {
     pub(super) fn new_scope_search(cx: &mut Context<Self>) -> Entity<SqlEditor> {
         let editor = cx.new(|cx| {
             let mut editor = SqlEditor::new(cx);
-            editor.set_placeholder("数据库 / Namespace", cx);
+            editor.set_placeholder("选择数据库", cx);
             editor
         });
         let weak = cx.entity().downgrade();
@@ -122,9 +119,14 @@ impl QueryPage {
             return;
         }
         let scope = self.scope.clone();
+        let hint = match self.profile.as_ref().map(|p| p.config.kind.as_str()) {
+            Some("redis") => "选择 DB",
+            Some("sqlite" | "duckdb") => "数据库文件",
+            _ => "选择数据库",
+        };
         self.scope_search.update(cx, |editor, cx| {
             let placeholder = if scope.is_empty() {
-                "数据库 / Namespace".to_string()
+                hint.to_string()
             } else {
                 scope.clone()
             };
@@ -258,7 +260,14 @@ impl QueryPage {
     }
 
     fn apply_scope(&mut self, value: String, cx: &mut Context<Self>) {
-        self.stop_query(cx);
+        self.review = None;
+        if self.running {
+            self.scope_open = false;
+            self.sync_scope_input(cx);
+            self.status = "执行中，请等待完成或停止后再切换数据库".into();
+            cx.notify();
+            return;
+        }
         self.scope = value;
         self.scope_open = false;
         self.sync_scope_input(cx);
@@ -275,7 +284,7 @@ impl QueryPage {
         let needle = self.scope_search.read(cx).text().to_string();
         let matches = filter_scope_options(&self.scope_options, &needle);
         let cursor = self.scope_cursor.min(matches.len().saturating_sub(1));
-        let selected_bg = gpui::Hsla::from(gpui::rgb(SELECTED_GREEN)).opacity(SELECTED_ALPHA);
+        let selected_bg = theme.accent_soft;
 
         let mut list = div()
             .id("query-scope-list")

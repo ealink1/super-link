@@ -6,6 +6,9 @@ impl SuperLinkApp {
         let Some(bench) = self.workbench.as_ref() else {
             return div().into_any_element();
         };
+        if bench.sync_progress.is_some() {
+            return self.comparison_panel(bench, cx);
+        }
         let tab = bench.tab;
         let operator = crate::workbench::OPERATORS[bench.draft.operator];
         let join_and = bench.draft.join_and;
@@ -17,6 +20,20 @@ impl SuperLinkApp {
             .min_w(px(0.))
             .min_h(px(0.))
             .bg(theme.surface)
+            .when_some(
+                self.profiles
+                    .get(bench.conn)
+                    .filter(|p| p.environment == "prod"),
+                |panel, p| {
+                    panel.child(div().px_3().py_1().text_color(theme.danger).child(format!(
+                        "【生产】{} / {} / {} · {} 行待提交",
+                        p.name,
+                        bench.database,
+                        bench.table,
+                        bench.edits.len()
+                    )))
+                },
+            )
             .text_size(crate::ui_typography::size(12.))
             .text_color(theme.text)
             .children(
@@ -39,6 +56,16 @@ impl SuperLinkApp {
 
         match tab {
             crate::workbench::WorkbenchTab::Data => {
+                if let Some(center) = &bench.er_center {
+                    return panel
+                        .child(self.relations(bench, center, cx))
+                        .into_any_element();
+                }
+                if bench.compare_open {
+                    return panel
+                        .child(self.comparison_panel(bench, cx))
+                        .into_any_element();
+                }
                 if bench.tools_open {
                     panel = panel.child(
                         div().flex().gap_2().px_3().children(

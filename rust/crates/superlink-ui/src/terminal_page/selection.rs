@@ -48,9 +48,7 @@ impl TerminalPage {
             self.screen.rows(),
         );
         let line = self.screen_lines.get(row)?;
-        let column = line
-            .index_for_x(position.x - bounds.left())
-            .unwrap_or(line.len());
+        let column = line.index_for_x(position.x - bounds.left());
         // 选区使用文档绝对行号，滚动后仍锚定原来的文本，并可随滚轮延伸。
         Some((self.screen.absolute_row(row, self.scroll_offset), column))
     }
@@ -96,28 +94,14 @@ impl TerminalPage {
         if from == to {
             return;
         }
-        let mut selected = Vec::new();
-        for row in from.0..=to.0 {
-            let (text, _) = self.screen.document_row(row);
-            let start = if row == from.0 {
-                from.1.min(text.len())
-            } else {
-                0
-            };
-            let end = if row == to.0 {
-                to.1.min(text.len())
-            } else {
-                text.len()
-            };
-            if text.is_char_boundary(start) && text.is_char_boundary(end) && start <= end {
-                selected.push(text[start..end].trim_end().to_string());
-            }
+        let text = self.screen.selected_text(from, to);
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected.join("\n")));
     }
     pub(super) fn selection_quads(
         &self,
-        lines: &[ShapedLine],
+        lines: &[std::rc::Rc<RenderedLine>],
         bounds: Bounds<Pixels>,
         height: Pixels,
     ) -> Vec<PaintQuad> {
@@ -134,14 +118,14 @@ impl TerminalPage {
                     return None;
                 }
                 let start = if absolute == from.0 {
-                    from.1.min(line.len())
+                    from.1.min(line.bytes)
                 } else {
                     0
                 };
                 let end = if absolute == to.0 {
-                    to.1.min(line.len())
+                    to.1.min(line.bytes)
                 } else {
-                    line.len()
+                    line.bytes
                 };
                 let left = line.x_for_index(start);
                 let right = line.x_for_index(end);
@@ -157,6 +141,33 @@ impl TerminalPage {
                 ))
             })
             .collect()
+    }
+}
+
+type Selection = ((usize, usize), (usize, usize));
+
+/// Absolute row indices move only when the oldest rows leave the document.
+pub(super) struct OutputAnchor {
+    pub(super) scrolled: usize,
+    history: usize,
+    alternate: bool,
+}
+
+impl OutputAnchor {
+    pub(super) fn capture(screen: &Screen) -> Self {
+        Self {
+            scrolled: screen.lines_scrolled(),
+            history: screen.absolute_row(0, 0),
+            alternate: screen.alternate_screen(),
+        }
+    }
+    pub(super) fn update(&self, screen: &Screen, ((a, x), (b, y)): Selection) -> Option<Selection> {
+        if self.alternate != screen.alternate_screen() {
+            return None;
+        }
+        let grown = screen.lines_scrolled().checked_sub(self.scrolled)?;
+        let removed = (self.history + grown).saturating_sub(screen.absolute_row(0, 0));
+        Some(((a.checked_sub(removed)?, x), (b.checked_sub(removed)?, y)))
     }
 }
 
@@ -189,5 +200,20 @@ mod tests {
             Some("kaifa@kaifaserver:~/otc/core/api")
         );
         assert_eq!(word_range(line, line.len() - 1), None);
+    }
+    #[test]
+    fn selection_follows_output_and_expires_with_history() {
+        let mut screen = Screen::new(10, 2);
+        let mut parser = vte::Parser::new();
+        screen.feed(&mut parser, &vec![b'\n'; crate::vt::SCROLLBACK_LIMIT + 2]);
+        screen.feed(&mut parser, b"abc");
+        let selected = screen.find_text("abc", None, false).unwrap();
+        let anchor = OutputAnchor::capture(&screen);
+        screen.feed(&mut parser, b"\r\n123\r\n456");
+        let (a, b) = anchor.update(&screen, selected).unwrap();
+        assert_eq!(screen.selected_text(a, b), "abc");
+        assert_eq!(anchor.update(&screen, ((0, 0), (0, 1))), None);
+        screen.feed(&mut parser, b"\x1b[?1049h");
+        assert_eq!(anchor.update(&screen, selected), None);
     }
 }

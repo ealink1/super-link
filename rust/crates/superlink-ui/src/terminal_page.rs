@@ -3,16 +3,22 @@
 //! The transport blocks on its own runtime, so connecting and reading happen
 //! on a worker thread; the GPUI thread only drains events and paints.
 
+#[cfg(feature = "shell-bench")]
+mod bench;
 mod connection_dialog;
 mod events;
+mod find;
 mod host_actions;
 mod host_cards;
 mod host_secrets;
 mod input;
 mod keyboard;
+mod outbound;
 mod part_host_form;
 mod part_new;
 mod part_rail_button;
+mod rendered_line;
+use rendered_line::RenderedLine;
 mod screen_element;
 mod scroll;
 mod session_chrome;
@@ -25,7 +31,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -70,6 +76,10 @@ fn panel_ease(progress: f32) -> f32 {
     progress * progress * (3. - 2. * progress)
 }
 
+fn retryable(error: &TerminalError) -> bool {
+    error.is_transport_interruption()
+}
+
 enum Event {
     HostKeyChanged {
         expected: String,
@@ -77,13 +87,14 @@ enum Event {
     },
     Progress(superlink_terminal::ConnectEvent),
     Opened {
+        accepted: mpsc::Sender<()>,
         handle: SessionHandle,
         fingerprint: Option<String>,
         client: Option<Arc<SshClient>>,
     },
     Data(Vec<u8>),
     Closed(String),
-    Failed(String),
+    Failed(String, bool),
     HostKeyUnknown {
         fingerprint: String,
         message: String,
@@ -99,6 +110,12 @@ enum Target {
     },
 }
 
+/// An explicit tab duplication shares authentication only, never the PTY or input queue.
+pub(crate) struct SessionCopy {
+    target: Target,
+    transport: Option<Arc<SshClient>>,
+}
+
 type OpenHandler = Box<dyn Fn(Option<ShellHost>, &mut App)>;
 
 mod auxiliary;
@@ -109,8 +126,7 @@ type BackHandler = Box<dyn Fn(&mut App)>;
 /// 主机卡片延迟小标的三种状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LatencyState {
-    /// 探测中，附带开始时间；超时后强制判定不可达。
-    Measuring(std::time::Instant),
+    Measuring,
     /// 探测成功，单位毫秒。
     Measured(u64),
     /// 不可达。
@@ -122,6 +138,7 @@ pub struct TerminalPage {
     connect_log: Vec<superlink_terminal::ConnectEvent>,
     changed_key: Option<(String, String)>,
     needs_focus: bool,
+    finder: Option<find::Finder>,
     connecting: bool,
     connect_steps: [Option<superlink_terminal::ConnectState>; 4],
     host_menu: Option<usize>,
@@ -136,22 +153,29 @@ pub struct TerminalPage {
     /// 主机卡片上的延迟小标：按主机 id 缓存探测结果。
     host_latency: std::collections::HashMap<String, LatencyState>,
     /// 正在进行的延迟探测，key 同 `host_latency`。
-    latency_inflight: std::collections::HashSet<String>,
+    latency_inflight: std::collections::HashMap<String, CancelToken>,
     /// 卡片页可见时的周期清扫任务是否在跑。
     latency_sweeper_running: bool,
     open_handler: Option<OpenHandler>,
     back_handler: Option<BackHandler>,
     connect_cancel: CancelToken,
     transport: Option<Arc<SshClient>>,
+    foreground: bool,
     auxiliary: auxiliary::Auxiliary,
     editing_host: Option<ShellHost>,
     confirm_host_delete: bool,
     screen_bounds: Option<Bounds<Pixels>>,
-    screen_lines: Vec<ShapedLine>,
+    screen_lines: std::rc::Rc<Vec<std::rc::Rc<RenderedLine>>>,
+    row_index: std::collections::HashMap<u64, usize>,
+    line_key: Option<screen_element::LineKey>,
+    #[cfg(feature = "shell-bench")]
+    paint_sample: Option<(Duration, usize)>,
+    #[cfg(feature = "shell-bench")]
+    benchmark_baseline: bool,
     /// 绘制时实际使用的单元格几何，输入法定位要用与绘制一致的值。
     screen_cell_width: f32,
     screen_line_height: Pixels,
-    write_queue: Option<SyncSender<Vec<u8>>>,
+    write_queue: Option<outbound::Outbound>,
     selection: Option<((usize, usize), (usize, usize))>,
     selecting_text: bool,
     /// 终端光标闪烁相位；有会话且聚焦时由计时器驱动。
@@ -277,7 +301,8 @@ fn encode_key(key: &str, control: bool) -> Option<Vec<u8>> {
 
 fn spawn_worker(
     target: Target,
-    tx: SyncSender<Event>,
+    shared: Option<Arc<SshClient>>,
+    tx: async_channel::Sender<Event>,
     cancel: CancelToken,
     hosts: Arc<HostService>,
 ) {
@@ -288,68 +313,84 @@ fn spawn_worker(
             Option<String>,
             Option<Arc<SshClient>>,
         );
-        let opened: Result<Opened, TerminalError> = match target {
-            Target::Local(program) => {
-                LocalSession::open(program.as_deref(), GEOMETRY).map(|session| {
-                    let handle = session.handle();
-                    (
-                        handle,
-                        Box::new(session) as Box<dyn Session + Send>,
-                        None,
-                        None,
-                    )
-                })
-            }
-            Target::Remote { mut host, policy } => {
-                match hosts.credentials(&host) {
-                    Ok(Some(credentials)) => {
-                        host.password = credentials.password;
-                        host.passphrase = credentials.passphrase;
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        let _ = tx.send(Event::Failed(error.to_string()));
-                        return;
-                    }
-                }
-                let mut progress = |event| {
-                    let _ = tx.try_send(Event::Progress(event));
-                };
-                SshClient::connect(&host, policy, GEOMETRY, &cancel, Some(&mut progress)).and_then(
-                    |outcome| match outcome.session.handle() {
-                        Some(handle) => Ok((
+        let opened: Result<Opened, TerminalError> =
+            match (target, shared) {
+                (Target::Local(program), _) => LocalSession::open(program.as_deref(), GEOMETRY)
+                    .map(|session| {
+                        let handle = session.handle();
+                        (
                             handle,
-                            Box::new(outcome.session) as Box<dyn Session + Send>,
-                            Some(outcome.fingerprint),
-                            Some(Arc::new(outcome.client)),
-                        )),
-                        None => Err(TerminalError::Channel("终端会话不可写".into())),
-                    },
-                )
-            }
-        };
+                            Box::new(session) as Box<dyn Session + Send>,
+                            None,
+                            None,
+                        )
+                    }),
+                (Target::Remote { .. }, Some(client)) => client
+                    .spawn_shell(GEOMETRY.cols, GEOMETRY.rows, &cancel)
+                    .and_then(|session| {
+                        let handle = session
+                            .handle()
+                            .ok_or_else(|| TerminalError::Channel("终端会话不可写".into()))?;
+                        Ok((
+                            handle,
+                            Box::new(session) as Box<dyn Session + Send>,
+                            Some(client.fingerprint().to_owned()),
+                            Some(client),
+                        ))
+                    }),
+                (Target::Remote { mut host, policy }, None) => {
+                    match hosts.credentials(&host) {
+                        Ok(Some(credentials)) => {
+                            host.password = credentials.password;
+                            host.passphrase = credentials.passphrase;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            let _ = tx.send_blocking(Event::Failed(error.to_string(), false));
+                            return;
+                        }
+                    }
+                    let mut progress = |event| {
+                        let _ = tx.try_send(Event::Progress(event));
+                    };
+                    SshClient::connect(&host, policy, GEOMETRY, &cancel, Some(&mut progress))
+                        .and_then(|outcome| match outcome.session.handle() {
+                            Some(handle) => Ok((
+                                handle,
+                                Box::new(outcome.session) as Box<dyn Session + Send>,
+                                Some(outcome.fingerprint),
+                                Some(Arc::new(outcome.client)),
+                            )),
+                            None => Err(TerminalError::Channel("终端会话不可写".into())),
+                        })
+                }
+            };
 
         match opened {
             Err(TerminalError::HostKeyUnknown { fingerprint }) => {
                 let message = "首次连接需要核实 SSH 主机指纹".to_string();
-                let _ = tx.send(Event::HostKeyUnknown {
+                let _ = tx.send_blocking(Event::HostKeyUnknown {
                     fingerprint,
                     message,
                 });
             }
             Err(TerminalError::HostKeyChanged { expected, observed }) => {
-                let _ = tx.send(Event::HostKeyChanged { expected, observed });
+                let _ = tx.send_blocking(Event::HostKeyChanged { expected, observed });
             }
             Err(error) => {
-                let _ = tx.send(Event::Failed(error.to_string()));
+                let _ = tx.send_blocking(Event::Failed(error.to_string(), retryable(&error)));
             }
             Ok((handle, mut session, fingerprint, client)) => {
                 if cancel.is_cancelled() {
                     let _ = handle.close();
                     return;
                 }
+                // Do not block on the PTY until the page has taken ownership.
+                // Dropping an obsolete event releases the waiting worker.
+                let (accepted, ready) = mpsc::channel();
                 if tx
-                    .send(Event::Opened {
+                    .send_blocking(Event::Opened {
+                        accepted,
                         handle,
                         fingerprint,
                         client,
@@ -358,20 +399,35 @@ fn spawn_worker(
                 {
                     return;
                 }
+                // A closed async channel can retain a queued Opened event while
+                // this sender lives. Never wait on its acknowledgement forever.
+                loop {
+                    if cancel.is_cancelled() || tx.is_closed() {
+                        return;
+                    }
+                    match ready.recv_timeout(Duration::from_millis(100)) {
+                        Ok(()) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
                 let mut buffer = vec![0u8; 32 * 1024];
                 loop {
                     match session.read(&mut buffer) {
                         Ok(0) => {
-                            let _ = tx.send(Event::Closed("会话已结束".into()));
+                            let _ = tx.send_blocking(Event::Closed("会话已结束".into()));
                             break;
                         }
                         Ok(count) => {
-                            if tx.send(Event::Data(buffer[..count].to_vec())).is_err() {
+                            if tx
+                                .send_blocking(Event::Data(buffer[..count].to_vec()))
+                                .is_err()
+                            {
                                 break;
                             }
                         }
                         Err(err) => {
-                            let _ = tx.send(Event::Closed(err.to_string()));
+                            let _ = tx.send_blocking(Event::Closed(err.to_string()));
                             break;
                         }
                     }
@@ -503,6 +559,7 @@ impl EntityInputHandler for TerminalPage {
 
 impl Render for TerminalPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.focus_find(window, cx);
         if self.needs_focus {
             self.focus.focus(window);
             self.needs_focus = false;
@@ -564,6 +621,7 @@ impl Render for TerminalPage {
                                 .flex_col()
                                 .flex_1()
                                 .min_w(px(0.))
+                                .when(self.finder.is_some(), |d| d.child(self.find_bar(cx)))
                                 .child(self.terminal_area(animating, cx)),
                         )
                         .when(self.auxiliary.mode != auxiliary::Mode::Terminal, |body| {
@@ -610,6 +668,9 @@ impl Render for TerminalPage {
         } else if self.auxiliary.mode == auxiliary::Mode::Settings {
             self.auxiliary_panel(cx)
         } else {
+            if self.open_handler.is_some() && window.is_window_active() {
+                self.measure_latencies(cx);
+            }
             self.hosts_page(cx).into_any_element()
         };
         div()

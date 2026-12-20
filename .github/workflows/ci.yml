@@ -20,6 +20,14 @@ jobs:
       - name: Architecture and provenance checks
         run: |
           python3 tools/check-architecture.py
+          python3 tools/test_rc_release.py
+          python3 tools/test_freeze.py
+          python3 tools/test_ga.py
+          python3 tools/test_soak_metrics.py
+          python3 tools/test_release_audit.py
+          python3 tools/test_ga_rehearsal.py
+          python3 tools/test_dev_run.py
+          python3 -m unittest discover -s tools -p test_sdk_modules.py
           python3 tools/verify-upstream.py
           python3 tools/verify-ui-assets.py
           python3 tools/verify-shell-assets.py
@@ -60,9 +68,94 @@ jobs:
           Add-Content $env:GITHUB_PATH (Join-Path $dir 'bin')
       - name: Verify package swaps, rollback and installer metadata
         run: cargo test --locked -p superlink-update -p superlink-update-helper --lib --bins --test apply
+      - name: Check workspace upgrades and concurrent vault initialization
+        run: cargo test --locked -p superlink-infra --lib
       - name: Exercise PowerShell and CMD through ConPTY
         run: cargo test --locked -p superlink-terminal --test local_handle
+      - name: Exercise shared SSH channels, connection resets and SFTP over Winsock
+        run: |
+          cargo test --locked -p superlink-terminal --test fixture_ssh --test fixture_sftp --test reconnect
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p superlink-terminal --test shell_network -- --include-ignored --nocapture --test-threads=1
+      - name: Check SQL driver and Winsock idle probe
+        run: |
+          cargo test --locked -p superlink-drivers --lib native::mysql::idle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked -p superlink-sql-agent
+      - name: Check network fault injection on native Windows sockets
+        run: |
+          python -m unittest discover -s ../tools -p test_server_network.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked -p superlink-app --example database_acceptance
+      - name: Exercise PostgreSQL isolation, timeout and reconnect on Winsock
+        run: |
+          $pg = Get-ChildItem "$env:ProgramFiles/PostgreSQL/*/bin/pg_ctl.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $pg) { throw 'PostgreSQL binaries missing on Windows runner' }
+          python ../tools/native_pg_network.py $pg.DirectoryName | Tee-Object -FilePath pg-network.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release -p superlink-sql-agent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../tools/pg_reader_compare.py $pg.DirectoryName debug=target/debug/superlink-sql-agent.exe release=target/release/superlink-sql-agent.exe --samples 5 --require-combined | Tee-Object -FilePath pg-reader.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-postgres-${{ github.sha }}
+          path: |
+            rust/pg-network.log
+            rust/pg-reader.log
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check standalone enterprise SDKs and protocol boundaries
+        run: |
+          cargo build --locked -p superlink-oracle-agent -p superlink-sqlserver-agent
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python ../tools/sdk_probe.py target/debug oracle sqlserver
+      - name: Verify MySQL native and agent readers with and without bound parameters
+        run: |
+          $mysql = Get-ChildItem "$env:ProgramFiles/MySQL/MySQL Server 8*/bin/mysqld.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $mysql) { throw 'MySQL 8 binaries missing on Windows runner' }
+          python ../tools/windows_mysql_network.py $mysql.DirectoryName
       - name: Test desktop controls, editing and file names
         run: cargo test --locked -p superlink-ui --lib
+      - name: Build the native Shell rendering and display probe
+        run: cargo build --locked -p superlink-ui --features shell-bench --example shell_render
       - name: Link the Windows application with icon and DPI manifest
         run: cargo build --locked -p superlink
+
+  windows-duckdb:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      CXXFLAGS: /std:c++17
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify native DuckDB startup, rollback and read-only file access
+        shell: pwsh
+        run: |
+          $buildArgs = @('build', '--locked', '--manifest-path', 'rust/Cargo.toml', '-p', 'superlink-duckdb-agent')
+          if ($env:PROFILE -eq 'release') { $buildArgs += '--release' }
+          cargo @buildArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = "rust/target/$env:PROFILE"
+          python tools/sdk_probe.py $dir duckdb
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/duckdb_startup.py "$env:PROFILE=$dir/superlink-duckdb-agent.exe" --verify $env:PROFILE | Tee-Object -FilePath duckdb.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-duckdb-${{ matrix.profile }}-${{ github.sha }}
+          path: duckdb.log
+          if-no-files-found: error
+          retention-days: 7

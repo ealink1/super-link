@@ -2,7 +2,7 @@
 use crate::{Credentials, QueryCancel, QueryError, QueryService};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use superlink_domain::Profile;
+use superlink_domain::{ConnectionConfig, Profile};
 use superlink_drivers::{
     CheckEntry, ColumnEntry, DriverSession, ForeignKeyEntry, IndexEntry, IndexKind, TableEntry,
     TableStructure,
@@ -11,30 +11,29 @@ use superlink_drivers::{
 impl QueryService {
     fn with_catalog_agent<T>(
         &self,
-        profile: &Profile,
-        credentials: &Credentials,
-        database: &str,
+        config: &ConnectionConfig,
+        cancel: &QueryCancel,
         operation: impl FnOnce(&mut DriverSession) -> Result<T, QueryError>,
     ) -> Result<T, QueryError> {
-        let kind = profile.config.kind.as_str();
-        let binary = self
-            .agent_path(kind)
-            .ok_or_else(|| QueryError::Unsupported(kind.into()))?;
-        let mut config = credentials.apply(&profile.config);
-        crate::scope::apply(&mut config, database).map_err(QueryError::Policy)?;
-        let cancel = QueryCancel::new();
-        let _operation = crate::execution::Operation::new(&cancel, config.query_timeout.max(30));
-        let mut session = DriverSession::open_with_cancel(binary, kind, &cancel)?;
-        session.set_cancellation(&cancel);
-        session.connect(&config)?;
-        operation(&mut session)
+        let kind = config.kind.as_str();
+        let binary = self.required_agent(kind)?;
+        let result = (|| {
+            let mut session = DriverSession::open_with_cancel(binary, kind, cancel)?;
+            session.connect(config)?;
+            operation(&mut session)
+        })();
+        if cancel.is_cancelled() {
+            Err(QueryError::Cancelled)
+        } else {
+            result
+        }
     }
     pub(crate) fn agent_databases(
         &self,
-        profile: &Profile,
-        credentials: &Credentials,
+        config: &ConnectionConfig,
+        cancel: &QueryCancel,
     ) -> Result<Vec<String>, QueryError> {
-        self.with_catalog_agent(profile, credentials, "", |session| {
+        self.with_catalog_agent(config, cancel, |session| {
             let value = session.catalog("getDatabases", "", "")?;
             serde_json::from_value(value)
                 .map_err(|_| QueryError::Policy("数据库目录响应无效".into()))
@@ -42,18 +41,18 @@ impl QueryService {
     }
     pub(crate) fn agent_tables(
         &self,
-        profile: &Profile,
-        credentials: &Credentials,
+        config: &ConnectionConfig,
+        cancel: &QueryCancel,
         database: &str,
     ) -> Result<Vec<TableEntry>, QueryError> {
-        self.with_catalog_agent(profile, credentials, database, |session| {
-            let scope = if profile.config.kind == "redis" && database.parse::<u32>().is_ok() {
+        self.with_catalog_agent(config, cancel, |session| {
+            let scope = if config.kind == "redis" && database.parse::<u32>().is_ok() {
                 "*"
             } else {
                 database
             };
             let value = session.catalog("getTables", scope, "")?;
-            let kind = superlink_domain::resolve(&profile.config.kind)
+            let kind = superlink_domain::resolve(&config.kind)
                 .map(|d| {
                     if d.family == superlink_domain::Family::Sql {
                         "table"
@@ -76,12 +75,12 @@ impl QueryService {
     }
     pub(crate) fn agent_structure(
         &self,
-        profile: &Profile,
-        credentials: &Credentials,
+        config: &ConnectionConfig,
+        cancel: &QueryCancel,
         database: &str,
         table: &str,
     ) -> Result<TableStructure, QueryError> {
-        self.with_catalog_agent(profile, credentials, database, |session| {
+        self.with_catalog_agent(config, cancel, |session| {
             let columns = session.catalog("getColumns", database, table)?;
             let indexes = session.catalog("getIndexes", database, table)?;
             let foreign = session.catalog("getForeignKeys", database, table)?;
@@ -220,7 +219,14 @@ impl QueryService {
                 .unwrap_or_default()
                 .into());
         }
-        self.with_catalog_agent(profile, credentials, database, |session| {
+        let mut config = credentials.apply(&profile.config);
+        crate::scope::apply(&mut config, database).map_err(QueryError::Policy)?;
+        if config.query_timeout == 0 {
+            config.query_timeout = 30;
+        }
+        let cancel = QueryCancel::new();
+        let _operation = crate::execution::Operation::new(&cancel, config.query_timeout);
+        self.with_catalog_agent(&config, &cancel, |session| {
             let value = session.catalog("getCreateStatement", database, table)?;
             Ok(value.as_str().unwrap_or_default().into())
         })

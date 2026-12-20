@@ -47,7 +47,25 @@ pub fn build_changes(
                 return Err(SqlError::new(format!("unknown original field {field:?}")));
             }
         }
-        let statement = build_row_with_keys(kind, &name, row, info, &row.kind, &keys)?;
+        let mut statement = build_row_with_keys(kind, &name, row, info, &row.kind, &keys)?;
+        if changes.check_original && row.kind == "update" && !statement.sql.is_empty() {
+            for (field, new) in &row.values {
+                let old = row
+                    .original
+                    .get(field)
+                    .ok_or_else(|| SqlError::new("original row is incomplete"))?;
+                if old == new || keys.contains(&field.as_str()) {
+                    continue;
+                }
+                let quoted = quote_identifier(kind, field)?;
+                if old.is_null() {
+                    statement.sql.push_str(&format!(" AND {quoted} IS NULL"));
+                } else {
+                    let arg = push_arg(&mut statement, kind, ArgValue::from_json(old));
+                    statement.sql.push_str(&format!(" AND {quoted} = {arg}"));
+                }
+            }
+        }
         if !statement.sql.is_empty() {
             statements.push(statement);
         }
@@ -279,6 +297,35 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_string(), value.clone()))
             .collect()
+    }
+
+    #[test]
+    fn sync_checks_previous_values_with_bound_parameters() {
+        let changes = TableChanges {
+            check_original: true,
+            object: Object {
+                name: "items".into(),
+                ..Default::default()
+            },
+            rows: vec![RowChange {
+                kind: "update".into(),
+                original: map(&[
+                    ("id", json!(7)),
+                    ("name", json!("before")),
+                    ("optional", Value::Null),
+                ]),
+                values: map(&[("name", json!("after")), ("optional", json!("new"))]),
+            }],
+            ..Default::default()
+        };
+        let stmt = build_changes("postgres", &changes, &test_info())
+            .unwrap()
+            .remove(0);
+        assert!(
+            stmt.sql
+                .ends_with(r#"AND "name" = $4 AND "optional" IS NULL"#)
+        );
+        assert_eq!(stmt.args.last(), Some(&ArgValue::Text("before".into())));
     }
 
     #[test]

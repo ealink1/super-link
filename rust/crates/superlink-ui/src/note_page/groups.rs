@@ -258,8 +258,20 @@ impl NotePage {
             cx.notify();
             return;
         }
+        let prefix = format!("{}/", self.group_name(id));
+        if self
+            .notebook
+            .groups
+            .iter()
+            .any(|g| g.name.starts_with(&prefix))
+        {
+            self.group_error = Some("请先移动或删除子分组".into());
+            cx.notify();
+            return;
+        }
         self.notebook.groups.retain(|group| group.id != id);
         self.notebook.notes.retain(|note| note.group_id != id);
+        self.prune_editors();
         self.move_confirm = None;
         self.export_confirm = None;
         if self.renaming_group.as_deref() == Some(id) {
@@ -284,15 +296,10 @@ impl NotePage {
     fn save_group(&mut self, cx: &mut Context<Self>) {
         let name = self.group_editor.read(cx).text().trim().to_string();
         let mut book = self.notebook.clone();
-        if let Some(id) = self.renaming_group.as_ref() {
-            if let Some(group) = book.groups.iter_mut().find(|g| &g.id == id) {
-                group.name = name;
-            }
-        } else {
-            book.groups.push(NoteGroup {
-                id: uuid::Uuid::new_v4().to_string(),
-                name,
-            });
+        if let Err(msg) = save_path(&mut book, &name, self.renaming_group.as_deref()) {
+            self.group_error = Some(msg.into());
+            cx.notify();
+            return;
         }
         if let Err(error) = book.validate() {
             self.group_error = Some(error.to_string().into());
@@ -315,11 +322,12 @@ impl NotePage {
         } else {
             "移动到".into()
         };
+        let selected: std::collections::HashSet<_> = ids.iter().collect();
         let groups: std::collections::HashSet<&str> = self
             .notebook
             .notes
             .iter()
-            .filter(|note| ids.contains(&note.id))
+            .filter(|note| selected.contains(&note.id))
             .map(|note| note.group_id.as_str())
             .collect();
         let current_group = if groups.len() == 1 {
@@ -425,8 +433,9 @@ impl NotePage {
             return;
         };
         let now = chrono::Utc::now();
+        let selected: std::collections::HashSet<_> = pending.ids.into_iter().collect();
         for note in &mut self.notebook.notes {
-            if pending.ids.iter().any(|id| id == &note.id) {
+            if selected.contains(&note.id) {
                 note.group_id = pending.group_id.clone();
                 note.updated_at = Some(now);
             }
@@ -435,5 +444,69 @@ impl NotePage {
         self.move_open = false;
         self.group_filter = None;
         self.changed(cx);
+    }
+}
+
+fn save_path(book: &mut Notebook, path: &str, rename: Option<&str>) -> Result<(), &'static str> {
+    let parts = path.split('/').map(str::trim).collect::<Vec<_>>();
+    if parts.len() > 6 || parts.iter().any(|p| p.is_empty()) {
+        return Err("分组路径最多六层，每层名称不能为空");
+    }
+    let name = parts.join("/");
+    if let Some(id) = rename {
+        let old = book
+            .groups
+            .iter()
+            .find(|g| g.id == id)
+            .ok_or("分组不存在")?
+            .name
+            .clone();
+        let prefix = format!("{old}/");
+        if name.starts_with(&prefix) {
+            return Err("不能将分组移入自身");
+        }
+        for g in &mut book.groups {
+            if g.id == id {
+                g.name = name.clone();
+            } else if let Some(tail) = g.name.strip_prefix(&prefix) {
+                g.name = format!("{name}/{tail}");
+                if g.name.matches('/').count() >= 6 {
+                    return Err("子分组路径超过六层");
+                }
+            }
+        }
+    }
+    for end in 1..=parts.len() {
+        let name = parts[..end].join("/");
+        if book.groups.iter().any(|g| g.name == name) {
+            if end == parts.len() && rename.is_none() {
+                return Err("该分组已存在");
+            }
+            continue;
+        }
+        book.groups.push(NoteGroup {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+        });
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rename_tree_preserves_ids() {
+        let mut b = Notebook::default();
+        save_path(&mut b, "工作/设计/验收", None).unwrap();
+        let id = b.groups[0].id.clone();
+        let leaf = b.groups[2].id.clone();
+        assert!(save_path(&mut b, "工作/设计", Some(&id)).is_err());
+        save_path(&mut b, "归档/工作", Some(&id)).unwrap();
+        assert!(
+            b.groups
+                .iter()
+                .any(|g| g.name == "归档/工作/设计/验收" && g.id == leaf)
+        );
+        b.validate().unwrap();
     }
 }

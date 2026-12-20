@@ -1,4 +1,32 @@
-use gpui::{Hsla, rgb, rgba};
+use gpui::{Hsla, prelude::*, rgb, rgba};
+
+struct Hint(String, Theme);
+impl Render for Hint {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .px_2()
+            .py_1()
+            .max_w(gpui::px(400.))
+            .bg(self.1.surface)
+            .text_color(self.1.text)
+            .text_size(crate::ui_typography::size(12.))
+            .border_1()
+            .border_color(self.1.border)
+            .rounded_md()
+            .shadow_md()
+            .child(self.0.clone())
+    }
+}
+
+impl Theme {
+    pub(crate) fn hint(
+        self,
+        text: impl Into<String>,
+    ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+        let text = text.into();
+        move |_, cx| cx.new(|_| Hint(text.clone(), self)).into()
+    }
+}
 
 /// How the palette is chosen. Persisted by key so a restart keeps the choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,12 +112,12 @@ mod tests {
         assert_eq!(theme.success_soft, rgb(0xe8f5ec).into());
         assert_eq!(theme.canvas, rgb(0xffffff).into());
         assert_eq!(theme.surface, rgb(0xffffff).into());
-        assert_eq!(theme.sidebar, rgb(0xfafafa).into());
-        assert_eq!(theme.toolbar, rgb(0xfafafa).into());
-        assert_eq!(theme.button, rgb(0xf3f3f3).into());
-        assert_eq!(theme.accent, rgb(0x2563eb).into());
-        assert_eq!(theme.accent_soft, rgb(0xeaf1ff).into());
-        assert_eq!(theme.text, rgb(0x243247).into());
+        assert_eq!(theme.sidebar, rgb(0xf7f8fa).into());
+        assert_eq!(theme.toolbar, rgb(0xf7f8fa).into());
+        assert_eq!(theme.button, rgb(0xeef1f5).into());
+        assert_eq!(theme.accent, rgb(0x15803d).into());
+        assert_eq!(theme.accent_soft, rgb(0xe5f4ea).into());
+        assert_eq!(theme.text, rgb(0x202a35).into());
         assert_eq!(theme.border, rgba(0x0000001f).into());
     }
 
@@ -100,12 +128,41 @@ mod tests {
         assert_eq!(theme.surface, rgb(0x111722).into());
         assert_eq!(theme.toolbar, theme.canvas);
         assert_eq!(theme.button, rgb(0x202a38).into());
-        assert_eq!(theme.accent, rgb(0x699bff).into());
-        assert_eq!(theme.accent_soft, rgb(0x263752).into());
+        assert_eq!(theme.accent, rgb(0x70db9c).into());
+        assert_eq!(theme.accent_soft, rgb(0x1b4035).into());
         assert_eq!(theme.text, rgb(0xe8edf5).into());
         assert_eq!(theme.border, rgba(0xffffff24).into());
     }
 
+    #[test]
+    fn text_and_actions_are_readable_on_both_palettes() {
+        fn lum(c: Hsla) -> f32 {
+            let rgb = gpui::Rgba::from(c);
+            let linear = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
+        }
+        for t in [Theme::light(), Theme::dark()] {
+            for (fg, bg) in [
+                (t.text, t.canvas),
+                (t.muted, t.sidebar),
+                (t.accent, t.surface),
+                (t.danger, t.toolbar),
+                (t.warning_text, t.warning_bg),
+            ] {
+                let (a, b) = (lum(fg), lum(bg));
+                assert!(
+                    (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                    "{fg:?} on {bg:?}"
+                );
+            }
+        }
+    }
     #[test]
     fn sizes_match_the_fyne_theme() {
         assert_eq!(TEXT_SIZE, 13.0);
@@ -186,17 +243,17 @@ impl Theme {
         Self {
             canvas: rgb(0xffffff).into(),
             surface: rgb(0xffffff).into(),
-            button: rgb(0xf3f3f3).into(),
-            sidebar: rgb(0xfafafa).into(),
-            toolbar: rgb(0xfafafa).into(),
+            button: rgb(0xeef1f5).into(),
+            sidebar: rgb(0xf7f8fa).into(),
+            toolbar: rgb(0xf7f8fa).into(),
             border: rgba(0x0000001f).into(),
-            text: rgb(0x243247).into(),
-            muted: rgb(0x526176).into(),
-            accent: rgb(0x2563eb).into(),
-            accent_soft: rgb(0xeaf1ff).into(),
+            text: rgb(0x202a35).into(),
+            muted: rgb(0x536171).into(),
+            accent: rgb(0x15803d).into(),
+            accent_soft: rgb(0xe5f4ea).into(),
             hover: rgba(0x0000000f).into(),
-            danger: rgb(0xdc3545).into(),
-            success: rgb(0x188038).into(),
+            danger: rgb(0xc62828).into(),
+            success: rgb(0x15803d).into(),
             success_soft: rgb(0xe8f5ec).into(),
             placeholder: rgb(0x64748b).into(),
             warning_bg: rgb(0xfff1d6).into(),
@@ -215,10 +272,10 @@ impl Theme {
             border: rgba(0xffffff24).into(),
             text: rgb(0xe8edf5).into(),
             muted: rgb(0xa5b2c5).into(),
-            accent: rgb(0x699bff).into(),
-            accent_soft: rgb(0x263752).into(),
+            accent: rgb(0x70db9c).into(),
+            accent_soft: rgb(0x1b4035).into(),
             hover: rgba(0xffffff0f).into(),
-            danger: rgb(0xdc3545).into(),
+            danger: rgb(0xff8585).into(),
             success: rgb(0x73d496).into(),
             success_soft: rgb(0x1f3327).into(),
             placeholder: rgb(0x94a3b8).into(),

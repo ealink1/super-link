@@ -122,7 +122,7 @@ impl QueryPage {
             item.profile_id.clone()
         };
         let profiles = self.profiles.clone();
-        self.stop_query(cx);
+        self.request_generation = self.request_generation.wrapping_add(1);
         let generation = self.request_generation;
         let task = cx
             .background_executor()
@@ -136,6 +136,7 @@ impl QueryPage {
                 match outcome {
                     Ok(profile) => {
                         this.select_profile(profile, cx);
+                        this.ensure_blank_tab(cx);
                         this.scope = item.scope;
                         this.schema = item.schema;
                         this.sync_scope_input(cx);

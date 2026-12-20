@@ -87,6 +87,39 @@ pub fn sign(request: &Request) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Check the final bytes again after staging. The trusted key comes from
+/// release configuration, never from the product being inspected.
+pub fn verify_distribution(
+    dir: &Path,
+    version: &str,
+    public_key: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let read = |name: &str, limit: u64| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let path = dir.join(name);
+        let metadata = path.symlink_metadata()?;
+        if !metadata.is_file() || metadata.len() > limit {
+            return Err(format!("invalid manifest file: {name}").into());
+        }
+        Ok(fs::read(path)?)
+    };
+    let raw = read(MANIFEST, 1 << 20)?;
+    let signature = read(SIGNATURE, 1024)?;
+    let manifest = verify_manifest(&raw, &signature, public_key.trim())?;
+    if manifest.version != version || manifest.channel != Channel::Stable {
+        return Err("签名清单版本或发布通道不匹配".into());
+    }
+    let mut expected = read_artifacts(dir)?;
+    let mut signed = manifest.artifacts.clone();
+    expected.sort_by_key(|a| a.filename.clone());
+    signed.sort_by_key(|a| a.filename.clone());
+    if expected != signed {
+        return Err("签名清单与各平台制品信息不一致".into());
+    }
+    verify_files(dir, &manifest)?;
+    println!("已验证签名清单及 {} 份制品", signed.len());
+    Ok(())
+}
+
 /// 从命令行参数或环境变量组装请求。
 pub fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let mut assets_dir = PathBuf::from("dist");
@@ -286,6 +319,28 @@ mod tests {
         assert_eq!(manifest.channel, Channel::Stable);
         assert_eq!(manifest.artifacts.len(), 1);
         assert_eq!(manifest.artifacts[0].id, "superlink");
+    }
+
+    #[test]
+    fn final_verification_binds_trusted_key_version_metadata_and_payload() {
+        let dir = scratch("final-distribution");
+        let (private, public) = fixture(&dir, "0.2.0");
+        sign(&request(&dir, "0.2.0", &private)).unwrap();
+        let verify = || super::verify_distribution(&dir, "0.2.0", &public);
+        verify().unwrap();
+        assert!(super::verify_distribution(&dir, "0.2.1", &public).is_err());
+        assert!(super::verify_distribution(&dir, "0.2.0", &STANDARD.encode([0u8; 32])).is_err());
+        let index = dir.join("assets-darwin-arm64.json");
+        let raw = fs::read(&index).unwrap();
+        fs::write(&index, b"[]").unwrap();
+        assert!(verify().is_err());
+        fs::write(index, raw).unwrap();
+        fs::write(dir.join("SuperLink_0.2.0_darwin_arm64.zip"), b"changed").unwrap();
+        assert!(verify().is_err());
+        fs::write(dir.join("SuperLink_0.2.0_darwin_arm64.zip"), b"payload").unwrap();
+        fs::write(dir.join("manifest.json.sig"), b"invalid").unwrap();
+        assert!(verify().is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Each terminal owns its own transport, screen and reconnection generation.
+//! Tabs own independent PTYs and screens. Explicit copies can share SSH authentication.
 //! Returning to the host list leaves all session entities alive.
 use crate::{terminal_page::TerminalPage, theme::Theme};
 mod tab_bar;
@@ -46,6 +46,7 @@ impl ShellWorkspace {
         self.home = false;
         self.active = None;
         self.tab_menu = None;
+        self.sync_foreground(cx);
         self.picker.update(cx, |page, cx| page.open_hosts(cx));
         cx.notify();
     }
@@ -56,6 +57,7 @@ impl ShellWorkspace {
             Some(self.last_active.unwrap_or(0).min(self.tabs.len() - 1))
         };
         self.home = self.active.is_none();
+        self.sync_foreground(cx);
         if let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) {
             tab.page.update(cx, |p, cx| p.request_focus(cx));
         }
@@ -67,7 +69,6 @@ impl ShellWorkspace {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
-        let theme = crate::shell_style::palette(theme);
         let picker = cx.new(|cx| TerminalPage::new(hosts.clone(), settings.clone(), theme, cx));
         let weak = cx.entity().downgrade();
         picker.update(cx, |page, _| {
@@ -93,7 +94,6 @@ impl ShellWorkspace {
         }
     }
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        let theme = crate::shell_style::palette(theme);
         self.theme = theme;
         self.picker.update(cx, |p, cx| p.set_theme(theme, cx));
         for tab in &self.tabs {
@@ -110,17 +110,51 @@ impl ShellWorkspace {
         program: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.home = false;
-        self.tab_menu = None;
+        self.create_tab(host, program, None, cx);
+    }
+
+    fn sync_foreground(&mut self, cx: &mut Context<Self>) {
+        for (i, tab) in self.tabs.iter().enumerate() {
+            tab.page
+                .update(cx, |p, cx| p.set_foreground(self.active == Some(i), cx));
+        }
+        if self.active.is_some() {
+            self.last_active = self.active;
+        }
+    }
+
+    fn duplicate(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(copy) = tab.page.read(cx).copy_session() else {
+            return;
+        };
+        self.create_tab(None, None, Some((tab.title.clone(), copy)), cx);
+    }
+
+    fn create_tab(
+        &mut self,
+        host: Option<ShellHost>,
+        program: Option<String>,
+        source: Option<(String, crate::terminal_page::SessionCopy)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.tabs.len() >= 32 {
             return;
         }
+        self.home = false;
+        self.tab_menu = None;
         let page = cx
             .new(|cx| TerminalPage::new(self.hosts.clone(), self.settings.clone(), self.theme, cx));
-        let title = host
+        let title = source
             .as_ref()
-            .map(|h| h.name.clone())
-            .unwrap_or_else(|| "本地终端".into());
+            .map(|(title, _)| title.clone())
+            .unwrap_or_else(|| {
+                host.as_ref()
+                    .map(|h| h.name.clone())
+                    .unwrap_or_else(|| "本地终端".into())
+            });
         let weak = cx.entity().downgrade();
         page.update(cx, |page, cx| {
             page.set_back_handler(move |app| {
@@ -131,7 +165,9 @@ impl ShellWorkspace {
                     });
                 });
             });
-            if let Some(program) = program {
+            if let Some((_, copy)) = source {
+                page.start_copy(copy, cx);
+            } else if let Some(program) = program {
                 page.start_local_program(program, cx);
             } else {
                 page.start_session(host, cx);
@@ -143,7 +179,7 @@ impl ShellWorkspace {
             page,
         });
         self.active = Some(self.tabs.len() - 1);
-        self.last_active = self.active;
+        self.sync_foreground(cx);
         cx.notify();
     }
     pub(crate) fn close_all(
@@ -162,6 +198,7 @@ impl ShellWorkspace {
         self.tabs.clear();
         self.tab_menu = None;
         self.active = None;
+        self.last_active = None;
         handles
     }
     fn close(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -187,6 +224,7 @@ impl ShellWorkspace {
             Some(active) if active > index => Some(active - 1),
             other => other,
         };
+        self.sync_foreground(cx);
         if let Some(tab) = self.active.and_then(|i| self.tabs.get(i)) {
             tab.page.update(cx, |p, cx| p.request_focus(cx));
         }

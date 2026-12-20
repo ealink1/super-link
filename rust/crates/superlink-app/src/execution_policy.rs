@@ -1,16 +1,39 @@
 //! Fyne's execution guard runs before opening any connection.
 use superlink_domain::Profile;
 use superlink_files::{cancel::NeverCancelled, sql_stream};
-use superlink_sql::lexer::{TokenKind, tokenize};
+use superlink_sql::lexer::code_spans;
 
 const MAX_SQL: usize = 1 << 20;
+
+/// Locate a statement using byte offsets from the same scanner used at execution.
+pub fn current_statement(source: &str, dialect: &str, cursor: usize) -> Result<String, String> {
+    if source.len() > MAX_SQL {
+        return Err("SQL 最多 1 MiB".into());
+    }
+    let mut current = None;
+    let mut last = None;
+    sql_stream::text_statements(&NeverCancelled, source, dialect, |sql, end| {
+        if current.is_none() {
+            if cursor < end as usize {
+                current = Some(sql.to_owned());
+            } else {
+                last = Some(sql.to_owned());
+            }
+        }
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    current
+        .or(last)
+        .ok_or_else(|| "光标处没有可执行语句".into())
+}
 
 pub fn split_sql(sql: &str, dialect: &str) -> Result<Vec<String>, String> {
     if sql.len() > MAX_SQL {
         return Err("SQL 最多 1 MiB".into());
     }
     let mut statements = Vec::new();
-    sql_stream::statements(&NeverCancelled, sql.as_bytes(), dialect, |text, _| {
+    sql_stream::text_statements(&NeverCancelled, sql, dialect, |text, _| {
         if statements.len() >= 1_000 {
             return Err(superlink_files::FileError::invalid(
                 "单次最多执行 1,000 条语句",
@@ -27,18 +50,11 @@ pub fn split_sql(sql: &str, dialect: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn is_write(sql: &str) -> bool {
-    let words: Vec<String> = tokenize(sql)
-        .into_iter()
-        .filter(|t| !matches!(t.kind, TokenKind::String | TokenKind::Comment))
-        .flat_map(|t| {
-            t.text
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .filter(|s| !s.is_empty())
-                .map(str::to_ascii_uppercase)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let Some(first) = words.first() else {
+    let mut words = code_spans(sql)
+        .flat_map(|span| span.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_uppercase);
+    let Some(first) = words.next() else {
         return false;
     };
     if matches!(first.as_str(), "SHOW" | "DESCRIBE" | "DESC") {
@@ -51,7 +67,7 @@ pub fn is_write(sql: &str) -> bool {
         return true;
     }
     // Writable CTEs, SELECT INTO and locking reads need the same write gate.
-    if words.iter().any(|w| {
+    if words.any(|w| {
         matches!(
             w.as_str(),
             "INSERT"
@@ -314,6 +330,19 @@ pub fn requires_write(profile: &Profile, source: &str) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cursor_uses_utf8_offsets_and_dialect_quoting() {
+        let sql = "SELECT '中文;'; /* ; */ SELECT $$a;b$$; DELETE FROM t;";
+        for (pos, want) in [
+            (0, "SELECT '中文;'"),
+            (sql.find("a;b").unwrap(), "SELECT $$a;b$$"),
+            (sql.len(), "DELETE FROM t"),
+        ] {
+            assert_eq!(current_statement(sql, "postgres", pos).unwrap(), want);
+        }
+        assert!(current_statement("-- empty", "sqlite", 0).is_err());
+        assert!(current_statement("SELECT 'oops", "mysql", 0).is_err());
+    }
     #[test]
     fn guards_writable_ctes_and_explain_analyze() {
         assert!(is_write(

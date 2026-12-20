@@ -6,6 +6,10 @@ pub(super) const GROUP_ROW_GAP: f32 = 4.;
 impl NotePage {
     pub(super) fn note_group_filters(&self, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
+        let (total, counts) = self.query.counts(
+            self.notebook.notes.iter().filter(|n| self.smart_match(n)),
+            self.view == NoteView::Trash,
+        );
         let mut groups = div()
             .id("note-group-navigation")
             .flex()
@@ -15,9 +19,19 @@ impl NotePage {
             .pr(px(10.))
             .overflow_y_scroll()
             .track_scroll(&self.groups_scroll.handle)
-            .child(self.note_group_link(None, "全部笔记".into(), cx));
+            .child(self.note_group_link(None, "全部笔记".into(), total, cx));
+        let mut descendants = std::collections::HashMap::<&str, usize>::new();
+        for g in &self.notebook.groups {
+            if let Some(&n) = counts.get(g.id.as_str()) {
+                for (i, _) in g.name.match_indices('/') {
+                    *descendants.entry(&g.name[..i]).or_default() += n;
+                }
+            }
+        }
         for (id, name) in self.group_list() {
-            groups = groups.child(self.note_group_link(Some(id), name, cx));
+            let count = counts.get(id.as_str()).copied().unwrap_or(0)
+                + descendants.get(name.as_str()).copied().unwrap_or(0);
+            groups = groups.child(self.note_group_link(Some(id), name, count, cx));
         }
         div()
             .flex()
@@ -155,11 +169,20 @@ impl NotePage {
         &self,
         group: Option<String>,
         name: String,
+        count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
         let active = self.group_filter == group;
-        let count = self.counted(group.as_deref());
+
+        let target = group.clone();
+        let depth = name.matches('/').count().min(6);
+        let name = name
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&name)
+            .to_owned();
         let icon = if group.is_none() {
             "shell/layout-grid.svg"
         } else {
@@ -234,7 +257,35 @@ impl NotePage {
                     .text_color(if active { theme.accent } else { theme.muted })
                     .child(count.to_string()),
             )
+            .ml(px(depth as f32 * 10.))
+            .when_some(target, |el, target| {
+                el.drag_over::<super::note_list::Moving>(move |s, _, _, _| s.bg(theme.accent_soft))
+                    .on_drop(cx.listener(move |p, m: &super::note_list::Moving, _, cx| {
+                        if !p.notebook.notes.iter().any(|n| n.id == m.0) {
+                            return;
+                        }
+                        let ids = if p.checked.contains(&m.0) {
+                            p.checked_visible_ids()
+                        } else {
+                            vec![m.0.clone()]
+                        };
+                        if ids.is_empty() {
+                            return;
+                        }
+                        p.move_confirm = Some(PendingMove {
+                            ids,
+                            group_id: target.clone(),
+                            group_name: p.group_name(&target),
+                        });
+                        cx.notify()
+                    }))
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.select_group(group.clone(), cx)))
             .into_any_element()
     }
+}
+
+pub(super) fn is_child(parent: &str, path: &str) -> bool {
+    path.strip_prefix(parent)
+        .is_some_and(|suffix| suffix.starts_with('/'))
 }

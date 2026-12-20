@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/superlink-domain",
     "crates/superlink-app",
+    "crates/superlink-notes",
     "crates/superlink-infra",
     "crates/superlink-ui",
     "crates/superlink-drivers",
@@ -13,6 +14,12 @@ members = [
     "apps/superlink",
     "apps/update-helper",
     "apps/driver-agent",
+    "apps/sql-agent",
+    "apps/service-agent",
+    "apps/oracle-agent",
+    "apps/sqlserver-agent",
+    "apps/duckdb-agent",
+    "apps/extended-agent",
     "apps/tools",
 ]
 
@@ -44,6 +51,9 @@ codegen-units = 1
 strip = true
 
 [patch.crates-io]
+tokio-postgres = { path = "vendor/tokio-postgres" }
+postgres = { path = "vendor/postgres" }
+mysql = { path = "vendor/mysql" }
 dameng = { path = "vendor/dameng" }
 tokio-opengauss = { path = "vendor/tokio-opengauss" }
 opengauss-protocol = { path = "vendor/opengauss-protocol" }
@@ -51,6 +61,40 @@ opengauss-protocol = { path = "vendor/opengauss-protocol" }
 # 修补后改用 `ENODATA`，否则 Linux 的 clippy/test 无法编译。
 xattr = { path = "vendor/xattr" }
 
+# Debug builds otherwise spend much of the first SSH handshake in field arithmetic.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+# Optimize the existing SCRAM implementation without caching credentials.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
 # Keep driver integrity checks responsive in native development builds too.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The bundled C++ engine registers its catalog on each open. Keep application
+# debugging intact while avoiding unoptimized SDK startup and large C++ DWARF.
+[profile.dev.package.libduckdb-sys]
+opt-level = 1
+debug = false
+
+# Keep interactive passphrase backup checks responsive in the desktop dev build.
+[profile.dev.package.argon2]
+opt-level = 3
+
+# Keep development builds responsive when authenticating large local indexes.
+[profile.dev.package."aes@0.8.4"]
+opt-level = 3
+[profile.dev.package."polyval@0.6.2"]
+opt-level = 3
+[profile.dev.package."ghash@0.5.1"]
+opt-level = 3
+[profile.dev.package."aes-gcm@0.10.3"]
+opt-level = 3
+[profile.dev.package.superlink-domain]
+opt-level = 2
+[profile.dev.package.superlink-notes]
+opt-level = 2
+[profile.dev.package.superlink-infra]
+opt-level = 2

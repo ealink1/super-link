@@ -5,6 +5,8 @@
 
 use std::time::Instant;
 mod bound;
+#[cfg(any(windows, test))]
+mod idle;
 mod streaming;
 
 use base64::Engine;
@@ -57,9 +59,81 @@ fn ssl_mode(config: &ConnectionConfig) -> Result<SslMode, DriverError> {
 
 pub struct NativeMysql {
     conn: mysql::Conn,
+    planned_reader: bool,
 }
 
 impl NativeMysql {
+    // Only for the isolated connection that executes the fixed, single
+    // catalog SELECT. No open transaction between refreshes.
+    pub fn start_catalog(&mut self) -> Result<(), DriverError> {
+        self.conn
+            .query_drop("SET SESSION TRANSACTION READ ONLY")
+            .and_then(|_| self.conn.query_drop("SET SESSION autocommit=1"))
+            .map_err(|_| DriverError::Native("无法启用只读目录会话".into()))
+    }
+
+    /// Only called before dispatch. If the socket already has a FIN,
+    /// error or pending TLS traffic, use a ping to disambiguate it. Once
+    /// the combined command is sent, even an I/O error cannot be retried.
+    #[cfg(unix)]
+    fn check_idle_reader(&mut self) -> Result<(), DriverError> {
+        use std::os::fd::AsRawFd;
+        let mut fd = libc::pollfd {
+            fd: self.conn.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialized pollfd, owned connection alive for the call.
+        if unsafe { libc::poll(&mut fd, 1, 0) } != 0 {
+            self.conn
+                .ping()
+                .map_err(|_| DriverError::Native("只读会话已断开".into()))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn check_idle_reader(&mut self) -> Result<(), DriverError> {
+        if let Some(socket) = self.conn.idle_tcp() {
+            if !idle::needs_ping(socket)
+                .map_err(|_| DriverError::Native("只读连接状态检查失败".into()))?
+            {
+                return Ok(());
+            }
+        }
+        self.conn
+            .ping()
+            .map_err(|_| DriverError::Native("只读会话已断开".into()))
+    }
+
+    /// Arm exactly one statement. The idle probe never sends user SQL, so
+    /// a failed probe can still be retried on a new connection.
+    pub fn plan_reader(&mut self) -> Result<(), DriverError> {
+        #[cfg(any(unix, windows))]
+        {
+            self.check_idle_reader()?;
+            self.planned_reader = true;
+            Ok(())
+        }
+        #[cfg(not(any(unix, windows)))]
+        self.begin_reader()
+    }
+
+    pub fn begin_reader(&mut self) -> Result<(), DriverError> {
+        self.conn
+            .query_drop("START TRANSACTION READ ONLY")
+            .map_err(|_| DriverError::Native("无法启动 MySQL 只读事务".into()))
+    }
+
+    pub fn reset_reader(&mut self) -> Result<(), DriverError> {
+        self.planned_reader = false;
+        // COM_RESET_CONNECTION rolls back, removes session variables and
+        // temporary tables, releases locks and clears prepared statements.
+        self.conn
+            .reset()
+            .map_err(|_| DriverError::Native("无法重置 MySQL 只读会话".into()))
+    }
+
     pub fn set_cancellation(
         &self,
         cancel: &superlink_infra::QueryCancel,
@@ -68,12 +142,26 @@ impl NativeMysql {
         let id = self.conn.connection_id();
         let config = config.clone();
         cancel.on_cancel(move || {
-            if let Ok(mut control) = Self::open(&config) {
+            // A blocked control connection must not consume a second
+            // full statement deadline while the watchdog is joining.
+            let cap = match config.query_timeout {
+                0 => None,
+                secs => Some(std::time::Duration::from_millis(
+                    (u64::from(secs) * 250).min(1500),
+                )),
+            };
+            if let Ok(mut control) = Self::open_bounded(&config, cap) {
                 let _ = control.conn.query_drop(format!("KILL QUERY {id}"));
             }
         });
     }
     pub fn open(config: &ConnectionConfig) -> Result<Self, DriverError> {
+        Self::open_bounded(config, None)
+    }
+    fn open_bounded(
+        config: &ConnectionConfig,
+        cap: Option<std::time::Duration>,
+    ) -> Result<Self, DriverError> {
         super::install_crypto_provider();
         let host = if config.host.trim().is_empty() {
             "127.0.0.1"
@@ -92,6 +180,8 @@ impl NativeMysql {
         } else {
             u64::from(config.query_timeout)
         });
+        let connect = cap.map_or(connect, |c| c.min(connect));
+        let io = cap.map_or(io, |c| c.min(io));
         let source = if !config.dsn.is_empty() {
             &config.dsn
         } else {
@@ -152,7 +242,10 @@ impl NativeMysql {
         let opts = Opts::from(builder);
         let conn = mysql::Conn::new(opts)
             .map_err(|err| DriverError::Native(format!("连接 MySQL 失败：{err}")))?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            planned_reader: false,
+        })
     }
 
     pub fn revision(&self) -> &'static str {
@@ -165,9 +258,68 @@ impl NativeMysql {
         args: &[Value],
         max_rows: u32,
     ) -> Result<ResultSet, DriverError> {
+        self.query_display(
+            sql,
+            args,
+            max_rows,
+            crate::budget::DisplayRows::new(&mut Default::default(), None),
+        )
+    }
+
+    pub fn query_display(
+        &mut self,
+        sql: &str,
+        args: &[Value],
+        max_rows: u32,
+        output: crate::budget::DisplayRows<'_>,
+    ) -> Result<ResultSet, DriverError> {
+        let planned = std::mem::take(&mut self.planned_reader);
         if !args.is_empty() {
-            return self.query_bound(sql, args, max_rows);
+            return self.query_bound(sql, args, max_rows, output, planned);
         }
+        if planned {
+            return self.query_reader_display(sql, max_rows, output);
+        }
+        self.text_result(sql, max_rows, output, false)
+    }
+
+    /// A single COM_QUERY, with the same read-only transaction and full
+    /// connection reset by the lease owner as in the two-command path.
+    pub fn query_reader_display(
+        &mut self,
+        sql: &str,
+        max_rows: u32,
+        output: crate::budget::DisplayRows<'_>,
+    ) -> Result<ResultSet, DriverError> {
+        self.text_result(
+            &format!("START TRANSACTION READ ONLY;{sql}"),
+            max_rows,
+            output,
+            true,
+        )
+    }
+
+    fn advance_reader(
+        result: &mut mysql::QueryResult<'_, '_, '_, mysql::Text>,
+    ) -> Result<(), DriverError> {
+        // Advance past the transaction OK packet. A failed SELECT
+        // appears as the next iterator error, never an empty success.
+        if result.next().is_some() || result.columns().as_ref().is_empty() {
+            if let Some(Err(e)) = result.next() {
+                return Err(DriverError::Native(format!("查询失败：{e}")));
+            }
+            return Err(DriverError::Malformed("missing read-only result"));
+        }
+        Ok(())
+    }
+
+    fn text_result(
+        &mut self,
+        sql: &str,
+        max_rows: u32,
+        mut output: crate::budget::DisplayRows<'_>,
+        combined: bool,
+    ) -> Result<ResultSet, DriverError> {
         let started = Instant::now();
         let limit = if max_rows == 0 { u32::MAX } else { max_rows };
 
@@ -176,6 +328,9 @@ impl NativeMysql {
             .query_iter(sql)
             .map_err(|err| DriverError::Native(format!("查询失败：{err}")))?;
 
+        if combined {
+            Self::advance_reader(&mut result)?;
+        }
         let meta = result.columns();
         let meta = meta.as_ref();
         let columns: Vec<Column> = meta
@@ -194,12 +349,10 @@ impl NativeMysql {
             })
             .collect();
 
-        let mut output: Vec<Vec<Value>> = Vec::new();
         let mut truncated = false;
-        let mut memory = crate::budget::ResultBudget::default();
         for row in result.by_ref() {
             let row: Row = row.map_err(|err| DriverError::Native(format!("读取行失败：{err}")))?;
-            if output.len() as u32 >= limit {
+            if output.count() as u32 >= limit {
                 truncated = true;
                 break;
             }
@@ -210,11 +363,10 @@ impl NativeMysql {
                     None => Value::Null,
                 });
             }
-            if !memory.accept(&values) {
+            if !output.push(&columns, values)? {
                 truncated = true;
                 break;
             }
-            output.push(values);
         }
         // QueryResult::affected_rows 在无结果集时读不到 OK 包（返回 0），
         // 影响行数要取连接级的上一个 OK 包。
@@ -228,7 +380,7 @@ impl NativeMysql {
 
         Ok(ResultSet {
             columns,
-            rows: output,
+            rows: output.tail(),
             messages: Vec::new(),
             rows_affected: affected as i64,
             truncated,

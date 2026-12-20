@@ -1,0 +1,37 @@
+name: Windows database network acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  winsock:
+    # Dedicated disposable Windows machine with Rust/MSVC, Python 3.11+,
+    # protoc and Docker Desktop in Linux container mode. No PR triggers.
+    runs-on: [self-hosted, Windows, superlink-network]
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Winsock, native and standalone sessions on real SQL servers
+        shell: pwsh
+        run: |
+          python tools/network_matrix.py --windows
+      - name: Verify TLS, pinned SSH forwarding and interrupted transactions
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP ("sl-tls-" + [guid]::NewGuid())
+          try {
+            python -m venv $venv
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $python = Join-Path $venv 'Scripts/python.exe'
+            & $python -m pip install asyncssh==2.25.0
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & $python tools/secure_network.py rust/target/debug/superlink-sql-agent.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            if (Test-Path $venv) { Remove-Item -Recurse -Force $venv }
+          }

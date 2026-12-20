@@ -83,12 +83,16 @@ impl QueryPage {
 
     fn result_choices(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
+            .id("result-choices")
+            .max_w(px(200.))
+            .overflow_x_scroll()
             .flex()
             .gap_1()
             .children(
                 (0..self.other_results.len() + usize::from(self.result.is_some())).map(|index| {
                     div()
                         .id(("result-set", index))
+                        .flex_shrink_0()
                         .px_2()
                         .cursor_pointer()
                         .text_color(if index == self.selected_result {
@@ -98,15 +102,8 @@ impl QueryPage {
                         })
                         .child(format!("结果 {}", index + 1))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if index != this.selected_result
-                                && let Some(current) = this.result.take()
-                            {
-                                this.other_results.insert(this.selected_result, current);
-                                this.result = Some(this.other_results.remove(index));
-                                this.selected_result = index;
-                                this.display_page = 0;
-                                cx.notify();
-                            }
+                            this.select_result(index);
+                            cx.notify();
                         }))
                 }),
             )
@@ -128,15 +125,42 @@ impl QueryPage {
             .child(self.export_choices(cx))
             .child(
                 div()
+                    .id("result-window")
+                    .cursor_pointer()
+                    .px_1()
+                    .hover(|s| s.bg(self.theme.hover))
+                    .child("独立窗口")
+                    .tooltip(self.theme.hint("在当前显示器打开只读结果快照"))
+                    .on_click(cx.listener(|this, _, window, cx| this.detach_result(window, cx))),
+            )
+            .child(
+                div()
                     .id("result-prev")
                     .cursor_pointer()
                     .child("上一页")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.display_page = this.display_page.saturating_sub(1);
+                        this.result_vertical
+                            .scroll_to_item(0, gpui::ScrollStrategy::Top);
                         cx.notify();
                     })),
             )
             .child(format!("{} / {total} · {count} 行", self.display_page + 1))
+            .when(self.result.as_ref().is_some_and(|r| r.truncated), |s| {
+                s.child(
+                    div()
+                        .id("partial-results")
+                        .text_color(self.theme.warning_text)
+                        .bg(self.theme.warning_bg)
+                        .px_2()
+                        .rounded_md()
+                        .child("仅部分结果")
+                        .tooltip(
+                            self.theme
+                                .hint("已达到行数或内存上限。翻页和复制仅包含已加载的行。"),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id("result-next")
@@ -144,6 +168,8 @@ impl QueryPage {
                     .child("下一页")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.display_page = (this.display_page + 1).min(total - 1);
+                        this.result_vertical
+                            .scroll_to_item(0, gpui::ScrollStrategy::Top);
                         cx.notify();
                     })),
             )

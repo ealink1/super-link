@@ -89,7 +89,7 @@ impl TerminalPage {
     pub(super) fn latency_badge(&self, host: &ShellHost) -> Option<gpui::AnyElement> {
         let theme = self.theme;
         let (label, mut color, background) = match *self.host_latency.get(&host.id)? {
-            LatencyState::Measuring(_) => ("测速中…".into(), theme.muted, theme.button),
+            LatencyState::Measuring => ("测速中…".into(), theme.muted, theme.button),
             LatencyState::Measured(ms) if ms <= 100 => {
                 (format!("{ms} ms"), theme.success, theme.success_soft)
             }

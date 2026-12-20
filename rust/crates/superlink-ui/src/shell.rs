@@ -26,6 +26,7 @@ mod workbench_rows;
 mod workbench_scrollbar;
 mod workbench_structure;
 mod workbench_tooltip;
+mod workspace_chrome;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -41,6 +42,8 @@ use superlink_domain::Profile;
 use superlink_drivers::TableStats;
 
 use crate::editor::SqlEditor;
+mod atlas;
+mod changes;
 mod data_edit;
 mod database_export;
 mod database_menu;
@@ -48,11 +51,17 @@ mod db_designer;
 mod desktop;
 mod driver_ui;
 mod files;
+pub(crate) mod full_sync;
 mod group_actions;
 mod health;
 mod metadata;
+mod monitor;
 mod object_actions;
 mod object_queries;
+mod palette;
+mod relations;
+mod sync_data;
+mod tasks;
 mod windows_chrome;
 use metadata::read_credentials;
 mod update_ui;
@@ -71,7 +80,7 @@ enum Workspace {
 }
 
 /// 标题栏高度，对齐 Fyne 原生标题栏 accessory 的 36。
-const TITLEBAR_HEIGHT: f32 = 36.0;
+const TITLEBAR_HEIGHT: f32 = 40.0;
 /// SQL / Shell / Note 分段宽度，Fyne 每段 56。
 const MODE_TAB_WIDTH: f32 = 56.0;
 /// 单个库最多后台预取的表结构数量，避免一次性打满连接。
@@ -90,6 +99,9 @@ impl Workspace {
 }
 
 pub struct SuperLinkApp {
+    monitor: monitor::Monitor,
+    atlas: Option<atlas::Atlas>,
+    palette: palette::Palette,
     drivers: driver_ui::DriverUi,
     updates: update_ui::UpdateUi,
     diagnostics: Vec<(String, String)>,
@@ -103,6 +115,7 @@ pub struct SuperLinkApp {
     sidebar_width: f32,
     sidebar_drag: Option<(gpui::Pixels, f32)>,
     quitting: bool,
+    quit_pending: Vec<superlink_app::QueryCancel>,
     service: Arc<ProfileService>,
     query_page: Entity<QueryPage>,
     note_page: Entity<NotePage>,
@@ -141,7 +154,8 @@ pub struct SuperLinkApp {
     /// 正在后台预取结构的（连接, 库），避免重复排队。
     prefetching: HashSet<(usize, String)>,
     /// 侧栏：搜索框是否展开、当前对象类型过滤。
-    search_open: bool,
+    sidebar_hidden: bool,
+    welcome_dismissed: bool,
     filter_kind: String,
     object_preview: Option<(usize, String)>,
     last_object_scope: Option<(usize, String)>,
@@ -198,6 +212,12 @@ impl Render for SuperLinkApp {
             self.settings.ui_font_size(),
             self.settings.ui_font_weight(),
         );
+        crate::ui_typography::set_density(
+            self.settings
+                .get("sql.density")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0),
+        );
         let theme = self.theme;
         // Windows 通过原生标题栏命中测试开始拖动，Linux 需要显式请求移动。
         let drag_area = |id: &'static str| {
@@ -225,6 +245,10 @@ impl Render for SuperLinkApp {
             .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
             .font_weight(crate::ui_typography::weight(FontWeight::NORMAL))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.finish_drag(cx);
+                    return;
+                }
                 this.drag_workbench_scrollbar(event, cx);
                 if let Some((column, origin, width)) = this.wb_column_drag
                     && let Some(bench) = this.workbench.as_mut()
@@ -247,13 +271,7 @@ impl Render for SuperLinkApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.wb_column_drag = None;
-                    this.workbench_scroll_drag = None;
-                    if this.sidebar_drag.take().is_some() {
-                        this.settings
-                            .set("sql.sidebarWidth", serde_json::json!(this.sidebar_width));
-                        cx.notify();
-                    }
+                    this.finish_drag(cx);
                 }),
             )
             // 根节点统一处理 Tab：焦点在任意输入框时都能前后切换。
@@ -287,11 +305,12 @@ impl Render for SuperLinkApp {
                 }
             }))
             .child(
-                // 标题栏：对齐 Fyne 的原生标题栏（分段切换 + 右侧工具图标，无品牌文字）
+                // 工作区导航和全局操作。
                 div()
                     .flex()
                     .items_center()
                     .h(px(TITLEBAR_HEIGHT))
+                    .flex_shrink_0()
                     .w_full()
                     .bg(theme.canvas)
                     .border_b_1()
@@ -300,11 +319,36 @@ impl Render for SuperLinkApp {
                     .when(!cfg!(windows), |bar| {
                         bar.child(drag_area("titlebar-lead").w(px(72.0)))
                     })
+                    .when(window.viewport_size().width > px(640.), |bar| {
+                        bar.child(
+                            drag_area("brand")
+                                .flex()
+                                .items_center()
+                                .px_3()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child("SuperLink"),
+                        )
+                    })
                     .children(tabs)
+                    .when(
+                        self.workspace == Workspace::Sql
+                            && !self.profiles.is_empty()
+                            && !self.query_page.read(cx).form_open(cx),
+                        |bar| {
+                            bar.child(self.utility_button(
+                                "sidebar-toggle",
+                                "shell/panel-left-close.svg",
+                                cx,
+                                Self::toggle_sidebar,
+                            ))
+                        },
+                    )
                     .child(drag_area("titlebar-drag").flex_1())
+                    .child(self.palette_buttons(window, cx))
                     .child(self.utility_button(
                         "theme-toggle",
-                        if self.resolved_dark {
+                        if self.theme.canvas.l < 0.5 {
                             "superlink/sun.svg"
                         } else {
                             "superlink/moon.svg"
@@ -323,11 +367,6 @@ impl Render for SuperLinkApp {
                         bar.child(windows_chrome::controls(theme, window.is_maximized()))
                     }),
             )
-            .children(if self.workspace == Workspace::Sql {
-                Some(self.global_toolbar(cx))
-            } else {
-                None
-            })
             .child(
                 div()
                     .flex()
@@ -354,37 +393,10 @@ impl Render for SuperLinkApp {
                             .into_any_element()
                     }),
             )
-            .children(if self.workspace == Workspace::Sql {
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .h(px(26.0))
-                        .w_full()
-                        .px_3()
-                        .bg(theme.surface)
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                        .text_color(theme.muted)
-                        .child(format!("本地工作区 · {} 个连接", self.profiles.len()))
-                        .child(div().w(px(12.0)))
-                        .children(self.error.as_ref().map(|error| {
-                            div()
-                                .text_color(theme.danger)
-                                .child(error.clone())
-                                .into_any_element()
-                        }))
-                        .children(self.notice.as_ref().map(|notice| {
-                            div()
-                                .text_color(theme.muted)
-                                .child(notice.clone())
-                                .into_any_element()
-                        })),
-                )
-            } else {
-                None
-            })
+            .when(
+                self.workspace == Workspace::Sql || self.error.is_some(),
+                |root| root.child(self.status_strip(cx)),
+            )
             .children(self.sql_tab_menu_panel(cx))
             .children(self.table_menu_panel(cx))
             .children(self.database_menu_panel(cx))
@@ -393,6 +405,8 @@ impl Render for SuperLinkApp {
             .children(self.tab_overflow_panel(cx))
             .children(self.app_menu(cx))
             .children(self.database_export_panel(cx))
+            .children(self.palette_panel(window, cx))
+            .children(self.monitor_panel(window, cx))
             .children(
                 (self.updates.dialog != update_ui::Dialog::Idle).then(|| self.update_dialog(cx)),
             )
@@ -420,19 +434,13 @@ pub fn run(
         cx.activate(true);
     });
     application.run(move |cx: &mut App| {
-        let mut initial = size(px(1280.), px(800.));
-        if cfg!(windows)
-            && let Some(display) = cx.primary_display()
-        {
-            let screen = display.bounds().size;
-            initial.width = initial.width.min(screen.width * 0.94);
-            initial.height = initial.height.min(screen.height * 0.88);
-        }
-        let bounds = Bounds::centered(None, initial, cx);
+        let (bounds, minimum) =
+            crate::window_layout::fit(cx.primary_display().map(|d| d.bounds()), false);
         let handle = cx
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(minimum),
                     titlebar: Some(gpui::TitlebarOptions {
                         title: Some("SuperLink".into()),
                         appears_transparent: true,

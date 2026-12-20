@@ -9,8 +9,13 @@ use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 use vte::Params;
 
+mod clipboard;
 mod dispatch;
+mod find;
 mod mouse;
+mod row;
+mod session;
+use row::Row;
 
 pub const SCROLLBACK_LIMIT: usize = 2_000;
 
@@ -39,6 +44,7 @@ pub struct Cell {
     /// Set on the last cell of a row that soft-wraps into the next row, so
     /// resizing can join the run back into one logical line.
     wrap: bool,
+    wrap_padding: bool,
     pub ch: char,
     pub style: Style,
 }
@@ -50,6 +56,7 @@ impl Default for Cell {
             combining: String::new(),
             continuation: false,
             wrap: false,
+            wrap_padding: false,
             style: Style::default(),
         }
     }
@@ -57,17 +64,19 @@ impl Default for Cell {
 
 #[derive(Clone)]
 pub struct Screen {
+    revision: u64,
     cols: usize,
     rows: usize,
-    grid: Vec<Vec<Cell>>,
-    scrollback: VecDeque<Vec<Cell>>,
+    grid: Vec<Row>,
+    scrollback: VecDeque<Row>,
+    lines_scrolled: usize,
     cursor_row: usize,
     cursor_col: usize,
     saved: (usize, usize),
     style: Style,
     scroll_top: usize,
     scroll_bottom: usize,
-    alternate: Option<(Vec<Vec<Cell>>, usize, usize)>,
+    alternate: Option<(Vec<Row>, usize, usize)>,
     cursor_visible: bool,
     application_cursor: bool,
     bracketed_paste: bool,
@@ -75,15 +84,27 @@ pub struct Screen {
     replies: Vec<u8>,
 }
 
+fn next_revision() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static REVISION: AtomicU64 = AtomicU64::new(1);
+    REVISION.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Screen {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn new(cols: usize, rows: usize) -> Self {
         let cols = cols.clamp(2, 500);
         let rows = rows.clamp(2, 200);
         Self {
+            revision: next_revision(),
             cols,
             rows,
-            grid: vec![vec![Cell::default(); cols]; rows],
+            grid: vec![Row::from(vec![Cell::default(); cols]); rows],
             scrollback: VecDeque::new(),
+            lines_scrolled: 0,
             cursor_row: 0,
             cursor_col: 0,
             saved: (0, 0),
@@ -148,6 +169,7 @@ impl Screen {
     /// Parses terminal output. The parser is owned by the caller so the grid
     /// can stay free of interior mutability.
     pub fn feed(&mut self, parser: &mut vte::Parser, bytes: &[u8]) {
+        self.revision = next_revision();
         for byte in bytes {
             parser.advance(self, *byte);
         }
@@ -164,6 +186,7 @@ impl Screen {
         if cols == self.cols && rows == self.rows {
             return;
         }
+        self.revision = next_revision();
         if self.alternate.is_some() {
             // Full-screen programs repaint themselves; re-wrapping their
             // display would corrupt cursor-addressed output.
@@ -191,8 +214,8 @@ impl Screen {
         while scrollback.len() > SCROLLBACK_LIMIT {
             scrollback.pop_front();
         }
-        self.grid = grid;
-        self.scrollback = scrollback;
+        self.grid = grid.into_iter().map(Row::from).collect();
+        self.scrollback = scrollback.into_iter().map(Row::from).collect();
         self.cols = cols;
         self.rows = rows;
         self.cursor_row = cursor_row_abs.saturating_sub(grid_start).min(rows - 1);
@@ -209,7 +232,7 @@ impl Screen {
                 grid[row][col] = cell.clone();
             }
         }
-        self.grid = grid;
+        self.grid = grid.into_iter().map(Row::from).collect();
         self.cols = cols;
         self.rows = rows;
         self.cursor_row = self.cursor_row.min(rows - 1);
@@ -234,22 +257,27 @@ impl Screen {
             } else {
                 &self.grid[index - scrollback]
             };
+            let row = if row.last().is_some_and(|cell| cell.wrap_padding) {
+                &row[..row.len() - 1]
+            } else {
+                row.as_slice()
+            };
             if open {
                 if let Some(last) = lines.last_mut() {
-                    last.extend(row.iter().cloned());
+                    last.extend_from_slice(row);
                 }
             } else {
                 if index > 0 {
                     line += 1;
                 }
                 lead = 0;
-                lines.push(row.clone());
+                lines.push(row.to_vec());
             }
             if index == scrollback + self.cursor_row {
                 cursor = (line, lead + self.cursor_col);
             }
-            lead += self.cols;
-            open = row.last().is_some_and(|cell| cell.wrap);
+            lead += row.len();
+            open = row.len() < self.cols || row.last().is_some_and(|cell| cell.wrap);
         }
         if lines.is_empty() {
             lines.push(Vec::new());
@@ -287,7 +315,7 @@ impl Screen {
         };
         let mut text = String::new();
         let mut runs: Vec<(std::ops::Range<usize>, Style)> = Vec::new();
-        for cell in line {
+        for cell in line.iter() {
             if cell.continuation {
                 continue;
             }
@@ -317,7 +345,7 @@ impl Screen {
         };
         let mut text = String::with_capacity(self.cols);
         let mut runs: Vec<(std::ops::Range<usize>, Style)> = Vec::new();
-        for cell in line {
+        for cell in line.iter() {
             if cell.continuation {
                 continue;
             }
@@ -380,6 +408,7 @@ impl Screen {
             combining: String::new(),
             continuation: false,
             wrap: false,
+            wrap_padding: false,
         };
         if width == 2 {
             self.grid[self.cursor_row][col + 1] = Cell {
@@ -402,18 +431,16 @@ impl Screen {
     /// Marks the cell just written as the end of a soft-wrapped row.
     fn mark_wrap(&mut self) {
         let column = self.cursor_col.min(self.cols.saturating_sub(1));
-        if let Some(cell) = self.grid[self.cursor_row].get_mut(column)
-            && !cell.continuation
-        {
-            cell.wrap = true;
-        }
+        let cell = &mut self.grid[self.cursor_row][column];
+        cell.wrap = true;
+        cell.wrap_padding = self.cursor_col < self.cols && !cell.continuation && cell.ch == ' ';
     }
 
     fn scroll_up(&mut self, count: usize) {
         for _ in 0..count.min(self.rows) {
             let line = self.grid.remove(self.scroll_top);
             self.grid
-                .insert(self.scroll_bottom, vec![Cell::default(); self.cols]);
+                .insert(self.scroll_bottom, vec![Cell::default(); self.cols].into());
             // 备用屏（vim/less 等全屏程序）滚出的行不属于主屏历史：
             // 推进 scrollback 会把它们混进备用屏画面，恢复主屏时也会错位。
             if self.scroll_top == 0
@@ -423,6 +450,7 @@ impl Screen {
                 if self.scrollback.len() == SCROLLBACK_LIMIT {
                     self.scrollback.pop_front();
                 }
+                self.lines_scrolled = self.lines_scrolled.wrapping_add(1);
                 self.scrollback.push_back(line);
             }
         }
@@ -449,7 +477,7 @@ impl Screen {
             self.grid[at + index + count] = std::mem::take(&mut self.grid[at + index]);
         }
         for row in at..at + count {
-            self.grid[row] = vec![Cell::default(); self.cols];
+            self.grid[row] = vec![Cell::default(); self.cols].into();
         }
         self.cursor_col = 0;
     }
@@ -468,7 +496,7 @@ impl Screen {
             std::mem::swap(&mut upper[at + index], &mut lower[0]);
         }
         for row in at + keep..at + span {
-            self.grid[row] = vec![Cell::default(); self.cols];
+            self.grid[row] = vec![Cell::default(); self.cols].into();
         }
         self.cursor_col = 0;
     }
@@ -482,7 +510,7 @@ impl Screen {
                 std::mem::take(&mut self.grid[self.scroll_top + index]);
         }
         for row in self.scroll_top..self.scroll_top + count {
-            self.grid[row] = vec![Cell::default(); self.cols];
+            self.grid[row] = vec![Cell::default(); self.cols].into();
         }
     }
 
@@ -625,7 +653,9 @@ fn wrap_line(line: Vec<Cell>, cols: usize) -> (Vec<Vec<Cell>>, usize) {
     let mut rows: Vec<Vec<Cell>> = vec![Vec::new()];
     let mut used = 0usize;
     let mut columns = 0usize;
-    for cell in line {
+    for mut cell in line {
+        cell.wrap = false;
+        cell.wrap_padding = false;
         let width = if cell.continuation {
             0
         } else {
@@ -645,12 +675,12 @@ fn wrap_line(line: Vec<Cell>, cols: usize) -> (Vec<Vec<Cell>>, usize) {
     }
     let total = rows.len();
     for (index, row) in rows.iter_mut().enumerate() {
-        if index + 1 < total
-            && let Some(cell) = row.iter_mut().rev().find(|cell| !cell.continuation)
-        {
-            cell.wrap = true;
-        }
+        let padding = row.len() < cols;
         row.resize_with(cols, Cell::default);
+        if index + 1 < total {
+            row[cols - 1].wrap = true;
+            row[cols - 1].wrap_padding = padding;
+        }
     }
     (rows, columns.max(1))
 }

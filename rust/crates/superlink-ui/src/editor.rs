@@ -590,7 +590,7 @@ impl Element for EditorElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x3311ff30),
+                    rgba(0x22a66445),
                 )),
                 None,
             )

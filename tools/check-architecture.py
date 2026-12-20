@@ -20,13 +20,14 @@ for folder in ['rust/apps', 'rust/crates']:
         production = source.split('#[cfg(test)]', 1)[0]
         if path.name != 'tests.rs' and len(production.splitlines()) > 800:
             errors.append(f'{path.relative_to(ROOT)}: exceeds 800 authored production lines')
-for name in ['superlink-app', 'superlink-domain']:
+for name in ['superlink-app', 'superlink-domain', 'superlink-notes']:
     manifest = (ROOT / 'rust/crates' / name / 'Cargo.toml').read_text()
     if re.search(r'(?m)^\s*(gpui|superlink-ui|fyne|wails)\s*=', manifest):
         errors.append(f'{name}: UI dependency crosses the application boundary')
 for path in ROOT.glob('tools/*.py'):
     ast.parse(path.read_text(), filename=str(path))
-for path in [ROOT / '.github/workflows/ci.yml', ROOT / 'tools/build.py', ROOT / 'tools/generate-notices.py']:
+for path in [ROOT / 'Makefile', ROOT / '.github/workflows/ci.yml', ROOT / '.github/workflows/release.yml',
+             ROOT / 'tools/build.py', ROOT / 'tools/generate-notices.py']:
     if re.search(r'setup-go|GOPROXY|gofmt|[\"\']go[\"\']\s*,|(?<![A-Za-z])go (test|build|run|vet|env|list)\b', path.read_text()):
         errors.append(f'{path.relative_to(ROOT)}: retired Go build dependency')
 if (ROOT / 'internal/upstream/jvm').exists():

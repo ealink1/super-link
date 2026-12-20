@@ -259,3 +259,31 @@ fn remembering_trust_marks_the_fingerprint_for_storage() {
     assert!(outcome.remember);
     outcome.client.disconnect().expect("disconnect");
 }
+
+#[test]
+fn closed_ssh_transport_releases_local_listener_before_owner_drop() {
+    use std::{
+        net::TcpStream,
+        time::{Duration, Instant},
+    };
+    let fixture = FixtureServer::start();
+    let client = SshClient::connect_transport(
+        &fixture.host(),
+        HostKeyPolicy::Pinned(FixtureServer::pin()),
+        &CancelToken::new(),
+    )
+    .expect("verified transport");
+    let forward = client.forward_tcp("localhost".into(), 5432).unwrap();
+    let local = forward.address();
+    assert!(TcpStream::connect_timeout(&local, Duration::from_secs(1)).is_ok());
+    drop(fixture);
+    let start = Instant::now();
+    while TcpStream::connect_timeout(&local, Duration::from_millis(200)).is_ok() {
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "dead transport still listening"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(forward);
+}

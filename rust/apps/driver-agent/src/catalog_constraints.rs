@@ -4,6 +4,7 @@ use superlink_drivers::{ForeignKeyEntry, IndexEntry};
 type Constraints = (Vec<String>, Vec<IndexEntry>, Vec<ForeignKeyEntry>);
 impl Sql {
     pub fn constraints(&mut self, schema: &str, table: &str) -> Result<Constraints, String> {
+        #[cfg(extended_sdk)]
         if matches!(self, Self::ClickHouse(_) | Self::IotDb(_)) {
             return Ok(Default::default());
         }
@@ -14,6 +15,7 @@ impl Sql {
             format!(" AND c.table_schema={}", literal(schema))
         };
         let (primary, indexes, foreign) = match self {
+            #[cfg(not(duck_only))]
             Self::Navicat(_) => {
                 let db = if schema.is_empty() {
                     "DATABASE()".into()
@@ -32,7 +34,8 @@ impl Sql {
                     ),
                 )
             }
-            Self::Oracle(_) | Self::Dameng(_) => {
+            #[cfg(any(oracle_sdk, extended_sdk))]
+            _ if self.oracle_catalog() => {
                 let owner = if schema.is_empty() {
                     "USER".into()
                 } else {
@@ -50,12 +53,15 @@ impl Sql {
                     ),
                 )
             }
-            Self::SqlServer(_) => {
-                let object = literal(&if schema.is_empty() {
-                    table.into()
+            #[cfg(sqlserver_sdk)]
+            Self::Mssql(_) => {
+                let quote = |s: &str| format!("[{}]", s.replace(']', "]]"));
+                let path = if schema.is_empty() {
+                    quote(table)
                 } else {
-                    format!("{schema}.{table}")
-                });
+                    format!("{}.{}", quote(schema), quote(table))
+                };
+                let object = format!("N{}", literal(&path));
                 (
                     format!(
                         "SELECT col.name FROM sys.indexes i JOIN sys.index_columns k ON k.object_id=i.object_id AND k.index_id=i.index_id JOIN sys.columns col ON col.object_id=k.object_id AND col.column_id=k.column_id WHERE i.object_id=OBJECT_ID({object}) AND i.is_primary_key=1 ORDER BY k.key_ordinal"
@@ -97,6 +103,7 @@ impl Sql {
         }
         let mut fks: Vec<ForeignKeyEntry> = vec![];
         // DuckDB exposes key metadata but has no position_in_unique_constraint column.
+        #[cfg(duckdb_sdk)]
         let foreign = if matches!(self, Self::DuckDb(_)) {
             format!(
                 "SELECT constraint_name,unnest(constraint_column_names),referenced_table,unnest(referenced_column_names) FROM duckdb_constraints() WHERE constraint_type='FOREIGN KEY' AND table_name={name}"

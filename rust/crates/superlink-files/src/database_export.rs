@@ -244,7 +244,7 @@ pub fn save_configured(
     state.phase = "写入文件并校验".to_string();
     state.table.clear();
     state_report(&state, notify);
-    temp.commit(path, options.overwrite)?;
+    temp.commit_checked(path, options.overwrite, cancel)?;
     state.phase = "完成".to_string();
     state.done = true;
     state_report(&state, notify);

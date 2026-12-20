@@ -2,6 +2,10 @@ use super::*;
 
 impl NotePage {
     pub(super) fn import_markdown(&mut self, cx: &mut Context<Self>) {
+        if !self.loaded || self.closing {
+            return;
+        }
+        let group = self.target_group();
         let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -13,25 +17,55 @@ impl NotePage {
                 Ok(Ok(Some(paths))) => paths,
                 _ => return,
             };
-            let group = this
-                .update(cx, |this, _| this.target_group())
-                .unwrap_or_default();
-            let task = cx
-                .background_executor()
-                .spawn(async move { superlink_app::documents::read_notes(&paths, &group) });
+            let Ok((mut candidate, change)) =
+                this.update(cx, |p, _| (p.notebook.clone(), p.change))
+            else {
+                return;
+            };
+            let task = cx.background_executor().spawn(async move {
+                let notes = superlink_app::documents::read_notes(&paths, &group)?;
+                let count = notes.len();
+                let first = notes.first().ok_or("没有可导入的笔记")?.id.clone();
+                candidate.notes.extend(notes);
+                candidate.validate().map_err(|e| e.to_string())?;
+                Ok::<_, String>((first, group, candidate, count))
+            });
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.closing || !this.loaded {
+                    return;
+                }
                 match result {
-                    Ok(notes) => {
-                        let mut book = this.notebook.clone();
-                        book.notes.extend(notes);
-                        match book.validate() {
-                            Ok(()) => {
-                                this.notebook = book;
-                                this.changed(cx);
-                            }
-                            Err(e) => this.error = Some(e.to_string().into()),
+                    Ok((selected, imported_group, mut book, count)) => {
+                        // While validation ran, a save or a new edit may have
+                        // superseded our snapshot. Never replace live rows.
+                        if change != this.change || book.revision != this.notebook.revision {
+                            this.error = Some("导入期间笔记已更改，请重新选择文件导入".into());
+                            cx.notify();
+                            return;
                         }
+                        this.notebook
+                            .notes
+                            .extend(book.notes.drain(book.notes.len() - count..));
+                        this.desk.tag = None;
+                        this.desk.favorites = false;
+                        this.view = NoteView::Read;
+                        if this
+                            .group_filter
+                            .as_ref()
+                            .is_some_and(|id| id != &imported_group)
+                        {
+                            this.group_filter = Some(imported_group);
+                        }
+                        this.selected = Some(selected.into());
+                        this.checked.clear();
+                        this.move_open = false;
+                        this.delete_confirm = None;
+                        this.batch_delete = None;
+                        this.reset_search(cx);
+                        this.bind_note(cx);
+                        this.changed(cx);
+                        this.notice = Some(format!("已导入 {count} 篇笔记").into());
                     }
                     Err(e) => this.error = Some(e.into()),
                 }
@@ -52,10 +86,9 @@ impl NotePage {
 
     pub(super) fn export_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ids = self.export_confirm.as_ref()?;
-        let notes: Vec<&Note> = ids
-            .iter()
-            .filter_map(|id| self.notebook.notes.iter().find(|note| &note.id == id))
-            .collect();
+        let by_id: std::collections::HashMap<_, _> =
+            self.notebook.notes.iter().map(|n| (&n.id, n)).collect();
+        let notes: Vec<&Note> = ids.iter().filter_map(|id| by_id.get(id).copied()).collect();
         if notes.is_empty() {
             return None;
         }
@@ -111,19 +144,39 @@ impl NotePage {
     }
 
     fn perform_export(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let by_id: std::collections::HashMap<_, _> =
+            self.notebook.notes.iter().map(|n| (&n.id, n)).collect();
         let notes: Vec<Note> = ids
             .iter()
-            .filter_map(|id| {
-                self.notebook
-                    .notes
-                    .iter()
-                    .find(|note| &note.id == id)
-                    .cloned()
-            })
+            .filter_map(|id| by_id.get(id).copied().cloned())
             .collect();
         if notes.is_empty() {
             return;
         }
+        let service = self.service.clone();
+        let rev = self.notebook.revision;
+        if notes.iter().any(|n| n.deferred.is_some()) {
+            let job = cx.background_executor().spawn(async move {
+                let mut notes = notes;
+                service.hydrate(rev, &mut notes).map(|_| notes)
+            });
+            cx.spawn(async move |this, cx| {
+                let res = job.await;
+                let _ = this.update(cx, |p, cx| match res {
+                    Ok(notes) => p.export_loaded(notes, cx),
+                    Err(e) => {
+                        p.error = Some(e.to_string().into());
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.export_loaded(notes, cx);
+        }
+    }
+
+    fn export_loaded(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
         if notes.len() == 1 {
             self.export_note(notes[0].clone(), cx);
             return;
@@ -169,7 +222,7 @@ impl NotePage {
             };
             let task = cx
                 .background_executor()
-                .spawn(async move { superlink_app::documents::write_document(&path, &document) });
+                .spawn(async move { superlink_app::documents::write_note(&path, &document) });
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -189,7 +242,8 @@ fn write_notes(directory: &std::path::Path, notes: &[Note]) -> Result<usize, Str
     for note in notes {
         let stem = file_stem(&note.title);
         let name = next_export_name(&stem, &mut used, |name| directory.join(name).exists());
-        superlink_app::documents::write_document(&directory.join(&name), &export_document(note))?;
+        superlink_app::documents::create_note_file(&directory.join(&name), &export_document(note))
+            .map_err(|e| format!("已导出 {written} 篇，其余导出已停止，{e}"))?;
         written += 1;
     }
     Ok(written)
@@ -292,6 +346,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(export_document(&note), "无标题");
+    }
+
+    #[test]
+    fn batch_export_preserves_prior_files_and_duplicate_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("周报.md");
+        std::fs::write(&existing, "keep").unwrap();
+        let notes = ["a", "b"].map(|body| Note {
+            title: "周报".into(),
+            body: body.into(),
+            ..Default::default()
+        });
+        assert_eq!(write_notes(dir.path(), &notes).unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(existing).unwrap(), "keep");
+        for (i, note) in notes.iter().enumerate() {
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(format!("周报 ({}).md", i + 2))).unwrap(),
+                export_document(note)
+            );
+        }
     }
 
     #[test]

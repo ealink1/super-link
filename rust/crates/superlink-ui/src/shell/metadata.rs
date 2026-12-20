@@ -44,6 +44,9 @@ impl SuperLinkApp {
                     }
                     bench.request = bench.request.wrapping_add(1);
                     bench.loading = false;
+                    bench.full_source = None;
+                    bench.sync_progress = None;
+                    bench.full_preview = None;
                     bench.preview = None;
                     bench.error = Some(
                         "连接配置已变化；请撤销暂存变更并重新打开表，之前写入结果需刷新确认".into(),
@@ -57,6 +60,18 @@ impl SuperLinkApp {
                     }
                 }
             }
+            if let Some(b) = self.workbench.as_mut()
+                && let Some(id) = &b.full_source
+                && !self
+                    .parked_workbenches
+                    .iter()
+                    .any(|src| &src.id == id && !src.stale)
+                && let Some(cancel) = b.operation.clone()
+            {
+                cx.background_executor()
+                    .spawn(async move { cancel.cancel() })
+                    .detach();
+            }
             self.selected = selected
                 .and_then(|id| profiles.iter().position(|p| p.id == id))
                 .unwrap_or(0);
@@ -67,6 +82,8 @@ impl SuperLinkApp {
             self.conn_dbs.clear();
             self.conn_db_note.clear();
             self.db_tables.clear();
+            self.reset_monitor(cx);
+            self.clear_atlas(cx);
             self.table_structures.clear();
             self.table_counts.clear();
             self.column_errors.clear();
@@ -74,6 +91,8 @@ impl SuperLinkApp {
             self.connection_actions = None;
             self.connection_menu_position = None;
         }
+        self.query_page
+            .update(cx, |page, cx| page.invalidate_transaction(&profiles, cx));
         self.profiles = profiles;
         self.sync_catalog(cx);
     }

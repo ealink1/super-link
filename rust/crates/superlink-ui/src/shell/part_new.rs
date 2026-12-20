@@ -1,6 +1,16 @@
 use super::*;
 
 impl SuperLinkApp {
+    pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        self.wb_column_drag = None;
+        self.workbench_scroll_drag = None;
+        if self.sidebar_drag.take().is_some() {
+            self.settings
+                .set("sql.sidebarWidth", serde_json::json!(self.sidebar_width));
+            cx.notify();
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         service: Arc<ProfileService>,
@@ -15,8 +25,24 @@ impl SuperLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.finish_drag(cx);
+                this.query_page.update(cx, |page, _| page.end_drag());
+            }
+        })
+        .detach();
+        cx.observe_window_appearance(window, |this, window, cx| {
+            if this.mode == ThemeMode::System {
+                this.set_mode(ThemeMode::System, window, cx);
+            }
+        })
+        .detach();
         let mode = ThemeMode::from_key(&settings.theme_mode());
-        let resolved_dark = window.appearance() == gpui::WindowAppearance::Dark;
+        let resolved_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
         let theme = mode.resolve(resolved_dark);
         let (profiles, error) = match service.list() {
             Ok(profiles) => (profiles, None),
@@ -43,6 +69,9 @@ impl SuperLinkApp {
                     .position(|profile| profile.id == event.0)
                 {
                     this.selected = index;
+                    this.settings
+                        .set("sql.lastProfile", serde_json::json!(event.0));
+                    this.remember(index, None);
                     this.sync_catalog(cx);
                     cx.notify();
                 }
@@ -68,7 +97,7 @@ impl SuperLinkApp {
         });
         let sql_search = cx.new(SqlEditor::new);
         sql_search.update(cx, |editor, cx| {
-            editor.set_placeholder("搜索连接…", cx);
+            editor.set_placeholder("搜索连接、库或表", cx);
         });
         let object_search = cx.new(SqlEditor::new);
         object_search.update(cx, |editor, cx| {
@@ -88,19 +117,36 @@ impl SuperLinkApp {
         .detach();
         let terminal_page = cx.new(|cx| ShellWorkspace::new(hosts, settings.clone(), theme, cx));
         let root = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, app| {
+        window.on_window_should_close(cx, move |window, app| {
             let quitting = root.update(app, |this, _| this.quitting).unwrap_or(true);
             if quitting {
                 return true;
             }
             if cfg!(target_os = "macos") {
-                app.hide();
+                let _ = root.update(app, |this, cx| this.reset_monitor(cx));
+                if app.windows().len() > 1 {
+                    window.minimize_window();
+                } else {
+                    app.hide();
+                }
             } else {
                 let _ = root.update(app, |this, cx| this.request_quit(cx));
             }
             false
         });
+        let last = settings.get("sql.lastProfile");
+        let selected = profiles
+            .iter()
+            .position(|p| last.as_ref().and_then(|v| v.as_str()) == Some(&p.id))
+            .unwrap_or_default();
+        let sidebar_hidden = settings
+            .get("sql.sidebarHidden")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let mut app = Self {
+            monitor: Default::default(),
+            atlas: None,
+            palette: palette::Palette::new(&settings, cx),
             drivers: driver_ui::DriverUi::new(cx),
             updates: Default::default(),
             designer: None,
@@ -113,16 +159,17 @@ impl SuperLinkApp {
             sidebar_width: settings
                 .get("sql.sidebarWidth")
                 .and_then(|v| v.as_f64())
-                .unwrap_or(264.)
+                .unwrap_or(252.)
                 .clamp(200., 480.) as f32,
             sidebar_drag: None,
             quitting: false,
+            quit_pending: Vec::new(),
             service,
             query_page,
             note_page,
             terminal_page,
             profiles,
-            selected: 0,
+            selected,
             collapsed_groups: HashSet::new(),
             settings,
             mode,
@@ -155,7 +202,8 @@ impl SuperLinkApp {
             declared_groups: Vec::new(),
             group_note: None,
             prefetching: HashSet::new(),
-            search_open: false,
+            sidebar_hidden,
+            welcome_dismissed: false,
             filter_kind: String::new(),
             object_preview: None,
             last_object_scope: None,
@@ -229,7 +277,11 @@ impl SuperLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.resolved_dark = window.appearance() == gpui::WindowAppearance::Dark;
+        let changed = self.mode != mode;
+        self.resolved_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
         let theme = mode.resolve(self.resolved_dark);
         self.mode = mode;
         self.theme = theme;
@@ -249,7 +301,9 @@ impl SuperLinkApp {
                 .editor
                 .update(cx, |editor, cx| editor.set_theme(theme, cx));
         }
-        self.settings.set_theme_mode(mode.as_key());
+        if changed {
+            self.settings.set_theme_mode(mode.as_key());
+        }
         cx.notify();
     }
 

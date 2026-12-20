@@ -1,7 +1,8 @@
 //! Small key-value settings owned by the application layer.
 
+use crate::autosave::Autosave;
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 use superlink_infra::Store;
@@ -19,56 +20,16 @@ pub const MAX_UI_FONT_WEIGHT: u32 = 700;
 
 pub struct SettingsService {
     values: RwLock<HashMap<String, Value>>,
-    writer: Arc<(Mutex<Pending>, Condvar)>,
-    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
-}
-
-#[derive(Default)]
-struct Pending {
-    values: HashMap<String, Value>,
-    stopping: bool,
-    busy: bool,
-    error: Option<String>,
+    writer: Autosave<Value>,
 }
 
 impl SettingsService {
     pub fn new(store: Arc<Store>) -> Self {
         let values = RwLock::new(store.settings_snapshot().unwrap_or_default());
-        let writer = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
-        let state = writer.clone();
-        let worker = std::thread::spawn(move || {
-            loop {
-                let (lock, ready) = &*state;
-                let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while pending.values.is_empty() && !pending.stopping {
-                    pending = ready.wait(pending).unwrap_or_else(|e| e.into_inner());
-                }
-                let values = std::mem::take(&mut pending.values);
-                pending.busy = true;
-                pending.error = None;
-                let stopping = pending.stopping;
-                drop(pending);
-                for (key, value) in values {
-                    if let Err(error) = store.set_setting(&key, &value) {
-                        lock.lock().unwrap_or_else(|e| e.into_inner()).error =
-                            Some(error.to_string());
-                    }
-                }
-                {
-                    let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    pending.busy = false;
-                    ready.notify_all();
-                }
-                if stopping {
-                    break;
-                }
-            }
+        let writer = Autosave::new(move |key, value| {
+            store.set_setting(key, value).map_err(|e| e.to_string())
         });
-        Self {
-            values,
-            writer,
-            worker: Mutex::new(Some(worker)),
-        }
+        Self { values, writer }
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
@@ -80,38 +41,15 @@ impl SettingsService {
     }
 
     pub fn set(&self, key: &str, value: Value) {
-        self.values
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key.into(), value.clone());
-        let (lock, ready) = &*self.writer;
-        lock.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values
-            .insert(key.into(), value);
-        ready.notify_one();
+        let mut values = self.values.write().unwrap_or_else(|e| e.into_inner());
+        values.insert(key.into(), value.clone());
+        self.writer.enqueue(key.into(), value);
     }
-
     pub fn flush(&self) -> Result<(), String> {
-        let (lock, ready) = &*self.writer;
-        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while state.busy || !state.values.is_empty() {
-            state = ready.wait(state).unwrap_or_else(|e| e.into_inner());
-        }
-        if let Some(error) = state.error.clone() {
-            Err(error)
-        } else {
-            Ok(())
-        }
+        self.writer.flush()
     }
-
     pub fn persistence_error(&self) -> Option<String> {
-        self.writer
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .error
-            .clone()
+        self.writer.error()
     }
 
     fn shell_appearance(&self) -> Value {
@@ -159,6 +97,7 @@ impl SettingsService {
 
     pub fn theme_mode(&self) -> String {
         self.get("theme")
+            .or_else(|| self.get("ui.appearance"))
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| "system".into())
     }
@@ -208,17 +147,6 @@ impl SettingsService {
     }
 }
 
-impl Drop for SettingsService {
-    fn drop(&mut self) {
-        let (lock, ready) = &*self.writer;
-        lock.lock().unwrap_or_else(|e| e.into_inner()).stopping = true;
-        ready.notify_one();
-        if let Some(worker) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = worker.join();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +156,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::open(dir.join("state.db")).unwrap());
         (dir, SettingsService::new(store))
+    }
+
+    #[test]
+    fn old_appearance_is_used_until_user_selects_a_theme() {
+        let (dir, settings) = service();
+        settings.set("ui.appearance", Value::String("dark".into()));
+        assert_eq!(settings.theme_mode(), "dark");
+        settings.set_theme_mode("light");
+        assert_eq!(settings.theme_mode(), "light");
+        drop(settings);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

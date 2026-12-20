@@ -33,12 +33,13 @@ impl SuperLinkApp {
         block = block.child(
             div()
                 .id(SharedString::from(format!("table-{index}-{}", entry.name)))
+                .tooltip(theme.hint(entry.name.clone()))
                 .flex()
                 .items_center()
                 .gap(px(tree_style::GAP))
                 .pl(px(table_indent))
                 .pr_2()
-                .h(px(tree_style::ROW))
+                .h(px(tree_style::row()))
                 .flex_shrink_0()
                 .bg(if active {
                     theme.success.opacity(0.18)
@@ -202,18 +203,42 @@ impl SuperLinkApp {
                             .child(note.clone()),
                     );
                 }
-                for database in databases.iter().take(100) {
-                    let expanded = self.expanded_dbs.contains(&(index, database.clone()));
+                let needle = self.sql_search.read(cx).text().to_lowercase();
+                let all = needle.is_empty()
+                    || self.profiles.get(index).is_some_and(|p| {
+                        p.name.to_lowercase().contains(&needle)
+                            || p.group.to_lowercase().contains(&needle)
+                            || p.sql_dialect().to_lowercase().contains(&needle)
+                    });
+                for database in databases
+                    .iter()
+                    .filter(|db| {
+                        all || db.to_lowercase().contains(&needle)
+                            || self
+                                .db_tables
+                                .get(&(index, (*db).clone()))
+                                .and_then(|t| t.as_ref())
+                                .is_some_and(|entries| {
+                                    entries
+                                        .iter()
+                                        .any(|entry| entry.name.to_lowercase().contains(&needle))
+                                })
+                    })
+                    .take(100)
+                {
+                    let expanded = self.expanded_dbs.contains(&(index, database.clone()))
+                        || (!all && self.db_tables.contains_key(&(index, database.clone())));
                     let toggle_db = database.clone();
                     let fold_db = database.clone();
                     let menu_db = database.clone();
                     subtree = subtree.child(
                         div()
                             .id(SharedString::from(format!("db-{index}-{database}")))
+                            .tooltip(theme.hint(database.clone()))
                             .flex()
                             .items_center()
                             .gap(px(tree_style::GAP))
-                            .h(px(tree_style::ROW))
+                            .h(px(tree_style::row()))
                             .flex_shrink_0()
                             .pl(px(tree_style::INSET + tree_style::INDENT * 2.))
                             .pr_2()
@@ -251,7 +276,7 @@ impl SuperLinkApp {
                             .child(icons::icon(
                                 "superlink/database.svg",
                                 tree_style::ICON,
-                                gpui::Hsla::from(gpui::rgb(0x087ba3)),
+                                theme.accent,
                             ))
                             .child(
                                 div()
@@ -323,6 +348,15 @@ impl SuperLinkApp {
             .flex()
             .items_center()
             .justify_center()
+            .tooltip(theme.hint(match id {
+                "global-new-query" => "新建查询",
+                "global-new-connection" => "新建连接",
+                "global-groups" => "管理连接分组",
+                "conn-locate" => "展开当前连接",
+                "refresh-connections" => "刷新连接",
+                "clear-search" => "清空搜索",
+                _ => id,
+            }))
             .w(px(28.0))
             .h(px(28.0))
             .flex_shrink_0()
@@ -340,24 +374,19 @@ impl SuperLinkApp {
                     theme.hover
                 })
             })
+            .tab_index(0)
+            .focus(move |s| s.bg(theme.accent_soft))
+            .on_key_down(Self::toolbar_key(handler, cx))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(
                 icon,
-                12.0,
+                16.0,
                 if active { theme.success } else { theme.muted },
             ))
     }
 
-    pub(super) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search_open = !self.search_open;
-        if self.search_open {
-            use gpui::Focusable as _;
-            let handle = self.sql_search.read(cx).focus_handle(cx);
-            window.focus(&handle);
-        } else {
-            self.sql_search
-                .update(cx, |editor, cx| editor.set_text("", cx));
-        }
+    pub(super) fn clear_search(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.sql_search.update(cx, |e, cx| e.set_text("", cx));
         cx.notify();
     }
 
@@ -376,16 +405,45 @@ impl SuperLinkApp {
         self.refresh_profiles(None, cx);
     }
 
-    /// 丢弃元数据缓存并按当前展开的节点重新加载连接、库与表。
-    /// 断开连接：Rust 侧连接按需建立、没有持久会话，断开即丢弃该连接的
-    /// 元数据缓存与状态灯，折叠节点并取消进行中的取数（对应 Go 的
-    /// `disconnectSelected` + `resetDisconnectedConnection`）。
+    /// 取消连接上的查询并清理元数据。手动事务必须先由用户结束。
     pub(super) fn disconnect_connection(&mut self, index: usize, cx: &mut Context<Self>) {
-        let name = self
-            .profiles
-            .get(index)
-            .map(|profile| profile.name.clone())
-            .unwrap_or_default();
+        if self
+            .query_page
+            .read(cx)
+            .transaction_for(self.profiles.get(index))
+        {
+            self.error = Some("请先结束此连接的手动事务".into());
+            cx.notify();
+            return;
+        }
+        if self
+            .workbench
+            .as_ref()
+            .is_some_and(|b| b.sync_progress.is_some())
+        {
+            self.error = Some("请先结束全表同步".into());
+            cx.notify();
+            return;
+        }
+        let Some(profile) = self.profiles.get(index) else {
+            return;
+        };
+        let name = profile.name.clone();
+        self.query_page
+            .update(cx, |page, cx| page.stop_profile(&profile.id, cx));
+        let queries = self.queries.clone();
+        let id = profile.id.clone();
+        cx.background_executor()
+            .spawn(async move { queries.release_readers(&id) })
+            .detach();
+        if self
+            .workbench
+            .iter()
+            .chain(&self.parked_workbenches)
+            .any(|b| b.conn == index && self.atlas.as_ref().is_some_and(|a| a.owner == b.id))
+        {
+            self.clear_atlas(cx)
+        }
         let dbs: Vec<String> = self
             .expanded_dbs
             .iter()
@@ -478,30 +536,6 @@ impl SuperLinkApp {
             self.fetch_tables(index, database, cx);
         }
         self.notice = Some("已刷新连接元数据".into());
-        cx.notify();
-    }
-
-    pub(super) fn open_connection_menu(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.open_groups(cx);
-    }
-
-    pub(super) fn filter_all(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.filter_kind.clear();
-        cx.notify();
-    }
-
-    pub(super) fn filter_tables(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.filter_kind = "table".into();
-        cx.notify();
-    }
-
-    pub(super) fn filter_views(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.filter_kind = "view".into();
-        cx.notify();
-    }
-
-    pub(super) fn filter_functions(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.filter_kind = "function".into();
         cx.notify();
     }
 

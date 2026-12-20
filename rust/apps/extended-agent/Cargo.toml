@@ -1,0 +1,38 @@
+[package]
+name = "superlink-extended-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "../driver-agent/build.rs"
+
+[[bin]]
+name = "superlink-extended-agent"
+path = "../driver-agent/src/main.rs"
+
+[dependencies]
+superlink-domain = { path = "../../crates/superlink-domain" }
+superlink-drivers = { path = "../../crates/superlink-drivers" }
+superlink-infra = { path = "../../crates/superlink-infra" }
+superlink-terminal = { path = "../../crates/superlink-terminal" }
+superlink-sql = { path = "../../crates/superlink-sql" }
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks"] }
+url = "2"
+shlex = "1"
+hex.workspace = true
+dameng = "0.1"
+dameng-types = "0.1"
+chrono.workspace = true
+iotdb-client-rs = "0.3.12"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+rustls-native-certs = "0.8"
+opengauss = { version = "0.1", features = ["with-chrono-0_4", "with-serde_json-1"] }
+opengauss-native-tls = "0.1"
+native-tls = "0.2"
+bytes = "1"
+fallible-iterator = "0.2"

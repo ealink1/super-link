@@ -6,6 +6,8 @@ impl NativeMysql {
         sql: &str,
         args: &[Value],
         max_rows: u32,
+        mut output: crate::budget::DisplayRows<'_>,
+        planned: bool,
     ) -> Result<ResultSet, DriverError> {
         let started = Instant::now();
         let args = args
@@ -31,10 +33,7 @@ impl NativeMysql {
                 })
             })
             .collect::<Result<Vec<_>, DriverError>>()?;
-        let mut result = self
-            .conn
-            .exec_iter(sql, mysql::Params::Positional(args))
-            .map_err(|e| DriverError::Native(format!("参数查询失败：{e}")))?;
+        let mut result = self.execute_bound(sql, args, planned)?;
         let columns = result.columns();
         let metadata = columns.as_ref();
         let columns: Vec<Column> = metadata
@@ -54,12 +53,10 @@ impl NativeMysql {
                 )
             })
             .collect::<Vec<_>>();
-        let mut rows = Vec::new();
         let mut truncated = false;
-        let mut budget = crate::budget::ResultBudget::default();
         for row in result.by_ref() {
             let row = row.map_err(|e| DriverError::Native(format!("读取行失败：{e}")))?;
-            if rows.len() >= max_rows.max(1) as usize {
+            if output.count() >= max_rows.max(1) as usize {
                 truncated = true;
                 break;
             }
@@ -72,11 +69,10 @@ impl NativeMysql {
                         .unwrap_or(Value::Null)
                 })
                 .collect::<Vec<_>>();
-            if !budget.accept(&values) {
+            if !output.push(&columns, values)? {
                 truncated = true;
                 break;
             }
-            rows.push(values);
         }
         drop(result);
         let rows_affected = if columns.is_empty() {
@@ -86,11 +82,30 @@ impl NativeMysql {
         };
         Ok(ResultSet {
             columns,
-            rows,
+            rows: output.tail(),
             rows_affected,
             truncated,
             duration_ns: started.elapsed().as_nanos() as u64,
             ..Default::default()
         })
+    }
+
+    pub(super) fn execute_bound(
+        &mut self,
+        sql: &str,
+        args: Vec<MyValue>,
+        planned: bool,
+    ) -> Result<mysql::QueryResult<'_, '_, '_, mysql::Binary>, DriverError> {
+        let params = mysql::Params::Positional(args);
+        if planned {
+            let stmt = self
+                .conn
+                .prepare_read_only(sql)
+                .map_err(|e| DriverError::Native(format!("只读预处理失败：{e}")))?;
+            self.conn.exec_iter(stmt, params)
+        } else {
+            self.conn.exec_iter(sql, params)
+        }
+        .map_err(|e| DriverError::Native(format!("参数查询失败：{e}")))
     }
 }

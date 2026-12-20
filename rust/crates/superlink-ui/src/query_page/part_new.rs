@@ -21,15 +21,22 @@ impl QueryPage {
                 cx,
             )
         });
+        cx.observe(&connection_form, |_, _, cx| cx.notify())
+            .detach();
         let saved_title = cx.new(SqlEditor::new);
         saved_title.update(cx, |editor, cx| editor.set_placeholder("查询名称", cx));
         let page = Self {
+            transaction: None,
+            tools: tools::Tools::new(cx),
             protocol: protocols::ProtocolControls::new(cx),
             export_operation: None,
+            finished: Default::default(),
             export_open: false,
             other_results: Vec::new(),
             selected_result: 0,
-            operation: None,
+            jobs: HashMap::new(),
+            review: None,
+            result_vertical: gpui::UniformListScrollHandle::new(),
             request_generation: 0,
             draft_generation: 0,
             library_generation: 0,
@@ -65,6 +72,7 @@ impl QueryPage {
             column_widths: HashMap::new(),
             column_drag: None,
             result_horizontal: gpui::ScrollHandle::new(),
+            row_details: false,
             inspected: None,
             profiles,
             queries,
@@ -93,7 +101,7 @@ impl QueryPage {
             entries: Vec::new(),
             recent_sql: HashMap::new(),
             redacted_notice: None,
-            confirm_run: false,
+
             connection_form,
             saved,
             saved_open: false,
@@ -106,14 +114,12 @@ impl QueryPage {
         let weak_page = cx.entity().downgrade();
         page.editor.update(cx, move |editor, cx| {
             editor.set_on_change(
-                move |text, app| {
+                move |_, app| {
                     let weak = weak_page.clone();
-                    let text = text.to_string();
+
                     app.defer(move |app| {
                         let _ = weak.update(app, |this, cx| {
-                            if let Some(tab) = this.tabs.get_mut(this.active) {
-                                tab.text = text;
-                            }
+                            cx.notify();
                             this.draft_generation = this.draft_generation.wrapping_add(1);
                             let generation = this.draft_generation;
                             cx.spawn(async move |this, cx| {
@@ -133,6 +139,15 @@ impl QueryPage {
                 cx,
             );
         });
+        let mut selection = 0..0;
+        cx.observe(&page.editor, move |_, editor, cx| {
+            let current = editor.read(cx).selection();
+            if current != selection {
+                selection = current;
+                cx.notify();
+            }
+        })
+        .detach();
         let loader = page.profiles.clone();
         let task = cx.background_executor().spawn(async move { loader.list() });
         cx.spawn(async move |this, cx| {
@@ -148,10 +163,16 @@ impl QueryPage {
         let weak = cx.entity().downgrade();
         page.editor.update(cx, move |editor, cx| {
             editor.set_on_run(
-                move |_window, app| {
+                move |all, _window, app| {
                     let weak = weak.clone();
                     app.defer(move |app| {
-                        let _ = weak.update(app, |page, cx| page.run(cx));
+                        let _ = weak.update(app, |page, cx| {
+                            if all {
+                                page.choose_run(RunMode::All, cx)
+                            } else {
+                                page.run(cx)
+                            }
+                        });
                     });
                 },
                 cx,
@@ -176,12 +197,15 @@ impl QueryPage {
     }
 
     pub fn forget_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.cancel_profile(id, cx);
         self.tab_cache.remove(id);
         self.profile_choices.retain(|p| p.id != id);
         if self.profile.as_ref().is_some_and(|p| p.id == id) {
-            self.stop_query(cx);
+            self.review = None;
+            self.running = false;
             self.profile = None;
             self.tabs.clear();
+            self.restore_output(cx);
             self.result = None;
             self.other_results.clear();
             self.editor
@@ -196,6 +220,11 @@ impl QueryPage {
         {
             return;
         }
+        let unbound = self
+            .profile
+            .is_none()
+            .then(|| self.editor.read(cx).text().to_owned())
+            .filter(|s| !s.is_empty());
         self.save_active(cx);
         self.store_output(cx);
         if let Some(previous) = self.profile.as_ref() {
@@ -205,11 +234,22 @@ impl QueryPage {
             );
         }
         if self.tab_cache.len() > 8
-            && let Some(id) = self.tab_cache.keys().find(|id| **id != profile.id).cloned()
+            && let Some(id) = self
+                .tab_cache
+                .keys()
+                .find(|id| {
+                    **id != profile.id
+                        && !self.tab_cache[*id].0.iter().any(|t| {
+                            self.owns_tx(&t.id)
+                                || self.jobs.contains_key(&t.id)
+                                || t.text.len() > 1 << 20
+                        })
+                })
+                .cloned()
         {
             self.tab_cache.remove(&id);
         }
-        self.stop_query(cx);
+        self.invalidate_profile(&profile, cx);
         if let Some(existing) = self.profile_choices.iter_mut().find(|p| p.id == profile.id) {
             *existing = profile.clone();
         } else {
@@ -220,18 +260,23 @@ impl QueryPage {
         self.schema.clear();
         let supported = self.queries.supports(profile.sql_dialect());
         self.redacted_notice = None;
-        self.confirm_run = false;
-        (self.tabs, self.active) = self
-            .tab_cache
-            .remove(&profile.id)
-            .unwrap_or_else(|| (self.load_tabs(&profile), 0));
-        let text = self
-            .tabs
-            .get(self.active)
-            .map(|tab| tab.text.clone())
-            .unwrap_or_default();
-        self.editor
-            .update(cx, |editor, cx| editor.set_text(text, cx));
+        self.review = None;
+        (self.tabs, self.active) = self.tab_cache.remove(&profile.id).unwrap_or_else(|| {
+            let tabs = self.load_tabs(&profile);
+            let id = self.settings.get(&format!("sql.activeTab.{}", profile.id));
+            let active = tabs
+                .iter()
+                .position(|t| id.as_ref().and_then(Value::as_str) == Some(&t.id))
+                .unwrap_or_default();
+            (tabs, active)
+        });
+        if let Some(text) = unbound {
+            let mut tab = Self::new_tab(&profile, self.tabs.len() + 1);
+            tab.text = text;
+            tab.view.editor = self.editor.update(cx, |editor, _| editor.take_state());
+            self.active = self.tabs.len();
+            self.tabs.push(tab);
+        }
         let dialect = profile.sql_dialect().to_string();
         let placeholder = protocols::editor_placeholder(&profile.config.kind);
         self.editor.update(cx, |editor, cx| {
@@ -245,22 +290,24 @@ impl QueryPage {
         self.profile = Some(profile);
         self.restore_output(cx);
         self.trim_results();
-        self.status = if supported {
-            "就绪 · 结果按行数上限截断".into()
-        } else {
-            "该数据源尚未提供 Rust 驱动 agent".into()
-        };
+        if !supported || self.status.is_empty() {
+            self.status = if supported {
+                "就绪 · 结果按行数上限截断".into()
+            } else {
+                "该数据源尚未提供 Rust 驱动 agent".into()
+            };
+        }
         cx.notify();
     }
 
     pub(super) fn load_tabs(&self, profile: &Profile) -> Vec<QueryTab> {
         let mut tabs: Vec<QueryTab> = self
             .drafts
-            .list()
-            .unwrap_or_default()
+            .for_profile(&profile.id)
             .into_iter()
-            .filter(|draft| draft.profile_id == profile.id && !draft.closed)
             .map(|draft| QueryTab {
+                advice: vec![],
+                view: TabView::default(),
                 id: draft.id,
                 title: draft.title,
                 text: draft.text,
@@ -276,6 +323,16 @@ impl QueryPage {
                 schema: draft.schema,
             })
             .collect();
+        if let Some(Value::Array(order)) =
+            self.settings.get(&format!("sql.tabOrder.{}", profile.id))
+        {
+            let positions: HashMap<_, _> = order
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| Some((id.as_str()?, i)))
+                .collect();
+            tabs.sort_by_key(|t| positions.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
+        }
         if tabs.is_empty() {
             tabs.push(Self::new_tab(profile, 1));
         }
@@ -284,6 +341,8 @@ impl QueryPage {
 
     pub(super) fn new_tab(profile: &Profile, index: usize) -> QueryTab {
         QueryTab {
+            advice: vec![],
+            view: TabView::default(),
             id: format!("query-tab-{}", uuid::Uuid::new_v4()),
             title: format!("查询 {index}"),
             text: String::new(),
@@ -312,15 +371,9 @@ impl QueryPage {
             return;
         }
         self.save_active(cx);
-        self.stop_query(cx);
         self.store_output(cx);
         self.active = index;
         self.restore_output(cx);
-        self.redacted_notice = None;
-        self.confirm_run = false;
-        let text = self.tabs[index].text.clone();
-        self.editor
-            .update(cx, |editor, cx| editor.set_text(text, cx));
         cx.notify();
     }
 
@@ -328,50 +381,48 @@ impl QueryPage {
         let Some(profile) = self.profile.clone() else {
             return;
         };
+        if self.tabs.is_empty() && !self.editor.read(cx).text().is_empty() {
+            self.tabs.push(Self::new_tab(&profile, 1));
+            self.active = 0;
+        }
         self.save_active(cx);
-        self.redacted_notice = None;
-        self.confirm_run = false;
-        self.stop_query(cx);
         self.store_output(cx);
         let tab = Self::new_tab(&profile, self.tabs.len() + 1);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.restore_output(cx);
-        self.editor
-            .update(cx, |editor, cx| editor.set_text(String::new(), cx));
         cx.notify();
     }
 
     pub(super) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.stop_query(cx);
         self.save_active(cx);
         if index >= self.tabs.len() {
             return;
         }
+        if let Some(job) = self.jobs.get(&self.tabs[index].id) {
+            self.stop_task(&self.tabs[index].id.clone(), job.generation, cx);
+        }
         self.store_output(cx);
         let tab = self.tabs.remove(index);
         let _ = self.drafts.delete(&tab.id);
-        if self.tabs.is_empty() {
-            self.active = 0;
-            self.restore_output(cx);
-            self.editor
-                .update(cx, |editor, cx| editor.set_text(String::new(), cx));
-            cx.notify();
-            return;
-        }
-        if self.active >= self.tabs.len() {
-            self.active = self.tabs.len() - 1;
-        } else if index < self.active {
-            self.active -= 1;
+        if index < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
         }
         self.restore_output(cx);
-        let text = self.tabs[self.active].text.clone();
-        self.editor
-            .update(cx, |editor, cx| editor.set_text(text, cx));
         cx.notify();
     }
 
     pub(super) fn save_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(tx) = self.transaction.as_mut() {
+            tx.armed = false;
+        }
+        if self.tabs.is_empty()
+            && !self.editor.read(cx).text().is_empty()
+            && let Some(profile) = self.profile.as_ref()
+        {
+            self.tabs.push(Self::new_tab(profile, 1));
+            self.active = 0;
+        }
         self.stash(cx);
         let Some(profile) = self.profile.clone() else {
             return;
@@ -395,6 +446,7 @@ impl QueryPage {
     }
 
     pub(super) fn load_history(&mut self, id: i64, redacted: String, cx: &mut Context<Self>) {
+        self.ensure_blank_tab(cx);
         let from_session = self.recent_sql.get(&id).cloned();
         let placeholders = placeholder_count(&redacted);
         let (text, note) = resolve_history_text(from_session.clone(), redacted);
@@ -448,72 +500,11 @@ impl QueryPage {
             )
     }
 
-    pub(super) fn confirm_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
-        let placeholders = placeholder_count(self.editor.read(cx).text());
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .bg(theme.warning_bg)
-            .border_b_1()
-            .border_l_2()
-            .border_color(theme.warning_border)
-            .child(icons::icon(
-                "shell/circle-help.svg",
-                15.0,
-                theme.warning_text,
-            ))
-            .child(
-                div()
-                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                    .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
-                    .text_color(theme.warning_text)
-                    .child(format!(
-                        "执行前请检查语句：将修改数据或结构，或仍含 {placeholders} 处待填写的占位符。确认执行？"
-                    )),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id("cancel-run")
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(theme.warning_border)
-                    .on_click(cx.listener(|this, _event, _window, cx| this.cancel_execution(cx)))
-                    .child(
-                        div()
-                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                            .text_color(theme.warning_text)
-                            .child("取消"),
-                    ),
-            )
-            .child(
-                div()
-                    .id("confirm-run")
-                    .px_3()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(theme.warning_text)
-                    .on_click(cx.listener(|this, _event, _window, cx| this.confirm_execution(cx)))
-                    .child(
-                        div()
-                            .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                            .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
-                            .text_color(theme.surface)
-                            .child("仍然执行"),
-                    ),
-            )
-    }
-
     pub fn toggle_history(&mut self, cx: &mut Context<Self>) {
         self.history_open = !self.history_open;
+        if self.history_open {
+            self.saved_open = false;
+        }
         if self.history_open {
             self.reload_history(cx);
         }
@@ -522,6 +513,7 @@ impl QueryPage {
 
     pub fn open_history(&mut self, cx: &mut Context<Self>) {
         self.history_open = true;
+        self.saved_open = false;
         self.reload_history(cx);
         cx.notify();
     }

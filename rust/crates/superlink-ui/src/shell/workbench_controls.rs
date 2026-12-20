@@ -3,6 +3,9 @@ use crate::workbench::WorkbenchTab;
 
 impl SuperLinkApp {
     pub(super) fn can_reload_workbench(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.protect_cell(cx) {
+            return false;
+        }
         let Some(b) = self.workbench.as_mut() else {
             return false;
         };
@@ -21,7 +24,9 @@ impl SuperLinkApp {
             .items_center()
             .whitespace_nowrap()
             .gap_1()
-            .h(px(42.))
+            .min_h(px(40.))
+            .py_1()
+            .flex_wrap()
             .flex_shrink_0()
             .px_2()
             .border_b_1()
@@ -46,7 +51,7 @@ impl SuperLinkApp {
                     .children((!bench.selected.is_empty()).then(|| {
                         div()
                             .flex_shrink_0()
-                            .text_size(crate::ui_typography::size(11.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(theme.accent)
                             .child(format!("已选 {} 行", bench.selected.len()))
                     })),
@@ -59,6 +64,38 @@ impl SuperLinkApp {
             ));
         if bench.tab == WorkbenchTab::Data {
             bar = bar
+                .child(self.edit_button(
+                    "wb-er",
+                    "ER 关系",
+                    |this, cx| {
+                        this.clear_atlas(cx);
+                        if let Some(b) = this.workbench.as_mut() {
+                            b.er_center = if b.er_center.is_some() {
+                                None
+                            } else {
+                                Some(b.table.clone())
+                            };
+                            b.compare_open = false;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                ))
+                .child(self.edit_button(
+                    "wb-compare",
+                    "数据对比",
+                    |this, cx| {
+                        this.clear_atlas(cx);
+                        if let Some(b) = this.workbench.as_mut() {
+                            b.full_preview = None;
+                            b.compare_open = !b.compare_open;
+                            b.er_center = None;
+                            b.comparison = None;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                ))
                 .child(self.edit_button(
                     "wb-fit-columns",
                     "适应列宽",
@@ -127,7 +164,7 @@ impl SuperLinkApp {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.canvas)
-            .text_size(crate::ui_typography::size(11.))
+            .text_size(crate::ui_typography::size(12.))
             .text_color(theme.muted);
         for tab in WorkbenchTab::ALL {
             bar = bar.child(

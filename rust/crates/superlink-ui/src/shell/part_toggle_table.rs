@@ -194,6 +194,7 @@ impl SuperLinkApp {
                 bench.tab = crate::workbench::WorkbenchTab::Data;
             }
             self.workspace = Workspace::Sql;
+            self.remember(conn, Some((database.clone(), table.clone())));
             if !metadata_only && self.workbench.as_ref().is_some_and(|b| b.result.is_none()) {
                 self.fetch_workbench_data(cx);
             }
@@ -215,6 +216,7 @@ impl SuperLinkApp {
                     b.tab = crate::workbench::WorkbenchTab::Data;
                 }
             }
+            self.remember(conn, Some((database.clone(), table.clone())));
             if !metadata_only && self.workbench.as_ref().is_some_and(|b| b.result.is_none()) {
                 self.fetch_workbench_data(cx);
             }
@@ -253,6 +255,7 @@ impl SuperLinkApp {
         if let Some(b) = self.workbench.as_mut() {
             b.metadata_only = metadata_only;
         }
+        self.remember(conn, Some((database.clone(), table.clone())));
         self.table_tab_order
             .push(self.workbench.as_ref().unwrap().id.clone());
         if cached_columns {
@@ -268,6 +271,18 @@ impl SuperLinkApp {
     }
 
     pub(super) fn close_workbench(&mut self, cx: &mut Context<Self>) {
+        if self
+            .workbench
+            .as_ref()
+            .is_some_and(|b| b.sync_progress.is_some())
+        {
+            self.error = Some("请先停止全表同步".into());
+            cx.notify();
+            return;
+        }
+        if self.protect_cell(cx) {
+            return;
+        }
         if let Some(b) = self.workbench.as_mut()
             && (!b.edits.is_empty()
                 || b.designer
@@ -286,16 +301,26 @@ impl SuperLinkApp {
                 .detach();
         }
         if let Some(bench) = self.workbench.take() {
+            if self.atlas.as_ref().is_some_and(|a| a.owner == bench.id) {
+                self.clear_atlas(cx)
+            }
             self.table_tab_order.retain(|id| id != &bench.id);
         }
         cx.notify();
     }
 
     pub(super) fn fetch_workbench_data(&mut self, cx: &mut Context<Self>) {
+        if self.protect_cell(cx) {
+            return;
+        }
         let Some(bench) = self.workbench.as_ref() else {
             return;
         };
-        if bench.stale || bench.metadata_only || bench.tab != crate::workbench::WorkbenchTab::Data {
+        if bench.sync_progress.is_some()
+            || bench.stale
+            || bench.metadata_only
+            || bench.tab != crate::workbench::WorkbenchTab::Data
+        {
             return;
         }
         if !bench.edits.is_empty() {
@@ -491,6 +516,9 @@ impl SuperLinkApp {
         tab: crate::workbench::WorkbenchTab,
         cx: &mut Context<Self>,
     ) {
+        if self.protect_cell(cx) {
+            return;
+        }
         if let Some(bench) = self.workbench.as_mut() {
             if tab == crate::workbench::WorkbenchTab::Structure && !bench.edits.is_empty() {
                 bench.error = Some("请先提交或撤销数据编辑，再修改表结构".into());

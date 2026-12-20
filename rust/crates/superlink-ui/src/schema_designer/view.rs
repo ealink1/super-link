@@ -19,15 +19,18 @@ impl SchemaDesigner {
             .border_color(theme.border)
             .text_color(if enabled { theme.text } else { theme.muted })
             .bg(if enabled && matches!(id, "schema-save" | "schema-apply") {
-                gpui::Hsla::from(gpui::rgb(0x17823b))
+                theme.accent
             } else {
                 theme.surface
             })
             .when(
                 enabled && matches!(id, "schema-save" | "schema-apply"),
-                |s| s.text_color(gpui::white()),
+                |s| s.text_color(theme.surface),
             )
-            .cursor_pointer()
+            .when(enabled, |s| {
+                s.cursor_pointer()
+                    .hover(move |s| s.border_color(theme.accent))
+            })
             .whitespace_nowrap()
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -250,10 +253,21 @@ impl SchemaDesigner {
                             .gap_2()
                             .px_3()
                             .py_1()
-                            .child("SQL 预览")
+                            .child(if self.profile.environment == "prod" {
+                                format!(
+                                    "【生产】{} / {} · SQL 预览",
+                                    self.profile.name, self.database
+                                )
+                            } else {
+                                "SQL 预览".to_owned()
+                            })
                             .child(self.button(
                                 "schema-apply",
-                                "确认执行",
+                                if self.profile.environment == "prod" {
+                                    "确认在生产执行"
+                                } else {
+                                    "确认执行"
+                                },
                                 editable,
                                 |this, cx| this.apply(cx),
                                 cx,
@@ -287,7 +301,7 @@ impl SchemaDesigner {
     /// 药丸式居中标签条；选中项为绿色实心。
     fn section_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let accent = gpui::Hsla::from(gpui::rgb(0x17823b));
+        let accent = theme.accent;
         div()
             .flex()
             .items_center()

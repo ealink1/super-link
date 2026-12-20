@@ -68,6 +68,9 @@ pub(in crate::shell) struct ExportUi {
     pub(super) error: Option<String>,
 }
 impl ExportUi {
+    pub(in crate::shell) fn is_open(&self) -> bool {
+        self.open
+    }
     pub(in crate::shell) fn busy(&self) -> bool {
         self.choosing || self.active.is_some()
     }

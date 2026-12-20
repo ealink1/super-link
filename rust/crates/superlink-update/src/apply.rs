@@ -1,9 +1,7 @@
 //! Atomic replacement of an installed application with a staged package.
 //!
-//! Replacement is two renames on one filesystem: the live bundle moves aside,
-//! the staged bundle moves in. Any failure after the first rename restores the
-//! previous bundle, and an optional first-launch check can trigger the same
-//! rollback path.
+//! macOS and Linux exchange the live and candidate bundles atomically.
+//! Windows uses two recoverable moves. Failure at first launch can roll back.
 
 use std::fs;
 use std::io::Write;
@@ -18,6 +16,7 @@ use crate::package::read_package;
 use crate::paths::{is_canonical_absolute, with_suffix};
 use crate::prepare::STAGE_PREFIX;
 use crate::scratch::Scratch;
+use crate::swap::{move_directory, replace};
 
 /// Local state database copied before the swap and restored on rollback.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +95,49 @@ impl ApplyReport {
 
 /// Validates paths, package identity and versions before anything moves.
 pub fn validate_request(request: &ApplyRequest) -> Result<()> {
+    validate_paths(request)?;
+    if exists(&with_suffix(&request.stage, ".failed"))? {
+        return Err(UpdateError::Request(
+            "rollback destination already exists".into(),
+        ));
+    }
+    if exists(&request.backup)? {
+        return Err(UpdateError::Request(
+            "update backup path already exists".into(),
+        ));
+    }
+    let installed = read_package(&request.target)?;
+    let staged = read_package(&request.stage)?;
+    if staged.version != request.version {
+        return Err(UpdateError::Request("staged version mismatch".into()));
+    }
+    if !crate::is_newer(&staged.version, &installed.version) {
+        return Err(UpdateError::Request(
+            "update must be newer than the installed version".into(),
+        ));
+    }
+    if let Some(state) = &request.state {
+        for path in [&state.source, &state.backup] {
+            if !is_canonical_absolute(path) {
+                return Err(UpdateError::Request(format!(
+                    "{} must be an absolute canonical path",
+                    path.display()
+                )));
+            }
+        }
+        if state.source == state.backup {
+            return Err(UpdateError::Request(
+                "state backup must differ from the state database".into(),
+            ));
+        }
+        if exists(&state.backup)? {
+            return Err(UpdateError::Request("state backup already exists".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_paths(request: &ApplyRequest) -> Result<()> {
     for path in [&request.target, &request.stage, &request.backup] {
         if !is_canonical_absolute(path) {
             return Err(UpdateError::Request(format!(
@@ -137,35 +179,38 @@ pub fn validate_request(request: &ApplyRequest) -> Result<()> {
     if request.backup != with_suffix(&request.target, &format!(".backup-{}", request.token)) {
         return Err(UpdateError::Request("invalid update backup path".into()));
     }
-    if exists(&request.backup)? {
+    Ok(())
+}
+
+/// Recover only the gap between the two renames, under the workspace lease.
+/// Never retry a launch or replace an existing target during recovery.
+pub fn recover_interrupted(request: &ApplyRequest) -> Result<Option<ApplyReport>> {
+    validate_paths(request)?;
+    if exists(&request.target)? || !exists(&request.backup)? {
+        return Ok(None);
+    }
+    let stage = request
+        .target
+        .with_file_name(format!("{STAGE_PREFIX}{}", request.token));
+    let failed = with_suffix(&stage, ".failed");
+    if request.stage != stage || exists(&stage)? == exists(&failed)? {
+        return Err(UpdateError::Request("ambiguous interrupted update".into()));
+    }
+    let candidate = if exists(&stage)? { stage } else { failed };
+    let old = read_package(&request.backup)?;
+    let new = read_package(&candidate)?;
+    if new.version != request.version || !crate::is_newer(&new.version, &old.version) {
         return Err(UpdateError::Request(
-            "update backup path already exists".into(),
+            "interrupted update version mismatch".into(),
         ));
     }
-    read_package(&request.target)?;
-    let staged = read_package(&request.stage)?;
-    if staged.version != request.version {
-        return Err(UpdateError::Request("staged version mismatch".into()));
-    }
-    if let Some(state) = &request.state {
-        for path in [&state.source, &state.backup] {
-            if !is_canonical_absolute(path) {
-                return Err(UpdateError::Request(format!(
-                    "{} must be an absolute canonical path",
-                    path.display()
-                )));
-            }
-        }
-        if state.source == state.backup {
-            return Err(UpdateError::Request(
-                "state backup must differ from the state database".into(),
-            ));
-        }
-        if exists(&state.backup)? {
-            return Err(UpdateError::Request("state backup already exists".into()));
-        }
-    }
-    Ok(())
+    move_directory(&request.backup, &request.target).map_err(UpdateError::io(
+        "recover interrupted application replacement",
+    ))?;
+    let mut report = ApplyReport::new(request);
+    report.rolled_back = true;
+    report.message = "Interrupted replacement recovered. Previous application restored.".into();
+    Ok(Some(report))
 }
 
 /// Replaces the installed bundle with a validated staged one.
@@ -176,21 +221,6 @@ pub fn apply_staged(request: &ApplyRequest) -> ApplyReport {
     apply_staged_with(request, |_| Ok(()))
 }
 
-// Windows scanners and short-lived child processes may still hold handles
-// immediately after exit. Retry only sharing, access and lock errors.
-fn move_directory(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    for delay in [50, 100, 200, 400, 800, 1000] {
-        match fs::rename(from, to) {
-            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
-                std::thread::sleep(std::time::Duration::from_millis(delay))
-            }
-            result => return result,
-        }
-    }
-    fs::rename(from, to)
-}
-
 /// Replaces the bundle and runs `launch`, rolling back if it fails.
 ///
 /// `launch` is expected to start the new build and confirm its health. It must
@@ -199,32 +229,41 @@ pub fn apply_staged_with<F>(request: &ApplyRequest, launch: F) -> ApplyReport
 where
     F: FnOnce(&ApplyRequest) -> Result<()>,
 {
+    apply_staged_guarded(request, launch, || Ok(()))
+}
+
+/// Reacquire exclusive access after a failed launch before touching the workspace.
+pub fn apply_staged_guarded<F, G>(
+    request: &ApplyRequest,
+    launch: F,
+    lock: impl FnOnce() -> Result<G>,
+) -> ApplyReport
+where
+    F: FnOnce(&ApplyRequest) -> Result<()>,
+{
     let mut report = ApplyReport::new(request);
     if let Err(error) = validate_request(request) {
         report.message = error.to_string();
         return report;
     }
-    if let Some(state) = &request.state
-        && let Err(error) = backup_state(state)
-    {
-        report.message = format!("local state backup failed: {error}");
-        return report;
-    }
-    if let Err(error) = move_directory(&request.target, &request.backup) {
-        report.message =
-            UpdateError::io(format!("move {} aside", request.target.display()))(error).to_string();
-        return report;
-    }
-    if let Err(error) = move_directory(&request.stage, &request.target) {
-        let rolled_back = move_directory(&request.backup, &request.target).is_ok();
-        report.rolled_back = rolled_back;
-        report.message =
-            UpdateError::io(format!("move {} into place", request.stage.display()))(error)
-                .to_string();
+    let saved = match request.state.as_ref().map(backup_state).transpose() {
+        Ok(Some(saved)) => saved,
+        Ok(_) => None,
+        Err(error) => {
+            report.message = format!("local state backup failed: {error}");
+            return report;
+        }
+    };
+    if let Err((error, restored)) = replace(&request.target, &request.stage, &request.backup) {
+        report.rolled_back = restored;
+        report.message = UpdateError::io("replace application")(error).to_string();
         return report;
     }
     if let Err(error) = launch(request) {
-        rollback(request, vec![error.to_string()], &mut report);
+        match lock() {
+            Ok(_guard) => rollback(request, saved, vec![error.to_string()], &mut report),
+            Err(reason) => report.message = format!("{error}; rollback blocked: {reason}"),
+        }
         return report;
     }
     report.success = true;
@@ -232,54 +271,72 @@ where
     report
 }
 
-fn rollback(request: &ApplyRequest, mut messages: Vec<String>, report: &mut ApplyReport) {
-    let mut complete = true;
-    if let Some(state) = &request.state
+fn rollback(
+    request: &ApplyRequest,
+    saved: Option<Snapshot<'_>>,
+    mut messages: Vec<String>,
+    report: &mut ApplyReport,
+) {
+    if let Some(state) = saved
         && let Err(error) = restore_state(state)
     {
+        // Do not point an older binary at a potentially migrated database.
+        // Both complete application bundles remain available for recovery.
         messages.push(error.to_string());
-        complete = false;
+        report.message = messages.join("; ");
+        return;
     }
     let failed = with_suffix(&request.stage, ".failed");
-    match move_directory(&request.target, &failed) {
-        Ok(()) => {
-            if let Err(error) = move_directory(&request.backup, &request.target) {
-                messages.push(
-                    UpdateError::io(format!("restore {}", request.target.display()))(error)
-                        .to_string(),
-                );
-                complete = false;
-            }
-        }
-        Err(error) => {
-            messages.push(
-                UpdateError::io(format!("move {} aside", request.target.display()))(error)
-                    .to_string(),
-            );
-            complete = false;
-        }
+    if let Err((error, _)) = replace(&request.target, &request.backup, &failed) {
+        messages.push(UpdateError::io("restore application")(error).to_string());
+    } else {
+        report.rolled_back = true;
     }
-    report.rolled_back = complete;
     report.message = messages.join("; ");
 }
 
-fn backup_state(state: &StateRestore) -> Result<()> {
-    // A Fyne workspace may name the store `state.sqlite`, a fresh Rust one
-    // `state.db`; a request that points at an absent file has nothing to save.
-    if !state.source.is_file() {
-        return Ok(());
-    }
-    if let Some(parent) = state.backup.parent() {
-        fs::create_dir_all(parent)
-            .map_err(UpdateError::io(format!("create {}", parent.display())))?;
-    }
-    copy_file(&state.source, &state.backup)
+struct Snapshot<'a> {
+    state: &'a StateRestore,
+    digest: (u64, String),
 }
 
-fn restore_state(state: &StateRestore) -> Result<()> {
-    // Nothing was backed up when the source never existed, so nothing to restore.
-    if !state.backup.is_file() {
-        return Ok(());
+fn backup_state(state: &StateRestore) -> Result<Option<Snapshot<'_>>> {
+    // A Fyne workspace may name the store `state.sqlite`, a fresh Rust one
+    // `state.db`; a request that points at an absent file has nothing to save.
+    if !exists(&state.source)? {
+        return Ok(None);
+    }
+    if !fs::symlink_metadata(&state.source)
+        .map_err(UpdateError::io("inspect state"))?
+        .is_file()
+    {
+        return Err(UpdateError::Request("invalid workspace file".into()));
+    }
+    let parent = state
+        .backup
+        .parent()
+        .ok_or_else(|| UpdateError::Request("state backup has no parent".into()))?;
+    fs::create_dir_all(parent).map_err(UpdateError::io("create backup directory"))?;
+    let scratch = Scratch::create(parent, ".state-")?;
+    let temporary = scratch.path().join("state");
+    copy_file(&state.source, &temporary)?;
+    let digest = crate::sha256_file(&state.source)?;
+    if crate::sha256_file(&temporary)? != digest {
+        return Err(UpdateError::Request("workspace snapshot mismatch".into()));
+    }
+    // Publish the synced file without clobbering an existing recovery copy.
+    fs::hard_link(&temporary, &state.backup)
+        .map_err(UpdateError::io("publish workspace backup"))?;
+    Ok(Some(Snapshot { state, digest }))
+}
+
+fn restore_state(snapshot: Snapshot<'_>) -> Result<()> {
+    let state = snapshot.state;
+    if !fs::symlink_metadata(&state.backup)
+        .map_err(UpdateError::io("inspect workspace backup"))?
+        .is_file()
+    {
+        return Err(UpdateError::Request("invalid workspace backup".into()));
     }
     let parent = state
         .source
@@ -288,30 +345,46 @@ fn restore_state(state: &StateRestore) -> Result<()> {
     let scratch = Scratch::create(parent, ".restore-")?;
     let temporary = scratch.path().join("state");
     copy_file(&state.backup, &temporary)?;
-    for suffix in ["-wal", "-shm"] {
-        match fs::remove_file(with_suffix(&state.source, suffix)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(UpdateError::io(format!(
-                    "remove {}",
-                    state.source.display()
-                ))(error));
+    if crate::sha256_file(&temporary)? != snapshot.digest {
+        return Err(UpdateError::Request(
+            "workspace backup verification failed".into(),
+        ));
+    }
+    // Do not unlink a live database on a failed replace. Keep each sidecar
+    // recoverable until the main file has been replaced on the same volume.
+    let mut moved = Vec::new();
+    let replace = (|| -> Result<()> {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let original = with_suffix(&state.source, suffix);
+            if !exists(&original)? {
+                continue;
+            }
+            let saved = with_suffix(&temporary, suffix);
+            if !fs::symlink_metadata(&original)
+                .map_err(UpdateError::io("inspect sidecar"))?
+                .is_file()
+            {
+                return Err(UpdateError::Request("invalid workspace sidecar".into()));
+            }
+            fs::rename(&original, &saved).map_err(UpdateError::io("isolate workspace sidecar"))?;
+            moved.push((original, saved));
+        }
+        fs::rename(&temporary, &state.source).map_err(UpdateError::io(format!(
+            "restore {}",
+            state.source.display()
+        )))
+    })();
+    if replace.is_err() {
+        for (original, saved) in moved.into_iter().rev() {
+            if fs::rename(saved, original).is_err() {
+                let location = scratch.keep().display().to_string();
+                return Err(UpdateError::Request(format!(
+                    "workspace sidecar recovery required in {location}"
+                )));
             }
         }
     }
-    match fs::rename(&temporary, &state.source) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Windows refuses to replace an existing file; the database is
-            // closed at this point, so removing it is safe.
-            let _ = fs::remove_file(&state.source);
-            fs::rename(&temporary, &state.source).map_err(UpdateError::io(format!(
-                "restore {}",
-                state.source.display()
-            )))
-        }
-    }
+    replace
 }
 
 fn exists(path: &Path) -> Result<bool> {

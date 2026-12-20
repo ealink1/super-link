@@ -117,7 +117,7 @@ fn run() -> Result<(), String> {
         health: health_file,
         report: report_path,
     } = invocation(&args)?;
-    superlink_update::validate_request(&request).map_err(|e| e.to_string())?;
+
     // `root` is canonical while the request path may still traverse a symlink
     // (e.g. /tmp on macOS), so compare canonical forms.
     let canonical = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
@@ -152,9 +152,24 @@ fn run() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+    let lease = superlink_infra::WorkspaceLease::acquire(&root)?;
+    if let Some(report) =
+        superlink_update::recover_interrupted(&request).map_err(|e| e.to_string())?
+    {
+        report.write(&report_path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(path);
+        return Err(report.message);
+    }
+    superlink_update::validate_request(&request).map_err(|e| e.to_string())?;
     let state = superlink_infra::state::workspace_path(&root);
-    if state.is_file() && request.state.is_none() {
-        let connection = rusqlite::Connection::open(&state).map_err(|e| e.to_string())?;
+    // Older launchers supply their own destination, but their WAL needs the
+    // same checkpoint as a current installation, including after a crash.
+    if state.try_exists().map_err(|e| e.to_string())? {
+        let connection = rusqlite::Connection::open_with_flags(
+            &state,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .map_err(|e| e.to_string())?;
         let busy: i64 = connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
             .map_err(|e| e.to_string())?;
@@ -162,44 +177,58 @@ fn run() -> Result<(), String> {
             return Err("工作区仍被其他进程占用，更新已停止".into());
         }
         drop(connection);
-        let backup = root
-            .join("updates")
-            .join(format!("state-{}.db", request.token));
+        let backup = request.state.take().map(|s| s.backup).unwrap_or_else(|| {
+            root.join("updates")
+                .join(format!("state-{}.db", request.token))
+        });
         request = request.with_state(&state, backup);
+    } else {
+        request.state = None;
     }
-    let _ = std::fs::remove_file(&health_file);
-    let _ = std::fs::remove_file(&request.backup);
+    match std::fs::remove_file(&health_file) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("无法清理旧启动确认文件：{e}")),
+    }
     // Snapshot before the new process can initiate another download. Consume
     // only after the health check and success report have both completed.
     let cleanup = superlink_update::CleanupPlan::capture(&root.join("updates"), &request.version);
-    let report = superlink_update::apply_staged_with(&request, |request| {
-        // Failure here follows the same rollback path as a failed handshake.
-        #[cfg(windows)]
-        installer::preserve(&request.backup, &request.target)
-            .map_err(|e| UpdateError::Request(format!("无法保留卸载文件：{e}")))?;
-        let package = superlink_update::read_package(&request.target)?;
-        let executable = request.target.join(package.executable);
-        let mut child = std::process::Command::new(executable)
-            .current_dir(&request.target)
-            .arg("--health-file")
-            .arg(&health_file)
-            .arg("--health-token")
-            .arg(&request.token)
-            .spawn()
-            .map_err(|e| UpdateError::Request(format!("启动更新应用失败：{e}")))?;
-        // Wait for the new build's handshake rather than a fixed delay: a version
-        // that dies after the swap, before its window is up, must roll back.
-        superlink_update::health::await_handshake(
-            &mut child,
-            &health_file,
-            &request.token,
-            &request.version,
-            Duration::from_secs(60),
-        )
-        .map_err(UpdateError::Request)?;
-        let _ = std::fs::remove_file(&health_file);
-        Ok(())
-    });
+    let report = superlink_update::apply_staged_guarded(
+        &request,
+        |request| {
+            // Failure here follows the same rollback path as a failed handshake.
+            #[cfg(windows)]
+            installer::preserve(&request.backup, &request.target)
+                .map_err(|e| UpdateError::Request(format!("无法保留卸载文件：{e}")))?;
+            let package = superlink_update::read_package(&request.target)?;
+            let executable = request.target.join(package.executable);
+            drop(lease);
+            let mut child = std::process::Command::new(executable)
+                .current_dir(&request.target)
+                .env("SUPERLINK_DATA_ROOT", &root)
+                .arg("--data-root")
+                .arg(&root)
+                .arg("--health-file")
+                .arg(&health_file)
+                .arg("--health-token")
+                .arg(&request.token)
+                .spawn()
+                .map_err(|e| UpdateError::Request(format!("启动更新应用失败：{e}")))?;
+            // Wait for the new build's handshake rather than a fixed delay: a version
+            // that dies after the swap, before its window is up, must roll back.
+            superlink_update::health::await_handshake(
+                &mut child,
+                &health_file,
+                &request.token,
+                &request.version,
+                Duration::from_secs(60),
+            )
+            .map_err(UpdateError::Request)?;
+            let _ = std::fs::remove_file(&health_file);
+            Ok(())
+        },
+        || superlink_infra::WorkspaceLease::acquire(&root).map_err(UpdateError::Request),
+    );
     report.write(&report_path).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(path);
     if !report.success {

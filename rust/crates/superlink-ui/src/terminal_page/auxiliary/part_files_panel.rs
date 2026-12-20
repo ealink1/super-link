@@ -6,7 +6,7 @@ impl TerminalPage {
         let theme = self.theme;
         let ready = self.transport.is_some() && !self.auxiliary.busy;
         let loaded = !self.auxiliary.loaded_path.is_empty();
-        let files = self.visible_files();
+        let files = &self.auxiliary.visible;
         let pages = files.len().div_ceil(200).max(1);
         let page = self.auxiliary.page.min(pages - 1);
         div()
@@ -131,6 +131,7 @@ impl TerminalPage {
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.auxiliary.show_hidden = !this.auxiliary.show_hidden;
+                                        this.auxiliary.refilter();
                                         this.auxiliary.page = 0;
                                         this.auxiliary.selected = None;
                                         this.auxiliary.file_menu = None;
@@ -190,7 +191,7 @@ impl TerminalPage {
                             .iter()
                             .skip(page * 200)
                             .take(200)
-                            .map(|file| self.file_row(file, cx)),
+                            .map(|&i| self.file_row(&self.auxiliary.files[i], cx)),
                     ),
             )
             .when(pages > 1, |d| {

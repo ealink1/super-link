@@ -55,7 +55,10 @@ impl Oracle {
         }
         connection
             .set_call_timeout(Some(std::time::Duration::from_secs(
-                config.query_timeout.max(30).into(),
+                match config.query_timeout {
+                    0 => 30,
+                    seconds => seconds.into(),
+                },
             )))
             .map_err(|_| "Oracle 超时设置失败")?;
         Ok(Self {
@@ -88,7 +91,7 @@ impl Oracle {
         }
         let values = args.iter().map(bind).collect::<Result<Vec<_>, _>>()?;
         let refs: Vec<_> = values.iter().map(|v| v.as_ref()).collect();
-        if !is_query(text) {
+        if !crate::sql::is_query(text) {
             let result = self
                 .connection
                 .execute(text, &refs)
@@ -131,6 +134,19 @@ impl Oracle {
                     if let Ok(value) = row.get::<Option<String>>(n) {
                         return Ok(value.map(Value::String).unwrap_or(Value::Null));
                     }
+                    if let Ok(value) = row.get::<oracledb::OracleTimestamp>(n) {
+                        return Ok(Value::String(value.to_string()));
+                    }
+                    if let Ok(value) = row.get::<bool>(n) {
+                        return Ok(Value::Bool(value));
+                    }
+                    if let Ok(value) = row.get::<f64>(n) {
+                        return Ok(if value.is_finite() {
+                            Value::from(value)
+                        } else {
+                            Value::String(value.to_string())
+                        });
+                    }
                     row.get::<Option<Vec<u8>>>(n)
                         .map(|v| {
                             v.map(|b| superlink_drivers::arguments::bytes(&b))
@@ -147,17 +163,6 @@ impl Oracle {
         }
         Ok(result)
     }
-}
-pub fn is_query(text: &str) -> bool {
-    let first = superlink_sql::tokenize(text)
-        .into_iter()
-        .find(|t| t.kind != superlink_sql::TokenKind::Comment && !t.text.trim().is_empty())
-        .map(|t| t.text.to_ascii_uppercase())
-        .unwrap_or_default();
-    matches!(
-        first.as_str(),
-        "SELECT" | "WITH" | "EXPLAIN" | "SHOW" | "DESCRIBE" | "DESC"
-    )
 }
 fn bind(value: &Value) -> Result<Box<dyn oracledb::ToDbValue>, String> {
     Ok(

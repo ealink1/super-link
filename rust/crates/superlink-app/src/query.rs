@@ -25,10 +25,11 @@ pub enum QueryError {
     Empty,
 }
 
-/// Resolves an installed agent, connects, runs one statement and always tears
-/// the process down. Credentials are injected only into the live config.
+// Verified file identity, checked before borrowing an agent-backed reader.
 type DriverStamp = (u64, Option<std::time::SystemTime>, (u64, i64, i64));
 pub struct QueryService {
+    pub(crate) server_readers: crate::readers::server::ServerPool,
+    pub(crate) readers: crate::readers::Pool,
     drivers_dir: PathBuf,
     directories: Vec<PathBuf>,
     verified_files: std::sync::Mutex<std::collections::HashMap<String, DriverStamp>>,
@@ -41,6 +42,8 @@ impl QueryService {
     }
     pub fn with_directories(directories: Vec<PathBuf>) -> Self {
         let service = Self {
+            server_readers: Default::default(),
+            readers: Default::default(),
             drivers_dir: directories.first().cloned().unwrap_or_default(),
             directories,
             installed: Default::default(),
@@ -126,6 +129,17 @@ impl QueryService {
         Some(path)
     }
 
+    pub(crate) fn agent_identity(&self, kind: &str) -> Result<(PathBuf, DriverStamp), QueryError> {
+        let path = self.required_agent(kind)?;
+        let stamp = self
+            .verified_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(kind)
+            .copied()
+            .ok_or(QueryError::InvalidProfile)?;
+        Ok((path, stamp))
+    }
     pub fn supports(&self, kind: &str) -> bool {
         native_target(kind, NativeFlags::from_env()).is_some()
             || self
@@ -134,6 +148,48 @@ impl QueryService {
                 .unwrap_or_else(|e| e.into_inner())
                 .iter()
                 .any(|d| d.kind == kind && d.problem.is_none())
+    }
+
+    pub(crate) fn required_agent(&self, kind: &str) -> Result<PathBuf, QueryError> {
+        self.agent_path(kind).ok_or_else(|| {
+            if kind == "postgres" {
+                QueryError::Policy("PostgreSQL 驱动缺失或校验未通过，请检查驱动后重试".into())
+            } else {
+                QueryError::Unsupported(kind.into())
+            }
+        })
+    }
+
+    // A synchronous PostgreSQL handshake has no cancellation token until it
+    // completes. A verified agent lets the deadline interrupt a stalled socket
+    // during setup or a partition, without retrying a request on a new route.
+    pub(crate) fn operation_target(
+        &self,
+        config: &ConnectionConfig,
+        dialect: &str,
+    ) -> Option<NativeKind> {
+        if config.use_ssh
+            || config.use_proxy
+            || config.use_http_tunnel
+            || !config.dsn.is_empty()
+            || !config.uri.is_empty()
+        {
+            return None;
+        }
+        // Decide by inventory before verification. A failed checksum must not
+        // silently switch an operation to a different transport.
+        if config.kind == "postgres"
+            && config.query_timeout > 0
+            && self
+                .installed
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|driver| driver.kind == config.kind)
+        {
+            return None;
+        }
+        native_target(dialect, NativeFlags::from_env())
     }
 
     /// 结构浏览：原生 SQL 驱动优先，其余方言与隧道由 agent 承担。
@@ -150,16 +206,7 @@ impl QueryService {
         }
         let cancel = crate::QueryCancel::new();
         let _operation = crate::execution::Operation::new(&cancel, config.query_timeout);
-        match if profile.config.use_ssh
-            || profile.config.use_proxy
-            || profile.config.use_http_tunnel
-            || !profile.config.dsn.is_empty()
-            || !profile.config.uri.is_empty()
-        {
-            None
-        } else {
-            native_target(&kind, NativeFlags::from_env())
-        } {
+        match self.operation_target(&config, &kind) {
             Some(NativeKind::Sqlite) => {
                 let driver = NativeSqlite::open(&config)?;
                 driver.set_cancellation(&cancel);
@@ -175,7 +222,7 @@ impl QueryService {
                 driver.set_cancellation(&cancel);
                 Ok(driver.databases()?)
             }
-            _ => self.agent_databases(profile, credentials),
+            _ => self.agent_databases(&config, &cancel),
         }
     }
 
@@ -188,24 +235,13 @@ impl QueryService {
     ) -> Result<Vec<TableEntry>, QueryError> {
         let kind = profile.sql_dialect().to_string();
         let mut config = live_config(&profile.config, credentials);
-        if !database.is_empty() {
-            config.database = database.into();
-        }
+        crate::scope::apply(&mut config, database).map_err(QueryError::Policy)?;
         if config.query_timeout == 0 {
             config.query_timeout = 30;
         }
         let cancel = crate::QueryCancel::new();
         let _operation = crate::execution::Operation::new(&cancel, config.query_timeout);
-        match if profile.config.use_ssh
-            || profile.config.use_proxy
-            || profile.config.use_http_tunnel
-            || !profile.config.dsn.is_empty()
-            || !profile.config.uri.is_empty()
-        {
-            None
-        } else {
-            native_target(&kind, NativeFlags::from_env())
-        } {
+        match self.operation_target(&config, &kind) {
             Some(NativeKind::Sqlite) => {
                 let driver = NativeSqlite::open(&config)?;
                 driver.set_cancellation(&cancel);
@@ -221,7 +257,7 @@ impl QueryService {
                 driver.set_cancellation(&cancel);
                 Ok(driver.tables()?)
             }
-            _ => self.agent_tables(profile, credentials, database),
+            _ => self.agent_tables(&config, &cancel, database),
         }
     }
 
@@ -235,24 +271,13 @@ impl QueryService {
     ) -> Result<TableStructure, QueryError> {
         let kind = profile.sql_dialect().to_string();
         let mut config = live_config(&profile.config, credentials);
-        if !database.is_empty() {
-            config.database = database.into();
-        }
+        crate::scope::apply(&mut config, database).map_err(QueryError::Policy)?;
         if config.query_timeout == 0 {
             config.query_timeout = 30;
         }
         let cancel = crate::QueryCancel::new();
         let _operation = crate::execution::Operation::new(&cancel, config.query_timeout);
-        match if profile.config.use_ssh
-            || profile.config.use_proxy
-            || profile.config.use_http_tunnel
-            || !profile.config.dsn.is_empty()
-            || !profile.config.uri.is_empty()
-        {
-            None
-        } else {
-            native_target(&kind, NativeFlags::from_env())
-        } {
+        match self.operation_target(&config, &kind) {
             Some(NativeKind::Sqlite) => {
                 let driver = NativeSqlite::open(&config)?;
                 driver.set_cancellation(&cancel);
@@ -268,7 +293,7 @@ impl QueryService {
                 driver.set_cancellation(&cancel);
                 Ok(driver.structure(table)?)
             }
-            _ => self.agent_structure(profile, credentials, database, table),
+            _ => self.agent_structure(&config, &cancel, database, table),
         }
     }
 
@@ -325,11 +350,14 @@ impl QueryService {
         let descriptor = superlink_domain::resolve(&profile.config.kind)
             .map_err(|_| QueryError::InvalidProfile)?;
         match descriptor.family {
-            superlink_domain::Family::Sql | superlink_domain::Family::Search => {
-                let text = if descriptor.family == superlink_domain::Family::Search {
-                    "GET /_count"
-                } else {
-                    descriptor.default_query()
+            superlink_domain::Family::Sql
+            | superlink_domain::Family::Search
+            | superlink_domain::Family::Vector => {
+                // Opening an HTTP client alone does not contact the service.
+                let text = match descriptor.family {
+                    superlink_domain::Family::Search => "GET /_count",
+                    superlink_domain::Family::Vector => r#"{"list_collections":true}"#,
+                    _ => descriptor.default_query(),
                 };
                 self.execute_request(
                     &profile,
@@ -430,6 +458,67 @@ mod tests {
             "{}/../../../bin/drivers",
             env!("CARGO_MANIFEST_DIR")
         ))
+    }
+
+    #[test]
+    fn sqlite_catalog_keeps_file_when_scope_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = QueryService::new(dir.path());
+        let profile = Profile {
+            config: ConnectionConfig {
+                kind: "sqlite".into(),
+                database: dir.path().join("fixture.db").to_string_lossy().into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let credentials = Credentials::default();
+        service
+            .execute(
+                &profile,
+                &credentials,
+                "CREATE TABLE orders(id INTEGER PRIMARY KEY)",
+                1,
+            )
+            .unwrap();
+        let catalog = dir.path().join("catalog_label");
+        let scope = catalog.to_str().unwrap();
+        let tables = service.tables(&profile, &credentials, scope).unwrap();
+        assert!(
+            !catalog.exists(),
+            "catalog name was opened as a new database"
+        );
+        assert!(tables.iter().any(|t| t.name == "orders"));
+        let info = service
+            .structure(&profile, &credentials, scope, "orders")
+            .unwrap();
+        assert_eq!(info.columns.len(), 1);
+        assert!(!catalog.exists());
+    }
+    #[test]
+    fn postgres_driver_replacement_cannot_bypass_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = QueryService::new(dir.path());
+        let mut p = Profile::default();
+        p.config.kind = "postgres".into();
+        p.config.query_timeout = 1;
+        service
+            .installed
+            .write()
+            .unwrap()
+            .push(superlink_drivers::InstalledDriver {
+                kind: "postgres".into(),
+                path: dir.path().join("unavailable"),
+                protocol: String::new(),
+                revision: String::new(),
+                verified: false,
+                problem: None,
+            });
+        assert!(service.operation_target(&p.config, "postgres").is_none());
+        assert!(matches!(
+            service.execute(&p, &Credentials::default(), "SELECT 1", 1),
+            Err(QueryError::Policy(message)) if message.contains("校验")
+        ));
     }
 
     #[test]

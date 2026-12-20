@@ -39,11 +39,13 @@ pub fn pem(path: &str) -> Result<Vec<u8>, String> {
     }
     std::fs::read(path).map_err(|_| "无法读取 TLS 文件".into())
 }
+#[cfg(service_agent)]
 pub async fn cancelled(cancel: &superlink_drivers::QueryCancel) {
     while !cancel.is_cancelled() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
+#[cfg(not(core_agent))]
 pub fn native(config: &ConnectionConfig) -> Result<native_tls::TlsConnector, String> {
     let mut builder = native_tls::TlsConnector::builder();
     if !config.ssl_ca_path.is_empty() {
@@ -64,10 +66,12 @@ pub fn native(config: &ConnectionConfig) -> Result<native_tls::TlsConnector, Str
     builder.build().map_err(|_| "TLS 初始化失败".into())
 }
 /// Keep the database's DNS identity while TCP is forwarded to a loopback port.
+#[cfg(not(core_agent))]
 pub struct GaussTls {
     pub connector: opengauss_native_tls::MakeTlsConnector,
     pub server_name: String,
 }
+#[cfg(not(core_agent))]
 impl<S> opengauss::tls::MakeTlsConnect<S> for GaussTls
 where
     opengauss_native_tls::MakeTlsConnector: opengauss::tls::MakeTlsConnect<S>,

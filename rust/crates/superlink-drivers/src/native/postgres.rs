@@ -1,9 +1,12 @@
 //! 进程内 PostgreSQL 驱动。
 //!
 //! 覆盖 Rust 端当前用到的 query 子集：类型化取值、行预算、耗时统计。
-//! TLS 连接（sslmode=require 及以上）暂不支持，调用方应回退到 agent。
+//! 显式 TLS 要求禁止明文回退。PG 17+ 可用 sslnegotiation=direct 减少一次往返。
 
 use std::time::{Duration, Instant};
+mod reader;
+mod rows;
+use reader::QueryMode;
 mod streaming;
 mod tls;
 
@@ -29,6 +32,23 @@ use crate::session::DriverError;
 
 pub struct NativePostgres {
     client: Client,
+    mode: QueryMode,
+}
+
+fn apply_forward(params: &mut Config, address: std::net::SocketAddr) -> Result<(), DriverError> {
+    // Network::prepare already rewrote the port, including in URI mode.
+    // postgres::Config::port appends a port instead of replacing one.
+    if params.get_hosts().len() != 1
+        || !params.get_hostaddrs().is_empty()
+        || params.get_ports() != [address.port()]
+        || !address.ip().is_loopback()
+    {
+        return Err(DriverError::Native(
+            "PostgreSQL 隧道地址与连接配置不匹配".into(),
+        ));
+    }
+    params.hostaddr(address.ip());
+    Ok(())
 }
 
 impl NativePostgres {
@@ -69,15 +89,32 @@ impl NativePostgres {
             let address: std::net::SocketAddr = address
                 .parse()
                 .map_err(|_| DriverError::Native("转发地址无效".into()))?;
-            params.hostaddr(address.ip()).port(address.port());
+            apply_forward(&mut params, address)?;
         }
         // 连接串 / 连接参数里的 query 项合并进 libpq 风格选项；未知键忽略。
+        let mut transport = std::borrow::Cow::Borrowed(config);
         for (key, value) in
             super::connection_params::merged_params(&config.uri, &config.connection_params)
         {
             match key.to_ascii_lowercase().as_str() {
                 "application_name" | "application name" => {
                     params.application_name(&value);
+                }
+                "sslmode" if config.ssl_mode.is_empty() => transport.to_mut().ssl_mode = value,
+                "sslrootcert" if config.ssl_ca_path.is_empty() => {
+                    transport.to_mut().ssl_ca_path = value
+                }
+                "sslnegotiation" => {
+                    use postgres::config::SslNegotiation;
+                    params.ssl_negotiation(match value.to_ascii_lowercase().as_str() {
+                        "direct" => SslNegotiation::Direct,
+                        "postgres" => SslNegotiation::Postgres,
+                        _ => {
+                            return Err(DriverError::Native(
+                                "无效的 PostgreSQL TLS 协商模式".into(),
+                            ));
+                        }
+                    });
                 }
                 "options" => {
                     params.options(&value);
@@ -105,8 +142,20 @@ impl NativePostgres {
         } else {
             u64::from(config.timeout)
         }));
-        let client = match tls_config(config)? {
-            Some(tls) => {
+        let direct = params.get_ssl_negotiation() == postgres::config::SslNegotiation::Direct;
+        if params.get_ssl_mode() == postgres::config::SslMode::Require
+            && transport.ssl_mode.is_empty()
+        {
+            transport.to_mut().use_ssl = true;
+        }
+        let client = match tls_config(&transport)? {
+            None if direct => return Err(DriverError::Native("直接 TLS 协商需要启用 SSL".into())),
+            Some(mut tls) => {
+                // Never let the default Prefer mode downgrade an explicit TLS request.
+                params.ssl_mode(postgres::config::SslMode::Require);
+                if direct {
+                    tls.alpn_protocols = vec![b"postgresql".to_vec()];
+                }
                 let connector = MakeTlsConnector::new(tokio_rustls::TlsConnector::from(
                     std::sync::Arc::new(tls),
                 ));
@@ -125,7 +174,10 @@ impl NativePostgres {
             };
             DriverError::Native(format!("连接 PostgreSQL 失败：{text}{hint}"))
         })?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            mode: QueryMode::Standard,
+        })
     }
 
     pub fn revision(&self) -> &'static str {
@@ -138,58 +190,41 @@ impl NativePostgres {
         args: &[Value],
         max_rows: u32,
     ) -> Result<ResultSet, DriverError> {
+        self.query_display(
+            sql,
+            args,
+            max_rows,
+            crate::budget::DisplayRows::new(&mut Default::default(), None),
+        )
+    }
+
+    pub fn query_display(
+        &mut self,
+        sql: &str,
+        args: &[Value],
+        max_rows: u32,
+        mut output: crate::budget::DisplayRows<'_>,
+    ) -> Result<ResultSet, DriverError> {
         let started = Instant::now();
-        let params = to_params(args)?;
-        let limit = if max_rows == 0 { u32::MAX } else { max_rows };
-
-        let statement = self
-            .client
-            .prepare(sql)
-            .map_err(|err| DriverError::Native(format!("语句准备失败：{err}")))?;
-        let columns: Vec<Column> = statement
-            .columns()
-            .iter()
-            .map(|column| Column {
-                id: column.name().to_string(),
-                name: column.name().to_string(),
-            })
-            .collect();
-
-        let mut rows = self
-            .client
-            .query_raw(&statement, params.iter().map(|value| value.as_ref()))
-            .map_err(|err| DriverError::Native(format!("查询失败：{err}")))?;
-
-        let mut output: Vec<Vec<Value>> = Vec::new();
-        let mut truncated = false;
-        let mut memory = crate::budget::ResultBudget::default();
-        loop {
-            match rows.next() {
-                Ok(Some(row)) => {
-                    if output.len() as u32 >= limit {
-                        truncated = true;
-                        break;
-                    }
-                    let mut values = Vec::with_capacity(columns.len());
-                    for index in 0..columns.len() {
-                        values.push(to_json(&row, index)?);
-                    }
-                    if !memory.accept(&values) {
-                        truncated = true;
-                        break;
-                    }
-                    output.push(values);
-                }
-                Ok(None) => break,
-                Err(err) => return Err(DriverError::Native(format!("读取行失败：{err}"))),
-            }
-        }
-        let affected = rows.rows_affected().unwrap_or(0) as i64;
-        drop(rows);
+        let (columns, affected, truncated) = self.read_rows(
+            sql,
+            args,
+            max_rows,
+            |metadata| {
+                Ok(metadata
+                    .iter()
+                    .map(|column| Column {
+                        id: column.name().to_string(),
+                        name: column.name().to_string(),
+                    })
+                    .collect::<Vec<_>>())
+            },
+            |columns, values| output.push(columns, values),
+        )?;
 
         Ok(ResultSet {
             columns,
-            rows: output,
+            rows: output.tail(),
             messages: Vec::new(),
             rows_affected: affected,
             truncated,
@@ -280,6 +315,10 @@ fn table_kind(raw: &str) -> &'static str {
 impl NativePostgres {
     /// 单事务执行多条语句；PG 的 DDL 是事务性的，失败可完整回滚。
     pub fn execute_batch(&mut self, statements: &[String]) -> Result<(), DriverError> {
+        if !matches!(self.mode, QueryMode::Standard | QueryMode::Interactive) {
+            return Err(DriverError::Native("只读会话不能执行批量事务".into()));
+        }
+        self.mode = QueryMode::Interactive;
         let mut transaction = self
             .client
             .transaction()
@@ -530,6 +569,18 @@ fn wrong(err: postgres::Error) -> DriverError {
 mod arguments;
 use arguments::to_params;
 
+// JSON has no non-finite numbers. Preserve PostgreSQL's spelling rather than
+// converting these distinct database values to SQL NULL.
+fn float_value(value: Option<f64>) -> Value {
+    match value {
+        None => Value::Null,
+        Some(v) if v.is_nan() => json!("NaN"),
+        Some(f64::INFINITY) => json!("Infinity"),
+        Some(f64::NEG_INFINITY) => json!("-Infinity"),
+        Some(v) => json!(v),
+    }
+}
+
 fn to_json(row: &Row, index: usize) -> Result<Value, DriverError> {
     let kind = row.columns()[index].type_().clone();
     match kind {
@@ -537,8 +588,14 @@ fn to_json(row: &Row, index: usize) -> Result<Value, DriverError> {
         Type::INT2 => Ok(json!(row.try_get::<_, Option<i16>>(index).map_err(wrong)?)),
         Type::INT4 => Ok(json!(row.try_get::<_, Option<i32>>(index).map_err(wrong)?)),
         Type::INT8 => Ok(json!(row.try_get::<_, Option<i64>>(index).map_err(wrong)?)),
-        Type::FLOAT4 => Ok(json!(row.try_get::<_, Option<f32>>(index).map_err(wrong)?)),
-        Type::FLOAT8 => Ok(json!(row.try_get::<_, Option<f64>>(index).map_err(wrong)?)),
+        Type::FLOAT4 => Ok(float_value(
+            row.try_get::<_, Option<f32>>(index)
+                .map_err(wrong)?
+                .map(f64::from),
+        )),
+        Type::FLOAT8 => Ok(float_value(
+            row.try_get::<_, Option<f64>>(index).map_err(wrong)?,
+        )),
         Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME | Type::CHAR => Ok(json!(
             row.try_get::<_, Option<String>>(index).map_err(wrong)?
         )),

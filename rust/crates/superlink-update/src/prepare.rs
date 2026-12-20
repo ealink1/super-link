@@ -39,7 +39,12 @@ pub fn prepare_update(
 ) -> Result<ApplyRequest> {
     let target = fs::canonicalize(target)
         .map_err(UpdateError::io(format!("resolve {}", target.display())))?;
-    read_package(&target)?;
+    let installed = read_package(&target)?;
+    if !crate::is_newer(version, &installed.version) {
+        return Err(UpdateError::Request(
+            "update must be newer than the installed version".into(),
+        ));
+    }
     fs::create_dir_all(updates)
         .map_err(UpdateError::io(format!("create {}", updates.display())))?;
     let extraction = Scratch::create(updates, EXTRACT_PREFIX)?;

@@ -2,23 +2,7 @@ use super::*;
 use chrono::Datelike;
 #[path = "markdown_preview.rs"]
 mod markdown_preview;
-pub(super) use markdown_preview::markdown_blocks;
-
-pub(super) fn trimmed(body: &str) -> String {
-    if body.len() > PREVIEW_BYTES {
-        let cut = floor_boundary(body, PREVIEW_BYTES);
-        format!("{}…", &body[..cut])
-    } else {
-        body.to_string()
-    }
-}
-
-fn floor_boundary(text: &str, limit: usize) -> usize {
-    (0..=limit.min(text.len()))
-        .rev()
-        .find(|offset| text.is_char_boundary(*offset))
-        .unwrap_or(0)
-}
+pub(super) use markdown_preview::Preview;
 
 /// 列表里的时间：今天显示时刻，今年显示月/日，更早显示年月日。
 pub(super) fn stamp(note: &Note) -> String {
@@ -47,13 +31,5 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(stamp(&old), "20/03/04");
-    }
-
-    #[test]
-    fn trimmed_cuts_on_a_char_boundary() {
-        let body = "中".repeat(PREVIEW_BYTES);
-        let cut = trimmed(&body);
-        assert!(cut.ends_with('…'));
-        assert!(body.starts_with(cut.trim_end_matches('…')));
     }
 }

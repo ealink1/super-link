@@ -70,6 +70,7 @@ fn maps_sslmode_to_a_plan() {
         ssl_mode(&config("verify-ca", false)).unwrap(),
         SslMode::Verify
     );
+    assert_eq!(ssl_mode(&config("prefer", true)).unwrap(), SslMode::Require);
     // 空值按 useSSL 推断
     assert_eq!(ssl_mode(&config("", true)).unwrap(), SslMode::Require);
     assert_eq!(ssl_mode(&config("", false)).unwrap(), SslMode::Plain);
@@ -223,4 +224,35 @@ fn formats_uuid_bytes() {
     ];
     let value = PgUuid::from_sql(&Type::UUID, &raw).unwrap();
     assert_eq!(value.0, "12345678-9abc-def0-1122-334455667788");
+}
+
+#[test]
+fn postgres_special_floats_remain_distinct_from_database_null() {
+    assert!(float_value(None).is_null());
+    assert_eq!(float_value(Some(f64::NAN)), "NaN");
+    assert_eq!(float_value(Some(f64::INFINITY)), "Infinity");
+    assert_eq!(float_value(Some(f64::NEG_INFINITY)), "-Infinity");
+    assert_eq!(float_value(Some(1.25)), json!(1.25));
+}
+
+#[test]
+fn postgres_forward_uses_one_loopback_endpoint_and_preserves_tls_host() {
+    let endpoint = "127.0.0.1:43210".parse::<std::net::SocketAddr>().unwrap();
+    let mut fields = Config::new();
+    fields.host("db.internal").port(endpoint.port());
+    let uri = "postgresql://db.internal:43210/postgres"
+        .parse::<Config>()
+        .unwrap();
+    for mut params in [fields, uri] {
+        apply_forward(&mut params, endpoint).unwrap();
+        assert_eq!(params.get_ports(), &[43210]);
+        assert_eq!(params.get_hostaddrs(), &[endpoint.ip()]);
+        assert!(
+            matches!(&params.get_hosts()[0], postgres::config::Host::Tcp(name) if name=="db.internal")
+        );
+        assert!(apply_forward(&mut params, endpoint).is_err());
+    }
+    let mut conflict = Config::new();
+    conflict.host("db.internal").port(5432);
+    assert!(apply_forward(&mut conflict, endpoint).is_err());
 }

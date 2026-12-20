@@ -1,5 +1,9 @@
+#[cfg(service_agent)]
 use serde_json::{Value, json};
-use superlink_domain::{Column, ResultSet};
+#[cfg(service_agent)]
+use superlink_domain::Column;
+use superlink_domain::ResultSet;
+#[cfg(service_agent)]
 pub fn json_rows(value: Value, limit: u32) -> ResultSet {
     let items = match value {
         Value::Array(items) => items,
@@ -59,6 +63,7 @@ pub fn list(result: ResultSet) -> Vec<String> {
         .take(10000)
         .collect()
 }
+#[cfg(service_agent)]
 pub fn accepted() -> ResultSet {
     let mut result = json_rows(json!({"accepted":true}), 1);
     result.rows_affected = 1;

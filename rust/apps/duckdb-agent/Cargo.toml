@@ -1,0 +1,24 @@
+[package]
+name = "superlink-duckdb-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "../driver-agent/build.rs"
+
+[[bin]]
+name = "superlink-duckdb-agent"
+path = "../driver-agent/src/main.rs"
+
+[dependencies]
+superlink-domain = { path = "../../crates/superlink-domain" }
+superlink-drivers = { path = "../../crates/superlink-drivers" }
+superlink-infra = { path = "../../crates/superlink-infra" }
+superlink-sql = { path = "../../crates/superlink-sql" }
+serde_json.workspace = true
+base64 = "0.22"
+
+[target.'cfg(not(all(target_os = "windows", target_arch = "aarch64")))'.dependencies]
+# 1.4.4 自带的 fmt 6.1.2 用了 `stdext::checked_array_iterator`，而 VS 18 的 STL
+# 已移除该扩展；1.4.5 把它们换回普通指针。
+duckdb = { version = "=1.4.5", features = ["bundled"] }

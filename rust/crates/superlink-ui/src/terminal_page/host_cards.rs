@@ -225,33 +225,4 @@ impl TerminalPage {
             )
             .children((self.host_menu == Some(index)).then(|| self.host_actions_menu(index, cx)))
     }
-
-    /// Refresh stale latency probes only while the hosts page is alive.
-    pub(super) fn start_latency_sweeper(&mut self, cx: &mut Context<Self>) {
-        if self.latency_sweeper_running {
-            return;
-        }
-        self.latency_sweeper_running = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                let keep_going = this
-                    .update(cx, |this, cx| {
-                        if !this.latency_sweeper_running {
-                            return false;
-                        }
-                        this.measure_latencies(cx);
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
 }

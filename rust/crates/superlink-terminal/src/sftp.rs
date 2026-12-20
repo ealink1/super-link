@@ -38,23 +38,38 @@ pub struct SftpClient {
 impl SftpClient {
     /// Opens a dedicated SFTP subsystem over an authenticated client.
     pub fn open(client: &SshClient) -> Result<Self> {
+        Self::open_cancellable(client, &CancelToken::new())
+    }
+
+    pub fn open_cancellable(client: &SshClient, cancel: &CancelToken) -> Result<Self> {
+        cancel.check()?;
         let runtime = runtime()?;
         let session = runtime.block_on(async {
-            let channel = client
-                .handle()
-                .channel_open_session()
-                .await
-                .map_err(TerminalError::channel)?;
-            let subsystem = channel.request_subsystem(true, "sftp");
-            timeout(SUBSYSTEM_TIMEOUT, subsystem)
-                .await
-                .map_err(|_| TerminalError::Timeout)?
-                .map_err(TerminalError::channel)?;
-            SftpSession::new(channel.into_stream())
-                .await
-                .map_err(TerminalError::sftp)
+            let setup = async {
+                let channel = client.handle().channel_open_session().await.map_err(TerminalError::channel)?;
+                channel.request_subsystem(true, "sftp").await.map_err(TerminalError::channel)?;
+                // Keep the 32 KiB packet limit for older servers. Allow up to
+                // 1.5 MiB of outstanding writes on a high-latency link.
+                let config = russh_sftp::client::Config {
+                    max_concurrent_writes: 48,
+                    ..Default::default()
+                };
+                SftpSession::new_with_config(channel.into_stream(),config).await.map_err(TerminalError::sftp)
+            };
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(TerminalError::Cancelled),
+                result = timeout(SUBSYSTEM_TIMEOUT, setup) => result.map_err(|_| TerminalError::Timeout)?,
+            }
         })?;
         Ok(Self { session, runtime })
+    }
+
+    /// Release a cached channel from the UI without blocking its event loop.
+    pub fn close_background(self) {
+        self.runtime.spawn(async move {
+            let _ = self.session.close().await;
+        });
     }
 
     fn run<T>(
@@ -116,7 +131,8 @@ impl SftpClient {
         Ok(remote_file(base_name(path).to_owned(), &metadata))
     }
 
-    /// Streams a remote file into a new local file, removing it on failure.
+    /// Publish only a synchronized, complete file. The temporary file lives
+    /// beside the destination and never replaces a concurrently created name.
     pub fn download(
         &self,
         source: &str,
@@ -125,32 +141,48 @@ impl SftpClient {
     ) -> Result<u64> {
         validate_remote_path(source)?;
         options.cancel.check()?;
-        self.runtime.block_on(async {
-            let mut remote = self
-                .session
-                .open(source)
-                .await
-                .map_err(TerminalError::sftp)?;
-            let size = remote.metadata().await.map_err(TerminalError::sftp)?.len();
-            if size > options.max_bytes {
-                return Err(TerminalError::TransferTooLarge {
-                    limit: options.max_bytes,
-                });
+        match std::fs::symlink_metadata(destination) {
+            Ok(_) => return Err(TerminalError::LocalExists),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let mut remote = self.run(&options.cancel, self.session.open(source))?;
+        let expected = self.run(&options.cancel, remote.metadata())?.size;
+        if expected.is_some_and(|size| size > options.max_bytes) {
+            return Err(TerminalError::TransferTooLarge {
+                limit: options.max_bytes,
+            });
+        }
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let (file, staging) = tempfile::Builder::new()
+            .prefix(".superlink-download-")
+            .tempfile_in(parent)?
+            .into_parts();
+        let mut local = tokio::fs::File::from_std(file);
+        let total = self.runtime.block_on(async {
+            let total = copy_limited(&mut remote, &mut local, options).await?;
+            if expected.is_some_and(|size| size != total) {
+                return Err(TerminalError::Sftp(
+                    "下载期间文件大小发生变化，请重新下载".into(),
+                ));
             }
-            let mut local = create_local_file(destination).await?;
-            let copied = copy_limited(&mut remote, &mut local, options).await;
-            match copied {
-                Ok(total) => {
-                    local.sync_all().await?;
-                    Ok(total)
-                }
-                Err(error) => {
-                    drop(local);
-                    let _ = tokio::fs::remove_file(destination).await;
-                    Err(error)
-                }
+            local.sync_all().await?;
+            Ok::<_, TerminalError>(total)
+        });
+        drop(local);
+        let total = total?;
+        options.cancel.check()?;
+        staging.persist_noclobber(destination).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                TerminalError::LocalExists
+            } else {
+                TerminalError::Io(err.error)
             }
-        })
+        })?;
+        Ok(total)
     }
 
     /// Streams a local file to a new remote name without overwriting.
@@ -183,15 +215,13 @@ impl SftpClient {
                     .unwrap_or_default()
             ),
         );
+        if self.run(&options.cancel, self.session.try_exists(destination))? {
+            return Err(TerminalError::RemoteExists);
+        }
         self.runtime.block_on(async {
-            if self
-                .session
-                .try_exists(destination)
-                .await
-                .map_err(TerminalError::sftp)?
-            {
-                return Err(TerminalError::RemoteExists);
-            }
+            // Once CREATE is sent, await its reply before deciding whether we own
+            // this temporary path. Never remove another uploader's staging file.
+            options.cancel.check()?;
             let mut remote = self
                 .session
                 .open_with_flags(
@@ -203,20 +233,26 @@ impl SftpClient {
             let mut local = tokio::fs::File::from_std(local);
             let copied = copy_limited(&mut local, &mut remote, options).await;
             let closed = remote.close().await.map_err(TerminalError::Io);
-            let outcome = copied.and_then(|total| closed.map(|()| total));
-            match outcome {
-                Ok(total) => {
-                    self.session
-                        .rename(&staging, destination)
-                        .await
-                        .map_err(TerminalError::sftp)?;
-                    Ok(total)
+            let outcome = async {
+                let total = copied?;
+                closed?;
+                options.cancel.check()?;
+                if total != metadata.len() {
+                    return Err(TerminalError::Sftp(
+                        "上传期间文件大小发生变化，请重新上传".into(),
+                    ));
                 }
-                Err(error) => {
-                    let _ = self.session.remove_file(&staging).await;
-                    Err(error)
-                }
+                self.session
+                    .rename(&staging, destination)
+                    .await
+                    .map_err(TerminalError::sftp)?;
+                Ok(total)
             }
+            .await;
+            if outcome.is_err() {
+                let _ = self.session.remove_file(&staging).await;
+            }
+            outcome
         })
     }
 
@@ -298,22 +334,6 @@ fn remote_file(name: String, metadata: &FileAttributes) -> RemoteFile {
         size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
         modified: metadata.mtime.map(i64::from),
         directory: metadata.is_dir(),
-    }
-}
-
-async fn create_local_file(destination: &Path) -> Result<tokio::fs::File> {
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
-    }
-    match options.open(destination).await {
-        Ok(file) => Ok(file),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(TerminalError::LocalExists)
-        }
-        Err(error) => Err(TerminalError::Io(error)),
     }
 }
 

@@ -40,6 +40,21 @@ impl QueryCancel {
         }
     }
 
+    /// Signal every worker before running any driver interrupt. All waits
+    /// share one deadline, even if a busy driver stalls during shutdown.
+    pub fn cancel_all_and_wait(items: &[Self], timeout: std::time::Duration) -> bool {
+        let start = std::time::Instant::now();
+        for item in items {
+            item.0.cancelled.store(true, Ordering::Release);
+        }
+        for item in items {
+            item.cancel();
+        }
+        items
+            .iter()
+            .all(|item| item.wait_finished(timeout.saturating_sub(start.elapsed())))
+    }
+
     pub fn on_cancel(&self, interrupt: impl FnOnce() + Send + 'static) {
         let mut slot = self.0.interrupt.lock().unwrap_or_else(|e| e.into_inner());
         if self.is_cancelled() {
@@ -86,6 +101,21 @@ impl std::fmt::Debug for QueryCancel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stalled_operation_does_not_prevent_sibling_cancellation() {
+        use std::time::Duration;
+        let stalled = QueryCancel::new();
+        stalled.begin();
+        let sibling = QueryCancel::new();
+        let check = sibling.clone();
+        stalled.on_cancel(move || assert!(check.is_cancelled()));
+        let tasks = [stalled.clone(), sibling.clone()];
+        assert!(!QueryCancel::cancel_all_and_wait(&tasks, Duration::ZERO));
+        assert!(sibling.is_cancelled());
+        stalled.finish();
+        assert!(QueryCancel::cancel_all_and_wait(&tasks, Duration::ZERO));
+    }
+
     #[test]
     fn shutdown_waits_until_the_operation_has_released_resources() {
         let cancel = QueryCancel::new();

@@ -23,10 +23,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or("internal/upstream/i18n"),
         )),
         Some("sign") => sign::run(&args[1..]),
+        Some("verify-manifest") if args.len() == 3 => {
+            let key = std::env::var("SUPERLINK_RELEASE_PUBLIC_KEY")?;
+            sign::verify_distribution(Path::new(&args[1]), &args[2], &key)
+        }
         _ => Err(
             "usage: superlink-tools app-icon [directory] | catalog-zip [directory] | \
              sign --version <v> [--assets-dir <dir>] [--channel stable|preview] \
-             [--key-file <path>] | sign --generate-key-file <path>"
+             [--key-file <path>] | sign --generate-key-file <path> | verify-manifest <dir> <version>"
                 .into(),
         ),
     }

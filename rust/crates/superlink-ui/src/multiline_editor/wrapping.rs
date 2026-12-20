@@ -52,11 +52,21 @@ pub(super) fn max_scroll(rows: &[Row], viewport: usize) -> usize {
         .max(1);
     rows.len().saturating_sub(count)
 }
+fn caret_row(rows: &[Row], caret: usize) -> Option<usize> {
+    // Source rows are ordered by exclusive end. Rich Markdown may hide
+    // markers and merge offsets, so keep its existing mapping semantics.
+    if rows.first()?.mapping.is_some() {
+        return rows.iter().position(|r| r.contains(caret));
+    }
+    let i = rows.partition_point(|r| {
+        let end = r.range.start + r.display.end;
+        end < caret || (end == caret && end != r.range.end)
+    });
+    rows.get(i).filter(|row| row.contains(caret)).map(|_| i)
+}
+
 pub(super) fn vertical(editor: &SqlTextEditor, delta: isize) -> Option<usize> {
-    let index = editor
-        .wrapped_rows
-        .iter()
-        .position(|r| r.contains(editor.cursor_offset()))?;
+    let index = caret_row(&editor.wrapped_rows, editor.cursor_offset())?;
     let current = &editor.wrapped_rows[index];
     let target = (index as isize + delta)
         .clamp(0, editor.wrapped_rows.len().saturating_sub(1) as isize) as usize;
@@ -78,6 +88,45 @@ pub(super) fn vertical(editor: &SqlTextEditor, delta: isize) -> Option<usize> {
     let byte = char_to_byte(&target_text[target.display.clone()], column);
     Some(target.source(byte).min(editor.content.len()))
 }
+// GPUI line position lookups scan glyphs. For multi-MiB prose avoid
+// shaping offscreen lines or repeatedly walking one huge logical line.
+fn source_rows(out: &mut Vec<Row>, source: &str, range: Range<usize>, columns: usize) {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+    let mut push = |display: Range<usize>| {
+        out.push(Row {
+            range: range.clone(),
+            display,
+            mapping: None,
+            scale: 1.,
+        })
+    };
+    if source.is_ascii() && !source.as_bytes().contains(&b'\t') {
+        if source.is_empty() {
+            push(0..0);
+        }
+        for start in (0..source.len()).step_by(columns) {
+            push(start..(start + columns).min(source.len()));
+        }
+        return;
+    }
+    let (mut start, mut width) = (0, 0);
+    for (i, cluster) in source.grapheme_indices(true) {
+        let cells = if cluster == "\t" {
+            8
+        } else {
+            cluster.width().max(1)
+        };
+        if i > start && width + cells > columns {
+            push(start..i);
+            start = i;
+            width = 0;
+        }
+        width += cells;
+    }
+    push(start..source.len());
+}
+
 fn runs_slice(runs: &[gpui::TextRun], range: Range<usize>) -> Vec<gpui::TextRun> {
     let mut offset = 0;
     let mut selected = Vec::new();
@@ -101,11 +150,22 @@ pub(super) fn prepaint(
 ) -> view::Prepaint {
     let editor = entity.read(cx);
     let content = editor.content.clone();
-    let rich = editor.rich_markdown;
+    let large = editor.simple_wrap;
+    let rich = editor.rich_markdown && !large;
     let theme = editor.theme;
     let selected = editor.selected_range.clone();
     let caret = editor.cursor_offset();
-    let style = window.text_style();
+    let mut style = window.text_style();
+    if large {
+        style.font_family = if cfg!(windows) {
+            "Consolas"
+        } else if cfg!(target_os = "macos") {
+            "Menlo"
+        } else {
+            "monospace"
+        }
+        .into();
+    }
     let font_size = style.font_size.to_pixels(window.rem_size());
     let height = window.line_height();
     let width = (bounds.size.width - px(PAD_X * 2.)).max(px(32.));
@@ -119,10 +179,24 @@ pub(super) fn prepaint(
     let mut rows = editor.wrapped_rows.clone();
     if editor.wrap_key != Some(key) {
         let mut built = Vec::new();
+        let columns = if large {
+            let run = crate::sql_highlight::text_run(1, &style, theme.text, false);
+            let cell = window
+                .text_system()
+                .shape_line("M".into(), font_size, &[run], None)
+                .width;
+            (width / cell.max(px(1.))).floor().max(1.) as usize
+        } else {
+            0
+        };
         let mut code = false;
         for (logical, _) in editor.cached_starts.iter().enumerate() {
             let range = line_range(&content, &editor.cached_starts, logical);
             let source = &content[range.clone()];
+            if large {
+                source_rows(&mut built, source, range, columns);
+                continue;
+            }
             let fence = source.trim_start().starts_with("```");
             let mapping = rich
                 .then(|| std::sync::Arc::new(markdown::MarkdownLine::parse_context(source, code)));
@@ -213,7 +287,7 @@ pub(super) fn prepaint(
         .floor()
         .max(1.) as usize;
     if editor.reveal_caret
-        && let Some(index) = rows.iter().position(|r| r.contains(caret))
+        && let Some(index) = caret_row(&rows, caret)
         && (index < first || index >= first + visible.saturating_sub(2).max(1))
     {
         first = index.saturating_sub(visible.saturating_sub(3));
@@ -256,6 +330,20 @@ pub(super) fn prepaint(
         );
         let top = bounds.top() + px(PAD_Y) + y;
         let left = bounds.left() + px(PAD_X);
+        let start = row.source(0);
+        let end = row.source(row.display.len());
+        let hits = &editor.note_hits;
+        let first_hit = hits.partition_point(|r| r.end <= start);
+        for hit in hits[first_hit..].iter().take_while(|r| r.start < end) {
+            let x1 = shaped.x_for_index(row.offset(hit.start.max(start)));
+            let x2 = shaped.x_for_index(row.offset(hit.end.min(end)));
+            if x2 > x1 {
+                selection.push(fill(
+                    Bounds::new(point(left + x1, top), size(x2 - x1, row_height)),
+                    theme.warning_text.opacity(0.32),
+                ));
+            }
+        }
         let from = selected.start.max(row.range.start);
         let to = selected.end.min(row.range.end);
         if !selected.is_empty() && from <= to {
@@ -316,6 +404,38 @@ pub(super) fn prepaint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_row_lookup_matches_scan_at_wrap_and_line_boundaries() {
+        let mut rows = Vec::new();
+        let body = "ab中🙂cd\n\ne\u{301}a";
+        let mut at = 0;
+        for line in body.split('\n') {
+            source_rows(&mut rows, line, at..at + line.len(), 2);
+            at += line.len() + 1;
+        }
+        for caret in 0..=body.len() {
+            assert_eq!(
+                caret_row(&rows, caret),
+                rows.iter().position(|r| r.contains(caret))
+            );
+        }
+        let source = "x".repeat(2 << 20);
+        rows.clear();
+        source_rows(&mut rows, &source, 0..source.len(), 80);
+        let start = std::time::Instant::now();
+        for i in 0..250 {
+            std::hint::black_box(rows.iter().position(|r| r.contains(source.len() - i)));
+        }
+        let before = start.elapsed();
+        let start = std::time::Instant::now();
+        for i in 0..250 {
+            std::hint::black_box(caret_row(&rows, source.len() - i));
+        }
+        eprintln!(
+            "2 MiB, 250 end caret lookups scan={before:?} indexed={:?}",
+            start.elapsed()
+        );
+    }
     #[test]
     fn wrapped_selection_and_ime_map_to_the_original_utf8_source() {
         let source = "**中文😀文字**";

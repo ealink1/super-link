@@ -2,6 +2,7 @@
 
 mod support;
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use superlink_terminal::{
@@ -73,14 +74,17 @@ fn uploads_lists_downloads_and_manages_files() {
         Ok(_) => panic!("local files must never be overwritten"),
     }
 
-    sftp.set_permissions("/uploaded.bin", 0o640, &cancel)
-        .expect("chmod");
-    let mode = std::fs::metadata(&stored)
-        .expect("stored metadata")
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(mode, 0o640);
+    #[cfg(unix)]
+    {
+        sftp.set_permissions("/uploaded.bin", 0o640, &cancel)
+            .expect("chmod");
+        let mode = std::fs::metadata(&stored)
+            .expect("stored metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o640);
+    }
     assert!(
         sftp.set_permissions("/uploaded.bin", 0o1000, &cancel)
             .is_err()
@@ -193,4 +197,110 @@ fn resolved_directory_drives_navigation_and_distinguishes_errors_from_empty() {
     ));
     sftp.close().unwrap();
     outcome.client.disconnect().unwrap();
+}
+
+#[test]
+fn download_never_publishes_a_partial_or_overwrites_a_racing_file() {
+    let fixture = FixtureServer::start_with_sftp();
+    let outcome = connect(&fixture);
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        superlink_terminal::SftpClient::open_cancellable(&outcome.client, &cancelled),
+        Err(TerminalError::Cancelled)
+    ));
+    let sftp = outcome.client.open_sftp().unwrap();
+    std::fs::write(fixture.root().join("src"), vec![7; 131072]).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("out");
+    let options = TransferOptions::default();
+    let cancel = options.cancel.clone();
+    let target = path.clone();
+    let options = options.with_progress(move |_| {
+        assert!(!target.exists());
+        cancel.cancel();
+    });
+    assert!(matches!(
+        sftp.download("/src", &path, &options),
+        Err(TerminalError::Cancelled)
+    ));
+    assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    let target = path.clone();
+    let options = TransferOptions::default().with_progress(move |_| {
+        if !target.exists() {
+            std::fs::write(&target, b"existing").unwrap();
+        }
+    });
+    assert!(matches!(
+        sftp.download("/src", &path, &options),
+        Err(TerminalError::LocalExists)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing");
+    assert_eq!(directory.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn compare_new_connections_and_new_channels() {
+    use std::time::Instant;
+    let fixture = FixtureServer::start_with_sftp();
+    let outcome = connect(&fixture);
+    let cancel = CancelToken::new();
+    let cached = outcome.client.open_sftp().unwrap();
+    let mut times = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..7 {
+        for j in 0..4 {
+            let mode = if i % 2 == 0 { j } else { 3 - j };
+            let start = Instant::now();
+            match mode {
+                0 => {
+                    let fresh = connect(&fixture);
+                    times[mode].push(start.elapsed().as_micros());
+                    drop(fresh);
+                }
+                1 => {
+                    let session = outcome.client.spawn_shell(80, 24, &cancel).unwrap();
+                    times[mode].push(start.elapsed().as_micros());
+                    drop(session);
+                }
+                2 => {
+                    let fresh = outcome.client.open_sftp().unwrap();
+                    fresh.list_resolved(".", &cancel).unwrap();
+                    times[mode].push(start.elapsed().as_micros());
+                    fresh.close().unwrap();
+                }
+                _ => {
+                    cached.list_resolved(".", &cancel).unwrap();
+                    times[mode].push(start.elapsed().as_micros());
+                }
+            }
+        }
+    }
+    assert_eq!(fixture.shared.lock().unwrap().auth_attempts, 8);
+    eprintln!(
+        "7 samples median us [fresh SSH, extra PTY, fresh SFTP list, reused SFTP list] {:?}",
+        times.map(|mut v| {
+            v.sort();
+            v[3]
+        })
+    );
+}
+
+#[test]
+fn upload_rename_race_removes_only_our_staging_file() {
+    let fixture = FixtureServer::start_with_sftp();
+    let connection = connect(&fixture);
+    let sftp = connection.client.open_sftp().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let source = data.path().join("src");
+    std::fs::write(&source, vec![7; 128 << 10]).unwrap();
+    let path = fixture.root().join("out");
+    let other = path.clone();
+    let options = TransferOptions::default().with_progress(move |_| {
+        if !other.exists() {
+            std::fs::write(&other, b"existing").unwrap();
+        }
+    });
+    assert!(sftp.upload(&source, "/out", &options).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing");
+    assert_eq!(fixture.root().read_dir().unwrap().count(), 1);
 }

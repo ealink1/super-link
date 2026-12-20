@@ -2,8 +2,8 @@ use super::*;
 
 /// 扁平工具条的尺寸：与参考图中的紧凑下拉一致。
 const BAR_HEIGHT: f32 = 40.0;
-const CHIP_HEIGHT: f32 = 26.0;
-const ICON_BUTTON: f32 = 26.0;
+const CHIP_HEIGHT: f32 = 28.0;
+const ICON_BUTTON: f32 = 28.0;
 
 impl QueryPage {
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -25,9 +25,34 @@ impl QueryPage {
             .items_center()
             .gap(px(6.0))
             .px_3()
-            .h(px(BAR_HEIGHT))
+            .min_h(px(BAR_HEIGHT))
+            .py_1()
+            .flex_wrap()
+            .border_b_1()
+            .border_color(theme.border)
             .flex_shrink_0()
             .bg(theme.toolbar)
+            .when_some(self.profile.as_ref(), |bar, p| {
+                let prod = p.environment == "prod";
+                let env = match p.environment.as_str() {
+                    "prod" => "生产",
+                    "test" => "测试",
+                    "dev" => "开发",
+                    _ => "未标记",
+                };
+                let access = if p.read_only || p.config.read_only {
+                    " · 只读"
+                } else {
+                    ""
+                };
+                bar.child(
+                    div()
+                        .flex_shrink_0()
+                        .px_1()
+                        .text_color(if prod { theme.danger } else { theme.muted })
+                        .child(format!("{env}{access}")),
+                )
+            })
             // 连接下拉
             .child(self.chip_bounds_wrapper(
                 self.profile_bounds.clone(),
@@ -46,7 +71,8 @@ impl QueryPage {
                         .items_center()
                         .justify_between()
                         .gap_1()
-                        .w(px(limit_picker::LIMIT_PILL_WIDTH - 16.0))
+                        .min_w(px(limit_picker::LIMIT_PILL_WIDTH))
+                        .tooltip(theme.hint("查询结果行数上限"))
                         .px_2()
                         .h(px(CHIP_HEIGHT))
                         .rounded_md()
@@ -62,7 +88,7 @@ impl QueryPage {
                         }))
                         .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
                         .text_color(theme.text)
-                        .child(SharedString::from(format!("{limit}")))
+                        .child(SharedString::from(format!("最多 {limit} 行")))
                         .child(icons::icon(
                             "superlink/chevron-up-down.svg",
                             11.0,
@@ -70,63 +96,67 @@ impl QueryPage {
                         )),
                 ),
             )
-            .child(div().w(px(2.0)))
-            // 运行：图标 + 文字，右侧小箭头展开执行方式。
-            .child(self.run_split(cx))
-            // 停止：仅在执行中可用。
-            .child(self.icon_action(
-                "stop-query",
-                "superlink/stop.svg",
-                self.running,
-                if self.running {
-                    theme.danger
-                } else {
-                    theme.muted.opacity(0.45)
-                },
-                cx,
-                |this, _, cx| this.stop_query(cx),
-            ))
-            .child(self.icon_action(
-                "save-query",
-                "shell/save.svg",
-                false,
-                theme.muted,
-                cx,
-                |this, _, cx| {
-                    this.save_active(cx);
-                    this.status = "已保存到草稿".into();
-                    cx.notify();
-                },
-            ))
-            .child(self.icon_action(
-                "export-csv",
-                "superlink/export.svg",
-                false,
-                theme.muted,
-                cx,
-                |this, _, cx| this.export_result_csv(cx),
-            ))
-            .child(self.icon_action(
-                "history",
-                "superlink/history.svg",
-                self.history_open,
-                if self.history_open {
-                    theme.accent
-                } else {
-                    theme.muted
-                },
-                cx,
-                |this, _, cx| this.toggle_history(cx),
-            ))
-            .child(div().flex_1())
             .child(
                 div()
-                    .max_w(px(320.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                    .text_color(theme.muted)
-                    .child(self.status.clone()),
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    // 运行：图标 + 文字，右侧小箭头展开执行方式。
+                    .child(self.run_split(cx))
+                    // 停止：仅在执行中可用。
+                    .child(self.icon_action(
+                        "stop-query",
+                        "superlink/stop.svg",
+                        self.running,
+                        if self.running {
+                            theme.danger
+                        } else {
+                            theme.muted.opacity(0.45)
+                        },
+                        cx,
+                        |this, _, cx| this.stop_query(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .child(self.icon_action(
+                        "save-query",
+                        "shell/save.svg",
+                        false,
+                        theme.muted,
+                        cx,
+                        |this, _, cx| {
+                            this.save_active(cx);
+                            this.status = "已保存到草稿".into();
+                            cx.notify();
+                        },
+                    ))
+                    .child(self.icon_action(
+                        "export-csv",
+                        "superlink/export.svg",
+                        false,
+                        theme.muted,
+                        cx,
+                        |this, _, cx| this.export_result_csv(cx),
+                    ))
+                    .child(self.icon_action(
+                        "history",
+                        "superlink/history.svg",
+                        self.history_open,
+                        if self.history_open {
+                            theme.accent
+                        } else {
+                            theme.muted
+                        },
+                        cx,
+                        |this, _, cx| this.toggle_history(cx),
+                    ))
+                    .child(self.tool_toggle(cx)),
             )
     }
 
@@ -151,6 +181,7 @@ impl QueryPage {
         let theme = self.theme;
         div()
             .id("profile-pill")
+            .tooltip(theme.hint(label.to_owned()))
             .flex()
             .items_center()
             .gap_1()
@@ -223,6 +254,11 @@ impl QueryPage {
                     .child(
                         div()
                             .id("query-scope-field")
+                            .tooltip(theme.hint(if self.scope.is_empty() {
+                                "选择数据库".into()
+                            } else {
+                                self.scope.clone()
+                            }))
                             .flex_1()
                             .min_w(px(0.0))
                             .h_full()
@@ -255,21 +291,14 @@ impl QueryPage {
     /// 运行按钮与执行方式菜单。
     fn run_split(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let glyph = if self.running {
-            theme.muted
-        } else {
-            theme.accent
-        };
+        let enabled = !self.running && self.profile.is_some();
+        let glyph = if enabled { theme.surface } else { theme.muted };
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .rounded_md()
-            .bg(if self.run_menu_open {
-                theme.accent_soft
-            } else {
-                theme.muted.opacity(0.10)
-            })
+            .bg(if enabled { theme.accent } else { theme.button })
             .on_children_prepainted({
                 let slot = self.run_bounds.clone();
                 move |bounds, _, _| {
@@ -287,15 +316,31 @@ impl QueryPage {
                     .pl_2()
                     .pr_1()
                     .h(px(CHIP_HEIGHT))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(theme.muted.opacity(0.16)))
-                    .on_click(cx.listener(|this, _event, _window, cx| this.run(cx)))
+                    .tooltip(theme.hint(if self.running {
+                        "正在执行"
+                    } else if !enabled {
+                        "请先选择连接"
+                    } else if cfg!(target_os = "macos") {
+                        "运行当前语句或选区  ⌘ Enter"
+                    } else {
+                        "运行当前语句或选区  Ctrl Enter"
+                    }))
+                    .when(enabled, |button| {
+                        button
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(theme.surface.opacity(0.15)))
+                            .on_click(cx.listener(|this, _, _, cx| this.run(cx)))
+                    })
                     .child(icons::icon("superlink/play.svg", 13.0, glyph))
                     .child(
                         div()
                             .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                            .text_color(theme.text)
-                            .child("运行"),
+                            .text_color(glyph)
+                            .child(if !self.editor.read(cx).selection().is_empty() {
+                                "运行选中"
+                            } else {
+                                "运行"
+                            }),
                     ),
             )
             .child(
@@ -304,14 +349,15 @@ impl QueryPage {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(18.0))
+                    .w(px(24.0))
+                    .tooltip(theme.hint("执行方式与 SQL 预览"))
                     .h(px(CHIP_HEIGHT))
                     .cursor_pointer()
                     .hover(move |style| style.bg(theme.muted.opacity(0.16)))
                     .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                         this.toggle_run_menu(event, cx);
                     }))
-                    .child(icons::icon("shell/chevron-down.svg", 11.0, theme.muted)),
+                    .child(icons::icon("shell/chevron-down.svg", 11.0, glyph)),
             )
             .into_any_element()
     }
@@ -326,8 +372,20 @@ impl QueryPage {
         handler: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let theme = self.theme;
+        let (enabled, hint) = match id {
+            "stop-query" => (self.running, "停止当前查询"),
+            "save-query" => (self.profile.is_some(), "保存到草稿"),
+            "export-csv" => (
+                !self.running
+                    && self.result.as_ref().is_some_and(|r| !r.columns.is_empty())
+                    && self.export_operation.is_none(),
+                "导出查询结果",
+            ),
+            _ => (true, "执行历史"),
+        };
         div()
             .id(id)
+            .tooltip(theme.hint(hint))
             .flex()
             .items_center()
             .justify_center()
@@ -335,10 +393,22 @@ impl QueryPage {
             .flex_shrink_0()
             .rounded_md()
             .when(active, |style| style.bg(theme.accent_soft))
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.muted.opacity(0.16)))
-            .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
-            .child(icons::icon(icon, 15.0, tint))
+            .when(enabled, |s| {
+                s.cursor_pointer()
+                    .hover(move |style| style.bg(theme.muted.opacity(0.16)))
+                    .on_click(
+                        cx.listener(move |this, _event, window, cx| handler(this, window, cx)),
+                    )
+            })
+            .child(icons::icon(
+                icon,
+                16.0,
+                if enabled {
+                    tint
+                } else {
+                    theme.muted.opacity(0.42)
+                },
+            ))
             .into_any_element()
     }
 }
@@ -388,16 +458,26 @@ impl QueryPage {
                         this.run_menu_open = false;
                         cx.notify();
                     }))
-                    .child(self.run_menu_item("运行全部语句", cx))
-                    .child(self.run_menu_item("运行选中文本", cx))
-                    .child(self.run_menu_item("仅生成 SQL 预览", cx)),
+                    .child(self.run_menu_item("运行当前语句 / 选区", RunMode::Current, cx))
+                    .child(self.run_menu_item("运行全部语句", RunMode::All, cx))
+                    .child(self.run_menu_item("运行选中文本", RunMode::Selection, cx))
+                    .child(self.run_menu_item("仅生成 SQL 预览", RunMode::Preview, cx))
+                    .child(self.run_menu_item("查看执行计划", RunMode::Plan, cx))
+                    .child(self.run_menu_item("事务 · 执行后回滚", RunMode::Rehearse, cx))
+                    .child(self.run_menu_item("事务 · 整批提交", RunMode::Commit, cx))
+                    .children(self.manual_menu(cx)),
             ),
         )
         .with_priority(2)
         .into_any_element()
     }
 
-    fn run_menu_item(&self, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    fn run_menu_item(
+        &self,
+        label: &'static str,
+        mode: RunMode,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.theme;
         div()
             .id(SharedString::from(format!("run-menu-{label}")))
@@ -408,13 +488,21 @@ impl QueryPage {
             .items_center()
             .rounded_sm()
             .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-            .text_color(theme.text)
-            .cursor_pointer()
-            .hover(move |row| row.bg(theme.hover))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.run_menu_open = false;
-                this.run(cx);
-            }))
+            .text_color(theme.muted)
+            .when(
+                !self.running
+                    && (self.profile.is_some() || mode == RunMode::Preview)
+                    && (mode != RunMode::Selection || !self.editor.read(cx).selection().is_empty()),
+                |row| {
+                    row.text_color(theme.text)
+                        .cursor_pointer()
+                        .hover(move |row| row.bg(theme.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_menu_open = false;
+                            this.choose_run(mode, cx);
+                        }))
+                },
+            )
             .child(label)
             .into_any_element()
     }
@@ -454,7 +542,7 @@ impl QueryPage {
                     .py(px(3.0))
                     .rounded_md()
                     .text_size(crate::ui_typography::size(12.))
-                    .text_color(if active { gpui::white() } else { theme.muted })
+                    .text_color(if active { theme.surface } else { theme.muted })
                     .when(active, |style| style.bg(theme.accent))
                     .cursor_pointer()
                     .hover(move |style| {
@@ -528,6 +616,7 @@ impl QueryPage {
         }
 
         let content: AnyElement = match self.result_tab {
+            ResultTab::Insights => self.insights(cx),
             ResultTab::Log => {
                 let mut log = div().flex().flex_col().gap_2().p_3();
                 match (&self.last_sql, &self.error) {

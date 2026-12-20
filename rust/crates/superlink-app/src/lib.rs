@@ -3,18 +3,24 @@
 //! Services own the invariants that used to live in the Go application layer:
 //! credential separation, revision checks and bounded input.
 
+mod autosave;
+pub mod batch;
 pub mod catalog;
 pub mod data_changes;
 pub mod database_export;
+mod deadline;
 pub mod documents;
 pub mod drafts;
 pub mod driver_install;
 pub mod execution;
 pub mod execution_policy;
+pub mod full_sync;
 pub mod groups;
 pub mod history;
 pub mod imports;
-pub mod notebook;
+pub mod inspection;
+pub mod manual;
+pub use superlink_notes::notebook;
 pub mod profiles;
 pub mod queries;
 pub mod query;
@@ -44,3 +50,5 @@ pub use structure::{StructureError, StructureService};
 pub use superlink_drivers::QueryCancel;
 pub use superlink_drivers::install_crypto_provider;
 pub use transfer::{data_root, diagnostics, drivers_dir};
+
+mod readers;

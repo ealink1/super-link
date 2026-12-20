@@ -35,6 +35,9 @@ impl NotePage {
                 }
             }
         }
+        if permanent {
+            self.prune_editors();
+        }
         self.checked.retain(|id| !selected.contains(id));
         if self
             .selected
@@ -118,11 +121,12 @@ impl NotePage {
                 "永久删除",
             )
         } else if let Some(ids) = &self.batch_delete {
+            let chosen: std::collections::HashSet<_> = ids.iter().collect();
             let notes: Vec<&Note> = self
                 .notebook
                 .notes
                 .iter()
-                .filter(|note| ids.iter().any(|id| id == &note.id))
+                .filter(|note| chosen.contains(&note.id))
                 .collect();
             if notes.is_empty() {
                 return None;

@@ -289,7 +289,12 @@ impl ConnectionForm {
             .bg(bg)
             .border_1()
             .border_color(border)
-            .hover(move |style| style.bg(theme.accent_soft))
+            .hover(move |style| {
+                style.bg(match kind {
+                    ButtonKind::Primary => theme.accent.opacity(0.92),
+                    ButtonKind::Ghost => theme.accent_soft,
+                })
+            })
             .child(
                 div()
                     .text_size(crate::ui_typography::size(TEXT_SIZE))
@@ -341,7 +346,13 @@ impl ConnectionForm {
 
     pub(super) fn apply_choice(&mut self, choice: Choice, value: &str, cx: &mut Context<Self>) {
         match choice {
-            Choice::Environment => self.environment = value.to_string(),
+            Choice::Environment => {
+                if value == "prod" && self.environment != "prod" {
+                    self.read_only = true;
+                    self.notice = Some("已为生产环境开启只读保护，可在连接保护中调整".into());
+                }
+                self.environment = value.to_string();
+            }
             Choice::Topology => self.topology = value.to_string(),
             Choice::Ssl => self.ssl_mode = value.to_string(),
         }

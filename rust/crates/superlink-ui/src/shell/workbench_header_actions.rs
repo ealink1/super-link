@@ -24,6 +24,7 @@ impl SuperLinkApp {
             .child(
                 div()
                     .id(("wb-column-filter", index))
+                    .tooltip(theme.hint(format!("筛选 · {name}")))
                     .w(px(16.))
                     .h(px(18.))
                     .flex()
@@ -51,6 +52,7 @@ impl SuperLinkApp {
             .child(
                 div()
                     .id(("wb-column-sort", index))
+                    .tooltip(theme.hint(format!("排序 · {name}")))
                     .w(px(14.))
                     .h(px(18.))
                     .rounded_sm()

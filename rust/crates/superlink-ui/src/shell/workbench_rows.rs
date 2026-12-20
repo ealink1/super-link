@@ -27,7 +27,7 @@ impl SuperLinkApp {
                         .id(("wb-row", row))
                         .flex()
                         .w_full()
-                        .h(px(super::workbench_find::ROW_HEIGHT))
+                        .h(px(super::workbench_find::row_height()))
                         .flex_shrink_0()
                         .bg(if b.selected.contains(&row) {
                             theme.accent_soft
@@ -151,6 +151,6 @@ pub(super) fn selection_box(checked: bool, theme: Theme) -> AnyElement {
         .border_1()
         .border_color(if checked { theme.accent } else { theme.muted })
         .bg(if checked { theme.accent } else { theme.surface })
-        .children(checked.then(|| icons::icon("shell/check.svg", 10., gpui::rgb(0xffffff).into())))
+        .children(checked.then(|| icons::icon("shell/check.svg", 10., theme.surface)))
         .into_any_element()
 }

@@ -272,7 +272,7 @@ impl SuperLinkApp {
                 div()
                     .flex()
                     .flex_col()
-                    .max_h(px(100.))
+                    .max_h(px(if b.row_details { 200. } else { 100. }))
                     .border_t_1()
                     .border_color(theme.border)
                     .p_2()
@@ -280,7 +280,37 @@ impl SuperLinkApp {
                         div()
                             .flex()
                             .gap_3()
-                            .child(format!("行 {} · {}", row + 1, result.columns[column].name))
+                            .child(div().max_w(px(230.)).truncate().child(format!(
+                                "行 {} · {}",
+                                row + 1,
+                                result.columns[column].name
+                            )))
+                            .child(self.edit_button(
+                                "wb-details",
+                                if b.row_details {
+                                    "单元格"
+                                } else {
+                                    "行详情"
+                                },
+                                |this, cx| {
+                                    if let Some(b) = this.workbench.as_mut() {
+                                        b.row_details = !b.row_details;
+                                    }
+                                    cx.notify()
+                                },
+                                cx,
+                            ))
+                            .child(self.edit_button(
+                                "wb-close-cell",
+                                "关闭",
+                                |this, cx| {
+                                    if let Some(b) = this.workbench.as_mut() {
+                                        b.inspected = None;
+                                    }
+                                    cx.notify()
+                                },
+                                cx,
+                            ))
                             .child(self.edit_button(
                                 "wb-copy-cell",
                                 "复制完整值",
@@ -301,12 +331,27 @@ impl SuperLinkApp {
                                 cx,
                             )),
                     )
-                    .child(
+                    .child(if b.row_details {
+                        crate::row_details::fields(
+                            result.columns.len(),
+                            row,
+                            theme,
+                            |app| app.workbench.as_ref()?.result.as_ref(),
+                            |app, r, c| {
+                                if let Some(b) = app.workbench.as_mut() {
+                                    b.inspected = Some((r, c));
+                                    b.row_details = false
+                                }
+                            },
+                            cx,
+                        )
+                    } else {
                         div()
                             .id("wb-inspected-value")
                             .overflow_y_scroll()
-                            .child(crate::query_page::cell_text(value)),
-                    ),
+                            .child(crate::query_page::cell_preview(value, 16_384))
+                            .into_any_element()
+                    }),
             );
         }
         panel.into_any_element()

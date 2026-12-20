@@ -53,17 +53,36 @@ const MAX_TOKENS: usize = 10_000;
 
 /// Splits source into display tokens while preserving every character.
 pub fn tokenize(text: &str) -> Vec<Token> {
+    let mut tokens = Vec::with_capacity(text.len().min(256));
+    tokens.extend(spans(text, true).map(|(kind, text)| Token {
+        kind,
+        text: text.into(),
+    }));
+    tokens
+}
+
+/// Yield the same non-literal text the execution guard sees, without allocating
+/// display tokens or looking up highlight colors for each identifier.
+pub fn code_spans(text: &str) -> impl Iterator<Item = &str> {
+    spans(text, false).filter_map(|(kind, value)| {
+        (!matches!(kind, TokenKind::String | TokenKind::Comment)).then_some(value)
+    })
+}
+
+fn spans(text: &str, highlight: bool) -> impl Iterator<Item = (TokenKind, &str)> {
     let characters: Vec<char> = text.chars().collect();
-    let mut tokens: Vec<Token> = Vec::with_capacity(characters.len().min(256));
-    let mut index = 0;
-    while index < characters.len() {
-        if tokens.len() >= MAX_TOKENS {
-            tokens.push(Token {
-                text: characters[index..].iter().collect(),
-                kind: TokenKind::Plain,
-            });
-            break;
+    let ascii = characters.len() == text.len();
+    let (mut index, mut byte, mut count) = (0, 0, 0);
+    std::iter::from_fn(move || {
+        if index == characters.len() {
+            return None;
         }
+        if count >= MAX_TOKENS {
+            index = characters.len();
+            return Some((TokenKind::Plain, &text[byte..]));
+        }
+        count += 1;
+        let mut word = false;
         let start = index;
         let mut kind = TokenKind::Plain;
         let current = characters[index];
@@ -108,11 +127,11 @@ pub fn tokenize(text: &str) -> Vec<Token> {
                     && characters[end] == '$'
                     && (end == index || !characters[index].is_ascii_digit())
                 {
-                    let delimiter = characters[start..=end].to_vec();
+                    let delimiter = &characters[start..=end];
                     index = end + 1;
                     kind = TokenKind::String;
                     while index < characters.len() {
-                        if characters[index..].starts_with(&delimiter) {
+                        if characters[index..].starts_with(delimiter) {
                             index += delimiter.len();
                             break;
                         }
@@ -146,10 +165,7 @@ pub fn tokenize(text: &str) -> Vec<Token> {
                 {
                     index += 1;
                 }
-                let word: String = characters[start..index].iter().collect();
-                if is_keyword(&word) {
-                    kind = TokenKind::Keyword;
-                }
+                word = true;
             }
             _ if current.is_numeric() => {
                 kind = TokenKind::Number;
@@ -166,12 +182,21 @@ pub fn tokenize(text: &str) -> Vec<Token> {
             }
             _ => {}
         }
-        tokens.push(Token {
-            text: characters[start..index].iter().collect(),
-            kind,
-        });
-    }
-    tokens
+        let end = if ascii {
+            index
+        } else {
+            byte + characters[start..index]
+                .iter()
+                .map(|c| c.len_utf8())
+                .sum::<usize>()
+        };
+        let value = &text[byte..end];
+        byte = end;
+        if highlight && word && is_keyword(value) {
+            kind = TokenKind::Keyword;
+        }
+        Some((kind, value))
+    })
 }
 
 #[cfg(test)]
@@ -183,6 +208,24 @@ mod tests {
             .into_iter()
             .map(|token| token.text)
             .collect::<String>()
+    }
+
+    #[test]
+    fn borrowed_code_preserves_unicode_spans_and_display_token_limits() {
+        for source in [
+            "SELECT 列名, '😀 INSERT', \"表\" FROM 数据 /* DELETE */".to_owned(),
+            "SELECT $q$a;b DELETE$q$, :id -- DROP".to_owned(),
+            format!("SELECT {} UPDATE x", "汉字,".repeat(6000)),
+        ] {
+            let display = tokenize(&source);
+            let expected: Vec<_> = display
+                .iter()
+                .filter(|t| !matches!(t.kind, TokenKind::Comment | TokenKind::String))
+                .map(|t| t.text.as_str())
+                .collect();
+            assert_eq!(code_spans(&source).collect::<Vec<_>>(), expected);
+            assert_eq!(rebuild(&source), source);
+        }
     }
 
     #[test]

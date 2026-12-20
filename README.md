@@ -28,7 +28,7 @@ SuperLink 是一个使用 **Rust + GPUI** 构建的原生桌面工具，将数�
 | **表数据与结构** | 筛选、排序、分页浏览表数据；暂存增删改、预览 SQL 后提交；查看 DDL，按驱动能力编辑字段、索引等结构。 |
 | **导入与导出** | 预览并导入 CSV、TSV、JSON、XLSX；导出 Excel、CSV、JSON、Markdown、HTML、SQL，或导出数据库 SQL 脚本，查看进度并取消任务。 |
 | **Shell · 终端与服务器** | 使用本地终端与 SSH 多会话，管理主机与凭据，通过 SFTP 浏览和传输文件，查看远端资源与进程监控。 |
-| **Note · Markdown 笔记** | 编辑、预览或分屏阅读 Markdown，使用分组与标签整理内容，自动保存，导入导出 Markdown，并通过回收站管理删除的笔记。 |
+| **[Note · Markdown 笔记](docs/note-workspace.md)** | 分屏写作、查找替换、标题大纲、任务清单、多级分组和标签。支持 1 万篇笔记、重启续写、历史版本、草稿恢复、跨设备加密备份和 Markdown 导入导出。 |
 | **外观与连接保护** | 切换浅色/深色主题，调整字体；加密保存凭据，校验 SSH 主机指纹，对支持的操作使用只读或写入保护。 |
 
 各数据源的可用操作取决于协议、方言和驱动能力，不能将所有入口视为具备相同的 SQL、事务或结构编辑能力。
@@ -77,6 +77,12 @@ OceanBase 的 Oracle 模式也有独立协议适配。完整实现路径、认�
 # 运行工作区测试
 cargo test --manifest-path rust/Cargo.toml --workspace
 
+# 快速回归，包含发布脚本和工作流检查
+make -k -j 3 quickcheck
+
+# macOS 深度验收，覆盖驱动、千万行数据、工作区恢复及临时安装升级
+make -k -j 3 local-acceptance
+
 # 构建全部数据源驱动
 python3 tools/build.py --all-drivers --skip-app
 
@@ -87,7 +93,9 @@ python3 tools/dev_run.py
 python3 tools/build.py --package
 ```
 
-开发版默认使用独立的 `bin/dev/data` 工作区，可以与已安装版本同时运行。开发启动仅维护仓库内的开发产物和进程，不替换 `/Applications/SuperLink.app`。
+回归命令需要 Python 3.11 以上、Rustfmt、Clippy 和 actionlint。macOS 还需要 psutil、普通用户图形会话，深度验收需保留历史 Git 标签。深度验收使用临时目录，不调用外部数据库，不启动或等待八小时长稳。
+
+`make run` 和开发启动脚本默认使用独立的 `bin/dev/data` 工作区，可以与已安装版本同时运行。开发启动仅维护仓库内的开发产物和进程，不替换 `/Applications/SuperLink.app`。
 
 确需使用安装版的数据目录时，可显式运行 `python3 tools/dev_run.py --shared-data`；同一数据目录一次只能由一个应用进程打开。
 

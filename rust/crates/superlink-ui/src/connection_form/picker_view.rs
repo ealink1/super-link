@@ -6,7 +6,7 @@ use gpui::{MouseButton, relative};
 
 impl ConnectionForm {
     /// 选择器弹层：点击卡片直接选定类型。
-    pub(super) fn picker_overlay(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn picker_overlay(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let picker = self.picker.read(cx);
         let categories = picker::CATEGORIES.map(|category| (category, picker.count(category)));
@@ -72,8 +72,9 @@ impl ConnectionForm {
                 div()
                     .id(SharedString::from(format!("picker-card-{key}")))
                     .w(px(206.0))
+                    .flex_grow()
                     .h(px(56.0))
-                    .flex_shrink_0()
+                    .max_w(px(300.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_kind(key, window, cx);
@@ -108,10 +109,25 @@ impl ConnectionForm {
 
         let search = self.picker.read(cx).search_editor();
         let selected_label = picker::category_label(active).to_string();
-        let total = picker.count(active);
+        let total = matches.len();
+        let first = matches.first().map(|entry| entry.key);
 
         div()
             .id("source-picker-overlay")
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.close(cx),
+                        "enter" => {
+                            if let Some(kind) = first {
+                                this.choose_kind(kind, window, cx);
+                            }
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .absolute()
             .inset_0()
             .flex()
@@ -172,7 +188,9 @@ impl ConnectionForm {
                                             .child(
                                                 div()
                                                     .text_size(crate::ui_typography::size(11.0))
-                                                    .font_weight(crate::ui_typography::weight(FontWeight::BOLD))
+                                                    .font_weight(crate::ui_typography::weight(
+                                                        FontWeight::BOLD,
+                                                    ))
                                                     .text_color(theme.surface)
                                                     .child("SL"),
                                             ),
@@ -180,7 +198,9 @@ impl ConnectionForm {
                                     .child(
                                         div()
                                             .text_size(crate::ui_typography::size(15.0))
-                                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                                            .font_weight(crate::ui_typography::weight(
+                                                FontWeight::SEMIBOLD,
+                                            ))
                                             .child("SuperLink"),
                                     ),
                             )
@@ -227,7 +247,11 @@ impl ConnectionForm {
                                             .border_1()
                                             .border_color(theme.border)
                                             .bg(theme.canvas)
-                                            .child(icons::icon("shell/search.svg", 13.0, theme.muted))
+                                            .child(icons::icon(
+                                                "shell/search.svg",
+                                                13.0,
+                                                theme.muted,
+                                            ))
                                             .child(search),
                                     )
                                     .child(nav),
@@ -247,7 +271,9 @@ impl ConnectionForm {
                                             .child(
                                                 div()
                                                     .text_size(crate::ui_typography::size(15.0))
-                                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
+                                                    .font_weight(crate::ui_typography::weight(
+                                                        FontWeight::SEMIBOLD,
+                                                    ))
                                                     .child(selected_label),
                                             )
                                             .child(
@@ -261,11 +287,11 @@ impl ConnectionForm {
                                                 div()
                                                     .text_size(crate::ui_typography::size(11.0))
                                                     .text_color(theme.muted)
-                                                    .child(format!(
-                                                        "单击进入配置表单 · 窗口 {:.0}×{:.0}",
-                                                        f32::from(window.viewport_size().width),
-                                                        f32::from(window.viewport_size().height)
-                                                    )),
+                                                    .child(if empty {
+                                                        "Esc 关闭"
+                                                    } else {
+                                                        "Enter 选择首项    Esc 关闭"
+                                                    }),
                                             ),
                                     )
                                     .child(grid),
@@ -282,7 +308,7 @@ impl ConnectionForm {
                             .border_color(theme.border)
                             .text_size(crate::ui_typography::size(11.0))
                             .text_color(theme.muted)
-                            .child("JVM 连接器不在本版本范围内；选中类型后可在「网络与安全」配置 SSH、代理与 TLS。"),
+                            .child("选择数据源后，可在「网络与安全」中配置 SSH、代理和 TLS。"),
                     ),
             )
             .into_any_element()

@@ -188,6 +188,9 @@ pub struct RowChange {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TableChanges {
+    /// Compare the original values of updated columns as well as the primary key.
+    #[serde(default)]
+    pub check_original: bool,
     #[serde(default)]
     pub import: bool,
     #[serde(default)]

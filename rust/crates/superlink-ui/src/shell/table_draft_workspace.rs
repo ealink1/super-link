@@ -99,15 +99,43 @@ impl SuperLinkApp {
             .map(|draft| draft.editor.read(cx).table_title(cx))
     }
 
-    fn close_table_draft(&mut self, cx: &mut Context<Self>) {
+    fn close_table_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(draft) = self.table_draft.as_mut() else {
             return;
         };
         if draft.editor.read(cx).is_busy() {
             self.notice = Some("请等待表结构操作完成后再关闭。".into());
-        } else if draft.editor.read(cx).is_dirty() && !draft.close_armed {
+        } else if draft.editor.read(cx).is_dirty() {
+            if draft.close_armed {
+                return;
+            }
             draft.close_armed = true;
-            self.notice = Some("表设计有未保存修改；再次点击关闭将放弃草稿。".into());
+            let editor = draft.editor.clone();
+            let title = editor.read(cx).table_title(cx);
+            let answer = window.prompt(
+                gpui::PromptLevel::Warning,
+                &format!("放弃「{title}」未保存的表设计？"),
+                Some("继续编辑可返回设计页检查 SQL 并保存。"),
+                &["继续编辑", "放弃修改"],
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let discard = answer.await == Ok(1);
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(draft) = this
+                        .table_draft
+                        .as_mut()
+                        .filter(|d| d.editor == editor && d.close_armed)
+                    {
+                        draft.close_armed = false;
+                        if discard && !editor.read(cx).is_busy() {
+                            this.table_draft = None;
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         } else {
             self.table_draft = None;
             self.notice = None;
@@ -158,9 +186,9 @@ impl SuperLinkApp {
                         .id("close-table-draft-tab")
                         .cursor_pointer()
                         .child(icons::icon("shell/x.svg", 10., theme.muted))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
-                            this.close_table_draft(cx);
+                            this.close_table_draft(window, cx);
                         })),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {

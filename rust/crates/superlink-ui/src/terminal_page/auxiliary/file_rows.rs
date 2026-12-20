@@ -176,7 +176,7 @@ impl TerminalPage {
         } else if self.auxiliary.loaded_path.is_empty() {
             "等待连接与目录读取".into()
         } else {
-            let dirs = self.auxiliary.files.iter().filter(|f| f.directory).count();
+            let dirs = self.auxiliary.files.partition_point(|f| f.directory);
             format!(
                 "{dirs} 个文件夹 · {} 个文件",
                 self.auxiliary.files.len() - dirs

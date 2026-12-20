@@ -7,6 +7,15 @@ impl SuperLinkApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let form = self.query_page.read(cx).form_open(cx);
+        if self.profiles.is_empty() && !form && !self.welcome_dismissed {
+            return self.welcome(cx);
+        }
+        let width = super::workspace_chrome::sidebar_width(
+            self.sidebar_width,
+            f32::from(window.viewport_size().width),
+        );
+        let show_tree = (!self.sidebar_hidden || self.profiles.is_empty()) && !form;
         div()
             .relative()
             .flex()
@@ -14,7 +23,9 @@ impl SuperLinkApp {
             .w_full()
             .min_w(px(0.))
             .min_h(px(0.))
-            .child(self.sidebar(cx))
+            .when(show_tree, |root| {
+                root.child(self.sidebar(width, window, cx))
+            })
             .child(
                 div()
                     .flex()
@@ -22,7 +33,7 @@ impl SuperLinkApp {
                     .flex_1()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .child(self.sql_table_tabs(cx))
+                    .when(!form, |panel| panel.child(self.sql_table_tabs(cx)))
                     .child(if self.table_draft_active() {
                         self.table_draft_panel()
                     } else if self.object_preview.is_some() {
@@ -34,55 +45,47 @@ impl SuperLinkApp {
                     }),
             )
             .children(
-                (self.table_draft_active()
-                    && window.viewport_size().width > px(self.sidebar_width + 710.))
-                .then(|| self.table_draft_details()),
+                (self.table_draft_active() && window.viewport_size().width > px(width + 710.))
+                    .then(|| self.table_draft_details()),
             )
             // The sidebar already paints a 1px border. Keep a wider invisible
             // grip above both panes without adding a second visible strip.
-            .child(
-                div()
-                    .id("sidebar-divider")
-                    .absolute()
-                    .left(px(self.sidebar_width - 4.))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(8.))
-                    .cursor(gpui::CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.sidebar_drag = Some((event.position.x, this.sidebar_width));
-                            cx.notify();
-                        }),
-                    ),
-            )
+            .when(show_tree, |root| {
+                root.child(
+                    div()
+                        .id("sidebar-divider")
+                        .absolute()
+                        .left(px(width - 4.))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(8.))
+                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.sidebar_drag = Some((event.position.x, width));
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
     fn sql_table_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        // 标签栏没有内容时收起，布局与 Shell 一致：空工作区不占一条空条。
-        let query_tabs = self.query_page.read(cx).workspace_tabs();
-        if query_tabs.is_empty()
-            && self.table_tab_order.is_empty()
-            && self.object_preview.is_none()
-            && self.table_draft_title(cx).is_none()
-        {
-            return div().h(px(0.)).overflow_hidden().into_any_element();
-        }
         let mut strip = div()
             .id("sql-table-tabs")
             .flex()
             .items_center()
-            .h(px(34.))
+            .h(px(36.))
             .flex_shrink_0()
             .overflow_x_scroll()
             .gap_1()
             .pl_1()
             .pr_2()
-            .bg(theme.canvas)
+            .bg(theme.toolbar)
             .border_b_1()
             .border_color(theme.border);
         strip = strip
@@ -110,6 +113,9 @@ impl SuperLinkApp {
                 div()
                     .id(SharedString::from(format!("table-tab-{id}")))
                     .group("sql-tab")
+                    .tooltip(
+                        theme.hint(format!("{profile} / {} / {}", bench.database, bench.table)),
+                    )
                     .flex()
                     .items_center()
                     .flex_shrink_0()
@@ -117,12 +123,12 @@ impl SuperLinkApp {
                     .h(px(28.))
                     .px_3()
                     .gap(px(6.))
-                    .rounded_lg()
+                    .rounded_md()
                     .border_1()
                     .bg(if active {
-                        theme.accent.opacity(0.10)
+                        theme.accent_soft
                     } else {
-                        theme.muted.opacity(0.10)
+                        gpui::transparent_black()
                     })
                     .border_color(if active {
                         theme.accent.opacity(0.38)
@@ -159,7 +165,7 @@ impl SuperLinkApp {
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .text_size(crate::ui_typography::size(11.))
+                            .text_size(crate::ui_typography::size(12.))
                             .text_color(theme.text)
                             .child(crate::text::shorten(
                                 &format!(
@@ -185,6 +191,13 @@ impl SuperLinkApp {
                             .id(SharedString::from(format!("close-table-tab-{id}")))
                             .opacity(if active { 1.0 } else { 0.0 })
                             .group_hover("sql-tab", |style| style.opacity(1.0))
+                            .tooltip(theme.hint("关闭标签"))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .hover(move |s| s.bg(theme.hover))
                             .child(icons::icon("shell/x.svg", 10., theme.muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -197,9 +210,9 @@ impl SuperLinkApp {
             .flex()
             .w_full()
             .min_w(px(0.))
-            .h(px(34.))
+            .h(px(36.))
             .flex_shrink_0()
-            .bg(theme.canvas)
+            .bg(theme.toolbar)
             .border_b_1()
             .border_color(theme.border)
             .gap_0()
@@ -215,7 +228,7 @@ impl SuperLinkApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_lg()
+                    .rounded_md()
                     .border_1()
                     .text_size(crate::ui_typography::size(12.))
                     .text_color(if self.object_preview.is_some() {
@@ -224,9 +237,9 @@ impl SuperLinkApp {
                         theme.muted
                     })
                     .bg(if self.object_preview.is_some() {
-                        theme.accent.opacity(0.10)
+                        theme.accent_soft
                     } else {
-                        theme.muted.opacity(0.10)
+                        gpui::transparent_black()
                     })
                     .border_color(if self.object_preview.is_some() {
                         theme.accent.opacity(0.38)
@@ -245,11 +258,21 @@ impl SuperLinkApp {
                     .on_click(cx.listener(|this, _, _, cx| this.show_object_tab(cx))),
             )
             .child(strip.flex_1().min_w(px(0.)).h_full())
+            .child(self.sidebar_icon_button(
+                "global-new-query",
+                "shell/plus.svg",
+                false,
+                cx,
+                Self::new_query_action,
+            ))
             .child(self.tab_overflow_button(cx))
             .into_any_element()
     }
 
     pub(super) fn park_workbench(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.protect_cell(cx) {
+            return false;
+        }
         if let Some(bench) = self.workbench.as_mut()
             && (bench.loading
                 || bench.ddl_loading
@@ -292,6 +315,9 @@ impl SuperLinkApp {
                 self.fetch_workbench_data(cx);
             }
         }
+        if let Some(b) = self.workbench.as_ref() {
+            self.remember(b.conn, Some((b.database.clone(), b.table.clone())));
+        }
         // 切到表标签时侧栏高亮跟随该表所属连接。
         if let Some(conn) = self.workbench.as_ref().map(|b| b.conn)
             && self.selected != conn
@@ -312,6 +338,12 @@ impl SuperLinkApp {
                 return;
             }
             self.close_workbench(cx);
+        } else if self
+            .workbench
+            .as_ref()
+            .is_some_and(|b| b.full_source.as_deref() == Some(id))
+        {
+            self.error = Some("该来源表正在同步，请等待结束或取消同步".into());
         } else if let Some(index) = self.parked_workbenches.iter().position(|b| b.id == id) {
             if !self.parked_workbenches[index].edits.is_empty()
                 || self.parked_workbenches[index]
@@ -321,6 +353,9 @@ impl SuperLinkApp {
             {
                 self.error = Some("该标签有暂存变更，请打开后提交或撤销".into());
             } else {
+                if self.atlas.as_ref().is_some_and(|a| a.owner == id) {
+                    self.clear_atlas(cx)
+                }
                 self.parked_workbenches.remove(index);
                 self.table_tab_order.retain(|key| key != id);
             }

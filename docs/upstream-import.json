@@ -747,6 +747,742 @@
       "crate": "xattr@0.2.3",
       "source": "tests/main.rs",
       "source_sha256": "4e337fc85831629e5e9a9aabbda850beca4de435b89a3cf89b34f23231f7ee86"
+    },
+    {
+      "target": "rust/vendor/mysql/Cargo.toml",
+      "imported_sha256": "7cb59decc8f068b3aa0d4eec8e5957fb9073c1b6268c4eef06dd8b6001949304",
+      "source": "Cargo.toml",
+      "source_sha256": "7cb59decc8f068b3aa0d4eec8e5957fb9073c1b6268c4eef06dd8b6001949304",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/Cargo.toml.orig",
+      "imported_sha256": "ff088c80128a0f8bcfba424911c50d100c0ed8ceee0ceaa6e645552e1fd751f1",
+      "source": "Cargo.toml.orig",
+      "source_sha256": "ff088c80128a0f8bcfba424911c50d100c0ed8ceee0ceaa6e645552e1fd751f1",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/LICENSE-APACHE",
+      "imported_sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb",
+      "source": "LICENSE-APACHE",
+      "source_sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/LICENSE-MIT",
+      "imported_sha256": "25fb9f7805d8b3cbf2e6ca79cf4a9bc350d6ee897e86d9f25d7723780e051ef2",
+      "source": "LICENSE-MIT",
+      "source_sha256": "25fb9f7805d8b3cbf2e6ca79cf4a9bc350d6ee897e86d9f25d7723780e051ef2",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/README.md",
+      "imported_sha256": "6c24d5f672d85c25589fd84bb3f5495061c759abe3a369a783ee6211e0628698",
+      "source": "README.md",
+      "source_sha256": "6c24d5f672d85c25589fd84bb3f5495061c759abe3a369a783ee6211e0628698",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/build.rs",
+      "imported_sha256": "0f36a252b7aaa21ec18dd016a2e797ae05c63b70d6f5c4fd9c76fc515b342c3b",
+      "source": "build.rs",
+      "source_sha256": "0f36a252b7aaa21ec18dd016a2e797ae05c63b70d6f5c4fd9c76fc515b342c3b",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/buffer_pool/disabled.rs",
+      "imported_sha256": "eb959b0ca44acb76f9adab7a4c18e4ccbce307baae9436ed67b473b4cc888f6e",
+      "source": "src/buffer_pool/disabled.rs",
+      "source_sha256": "eb959b0ca44acb76f9adab7a4c18e4ccbce307baae9436ed67b473b4cc888f6e",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/buffer_pool/enabled.rs",
+      "imported_sha256": "018874e4080c33de10d8f469169f8ccca5831611cf0441d30b25d86df1a5cb36",
+      "source": "src/buffer_pool/enabled.rs",
+      "source_sha256": "018874e4080c33de10d8f469169f8ccca5831611cf0441d30b25d86df1a5cb36",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/buffer_pool/mod.rs",
+      "imported_sha256": "1fc25b4b0724d1dd5a56aedfa0b4ce9821765f08d063d373cb09889394847a10",
+      "source": "src/buffer_pool/mod.rs",
+      "source_sha256": "1fc25b4b0724d1dd5a56aedfa0b4ce9821765f08d063d373cb09889394847a10",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/binlog_stream.rs",
+      "imported_sha256": "6d5dac7023f7a18f2b454ac5fbfab4b21738d7ca4ea383ee0dc5c7f5b699f89b",
+      "source": "src/conn/binlog_stream.rs",
+      "source_sha256": "6d5dac7023f7a18f2b454ac5fbfab4b21738d7ca4ea383ee0dc5c7f5b699f89b",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/local_infile.rs",
+      "imported_sha256": "a652817527399e54bfa725d9a3010f1dbb3696bcc3bbf0246e9d7bb1c063229a",
+      "source": "src/conn/local_infile.rs",
+      "source_sha256": "a652817527399e54bfa725d9a3010f1dbb3696bcc3bbf0246e9d7bb1c063229a",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/mod.rs",
+      "imported_sha256": "d126c048d9e9397b5a5242e2098ab05d299514ca37b0934bfd08f47db098dda0",
+      "source": "src/conn/mod.rs",
+      "source_sha256": "e979e0455f369595236bf031a8f902fb683c487e94d66b53fbd5cf2f3eb88fda",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/opts/mod.rs",
+      "imported_sha256": "31c62535a027ebe83655a88f40c4877c9f924dfe2a72cf9c14eed4d229b7d7d4",
+      "source": "src/conn/opts/mod.rs",
+      "source_sha256": "31c62535a027ebe83655a88f40c4877c9f924dfe2a72cf9c14eed4d229b7d7d4",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/opts/native_tls_opts.rs",
+      "imported_sha256": "1aefd0da5e0940300b3e6be109e7f3af536a119d5c4ea2ca277078e2d61d5c2c",
+      "source": "src/conn/opts/native_tls_opts.rs",
+      "source_sha256": "1aefd0da5e0940300b3e6be109e7f3af536a119d5c4ea2ca277078e2d61d5c2c",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/opts/pool_opts.rs",
+      "imported_sha256": "cfecdc6aedd223b000cd413b6dba04f26238bfb479f7caa40dab0f2fa367fa03",
+      "source": "src/conn/opts/pool_opts.rs",
+      "source_sha256": "cfecdc6aedd223b000cd413b6dba04f26238bfb479f7caa40dab0f2fa367fa03",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/opts/rustls_opts.rs",
+      "imported_sha256": "d95c6b7b2fbb72c21cdbd1538407073a440bb1d8afa85f8a9a2d9825f3ab6168",
+      "source": "src/conn/opts/rustls_opts.rs",
+      "source_sha256": "d95c6b7b2fbb72c21cdbd1538407073a440bb1d8afa85f8a9a2d9825f3ab6168",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/pool/inner.rs",
+      "imported_sha256": "1ed8da01990b27c5d4bf54d7ef5a01cf35f6774c5975d70d9708c04b95c6b558",
+      "source": "src/conn/pool/inner.rs",
+      "source_sha256": "1ed8da01990b27c5d4bf54d7ef5a01cf35f6774c5975d70d9708c04b95c6b558",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/pool/mod.rs",
+      "imported_sha256": "4ef665a03d52bd6d2b9d85ac765615e5b236ba8c92cde589b46a7ab8dc925a74",
+      "source": "src/conn/pool/mod.rs",
+      "source_sha256": "4ef665a03d52bd6d2b9d85ac765615e5b236ba8c92cde589b46a7ab8dc925a74",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/query.rs",
+      "imported_sha256": "c83fc6dcf874e71bd2ff4fcd68b002498b21b46c1f688d076d612bfd2fe3f403",
+      "source": "src/conn/query.rs",
+      "source_sha256": "c83fc6dcf874e71bd2ff4fcd68b002498b21b46c1f688d076d612bfd2fe3f403",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/query_result.rs",
+      "imported_sha256": "a39d8143c5f5e545cf511488495ced7d3a49ec95c1b1765cabb845db7bf80f55",
+      "source": "src/conn/query_result.rs",
+      "source_sha256": "a39d8143c5f5e545cf511488495ced7d3a49ec95c1b1765cabb845db7bf80f55",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/queryable.rs",
+      "imported_sha256": "d1d653ba9d55242c46eb2f10832cfc66e1870edc8d7c4aceb211281f54702d34",
+      "source": "src/conn/queryable.rs",
+      "source_sha256": "d1d653ba9d55242c46eb2f10832cfc66e1870edc8d7c4aceb211281f54702d34",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/server_key_tests.rs",
+      "imported_sha256": "edc53f3a56d77129ed3da136b06127d706ee765cead040e766a747184689e944",
+      "source": "src/conn/server_key_tests.rs",
+      "source_sha256": "edc53f3a56d77129ed3da136b06127d706ee765cead040e766a747184689e944",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/stmt.rs",
+      "imported_sha256": "682e01427d1491a4a9efe308dd321bb0e28fe6b790486347df9e5542452c681b",
+      "source": "src/conn/stmt.rs",
+      "source_sha256": "682e01427d1491a4a9efe308dd321bb0e28fe6b790486347df9e5542452c681b",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/stmt_cache.rs",
+      "imported_sha256": "9c2c5dc3575d2c3559a0555ea239da58aced550b3f26d8061bb263a98d060a80",
+      "source": "src/conn/stmt_cache.rs",
+      "source_sha256": "9c2c5dc3575d2c3559a0555ea239da58aced550b3f26d8061bb263a98d060a80",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/conn/transaction.rs",
+      "imported_sha256": "cf39c7414f007246ea4ea4fc13bda17b21947207342c5ea0c8ce60bce1b7491b",
+      "source": "src/conn/transaction.rs",
+      "source_sha256": "cf39c7414f007246ea4ea4fc13bda17b21947207342c5ea0c8ce60bce1b7491b",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/error/mod.rs",
+      "imported_sha256": "f86ecfc49495cce431cb9121186f31f0892ec4bf359de1773fdeed703aee465b",
+      "source": "src/error/mod.rs",
+      "source_sha256": "f86ecfc49495cce431cb9121186f31f0892ec4bf359de1773fdeed703aee465b",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/error/tls/mod.rs",
+      "imported_sha256": "f3312c576507c9a6b7f40e363c7423ff05bb9f2951312078e30a8c9bec931767",
+      "source": "src/error/tls/mod.rs",
+      "source_sha256": "f3312c576507c9a6b7f40e363c7423ff05bb9f2951312078e30a8c9bec931767",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/error/tls/native_tls_error.rs",
+      "imported_sha256": "876758735fedc1a3174684b51e07f3d3183b915aebef73c4d2a0bde1ea4938f6",
+      "source": "src/error/tls/native_tls_error.rs",
+      "source_sha256": "876758735fedc1a3174684b51e07f3d3183b915aebef73c4d2a0bde1ea4938f6",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/error/tls/rustls_error.rs",
+      "imported_sha256": "104b40ca623238466e05d988f7a75ac3b748699f131176cdbc0d53aac8c426b0",
+      "source": "src/error/tls/rustls_error.rs",
+      "source_sha256": "104b40ca623238466e05d988f7a75ac3b748699f131176cdbc0d53aac8c426b0",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/io/mod.rs",
+      "imported_sha256": "185c9285b8466af63dbe8eb47b3172cb414a4e4e83b43a47f9fd882ed40947c6",
+      "source": "src/io/mod.rs",
+      "source_sha256": "185c9285b8466af63dbe8eb47b3172cb414a4e4e83b43a47f9fd882ed40947c6",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/io/tcp.rs",
+      "imported_sha256": "24bc8c5f945569900dc3069540f4a7b2689d37404af5663f52ffe21386edf498",
+      "source": "src/io/tcp.rs",
+      "source_sha256": "24bc8c5f945569900dc3069540f4a7b2689d37404af5663f52ffe21386edf498",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/io/tls/mod.rs",
+      "imported_sha256": "8e61da1992089fc278fd88c2dc701282c2af9f85a25fbf7ed2f87bf0fd61153c",
+      "source": "src/io/tls/mod.rs",
+      "source_sha256": "8e61da1992089fc278fd88c2dc701282c2af9f85a25fbf7ed2f87bf0fd61153c",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/io/tls/native_tls_io.rs",
+      "imported_sha256": "df8937fa4d5c5ea86b5f2939edcf12e2f7b03a622bdc05573a5a298fdca2dfb8",
+      "source": "src/io/tls/native_tls_io.rs",
+      "source_sha256": "df8937fa4d5c5ea86b5f2939edcf12e2f7b03a622bdc05573a5a298fdca2dfb8",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/io/tls/rustls_io.rs",
+      "imported_sha256": "497334f0b6d611f3357ffc9a6b17d973fddd8f36e8b005db81319acaaaae2014",
+      "source": "src/io/tls/rustls_io.rs",
+      "source_sha256": "497334f0b6d611f3357ffc9a6b17d973fddd8f36e8b005db81319acaaaae2014",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/mysql/src/lib.rs",
+      "imported_sha256": "426128464e3bb52511466f99c8125a90151ba19edf684ab66e174cd06e8b19e5",
+      "source": "src/lib.rs",
+      "source_sha256": "426128464e3bb52511466f99c8125a90151ba19edf684ab66e174cd06e8b19e5",
+      "repository": "blackbeam/rust-mysql-simple",
+      "commit": "31171dde890f361033903e84e78c5f54a499c8d3"
+    },
+    {
+      "target": "rust/vendor/postgres/Cargo.toml",
+      "imported_sha256": "0678b5f208798cd410ab947e9e6b1f4d787c983e58e729656e020144f131f892",
+      "source": "postgres/Cargo.toml",
+      "source_sha256": "0678b5f208798cd410ab947e9e6b1f4d787c983e58e729656e020144f131f892",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/LICENSE-APACHE",
+      "imported_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "source": "postgres/LICENSE-APACHE",
+      "source_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/LICENSE-MIT",
+      "imported_sha256": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f",
+      "source": "postgres/LICENSE-MIT",
+      "source_sha256": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/README.md",
+      "imported_sha256": "e4e7c2898f072a85c14db07fc4ee2d32cc5916215e7ed1b180653173ae389a0c",
+      "source": "postgres/README.md",
+      "source_sha256": "e4e7c2898f072a85c14db07fc4ee2d32cc5916215e7ed1b180653173ae389a0c",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/benches/bench.rs",
+      "imported_sha256": "fd14ad99f956493c20148d750addc10417b9dfe6f6f5b9ac2dc5dbded70a55f3",
+      "source": "postgres/benches/bench.rs",
+      "source_sha256": "fd14ad99f956493c20148d750addc10417b9dfe6f6f5b9ac2dc5dbded70a55f3",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/binary_copy.rs",
+      "imported_sha256": "2951ee790af6a8f8489e0938e3c981525b1020e851a1c30283d1cfde62543442",
+      "source": "postgres/src/binary_copy.rs",
+      "source_sha256": "2951ee790af6a8f8489e0938e3c981525b1020e851a1c30283d1cfde62543442",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/cancel_token.rs",
+      "imported_sha256": "b71298c23a4a1adb4c91d6d2d4c3ab492ee5c49674981a29b8e5e43ab8c6af1c",
+      "source": "postgres/src/cancel_token.rs",
+      "source_sha256": "b71298c23a4a1adb4c91d6d2d4c3ab492ee5c49674981a29b8e5e43ab8c6af1c",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/client.rs",
+      "imported_sha256": "b674363779978c05ad59f474c6055b487c8084d11348909dd2f84abf987de3ee",
+      "source": "postgres/src/client.rs",
+      "source_sha256": "f800871b735add96767e64e2869ef68e2db6486266780ac6a58824754dec713d",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/config.rs",
+      "imported_sha256": "96a8aa95c1e40602524f17699e53931bd5895662889ffa3ed5a467dcd3559f37",
+      "source": "postgres/src/config.rs",
+      "source_sha256": "96a8aa95c1e40602524f17699e53931bd5895662889ffa3ed5a467dcd3559f37",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/connection.rs",
+      "imported_sha256": "e4e8b16b20a201db8783933d15f966bfcf7ba72345fab29338ca8a05e45b3d74",
+      "source": "postgres/src/connection.rs",
+      "source_sha256": "e4e8b16b20a201db8783933d15f966bfcf7ba72345fab29338ca8a05e45b3d74",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/copy_in_writer.rs",
+      "imported_sha256": "6f288bfd4d854c74f6ee30755dc925ed82b745241c91527dd5b1f4f23a636aa7",
+      "source": "postgres/src/copy_in_writer.rs",
+      "source_sha256": "6f288bfd4d854c74f6ee30755dc925ed82b745241c91527dd5b1f4f23a636aa7",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/copy_out_reader.rs",
+      "imported_sha256": "f4c9b76ab23212eb8c9a6f8e0b25cf09cd3ec9abfd23a12f583969ef8b0ed6ca",
+      "source": "postgres/src/copy_out_reader.rs",
+      "source_sha256": "f4c9b76ab23212eb8c9a6f8e0b25cf09cd3ec9abfd23a12f583969ef8b0ed6ca",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/generic_client.rs",
+      "imported_sha256": "cd37ee82255a8324a249f581417b97fb25e826a0da419ecaa5947a06db68b6e8",
+      "source": "postgres/src/generic_client.rs",
+      "source_sha256": "cd37ee82255a8324a249f581417b97fb25e826a0da419ecaa5947a06db68b6e8",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/lazy_pin.rs",
+      "imported_sha256": "6a6b25a1cb0c20f53d2a363fc2cb0bc8362821294469ad99cd064331955c9934",
+      "source": "postgres/src/lazy_pin.rs",
+      "source_sha256": "6a6b25a1cb0c20f53d2a363fc2cb0bc8362821294469ad99cd064331955c9934",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/lib.rs",
+      "imported_sha256": "9254c245c7a8efd8db8d70bb3f04206e8e465aa23b8123055838616553d6bce4",
+      "source": "postgres/src/lib.rs",
+      "source_sha256": "9254c245c7a8efd8db8d70bb3f04206e8e465aa23b8123055838616553d6bce4",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/notifications.rs",
+      "imported_sha256": "528ff07b8d9fdfb9f3fbca32b7fef5e1edb608c3776e5c209fa88caff5b7c992",
+      "source": "postgres/src/notifications.rs",
+      "source_sha256": "528ff07b8d9fdfb9f3fbca32b7fef5e1edb608c3776e5c209fa88caff5b7c992",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/row_iter.rs",
+      "imported_sha256": "01ecfd4ba6a1f0ed4bac9ea3b0722b8940ba9321f2cd0df37abee11ffb74e531",
+      "source": "postgres/src/row_iter.rs",
+      "source_sha256": "7ee7fcc0110fdb9a26d3aeb0ecb447bf9090e2510653604fb89660e6332057ac",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/test.rs",
+      "imported_sha256": "c1f4d265fbe5f5fdb7dd10883dd8a406830b80be32bf5b745354cae194d4b3f5",
+      "source": "postgres/src/test.rs",
+      "source_sha256": "c1f4d265fbe5f5fdb7dd10883dd8a406830b80be32bf5b745354cae194d4b3f5",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/transaction.rs",
+      "imported_sha256": "99062bc37782c15d0f11d6a0e28c830051e66924d8230932228ce6f927e16293",
+      "source": "postgres/src/transaction.rs",
+      "source_sha256": "99062bc37782c15d0f11d6a0e28c830051e66924d8230932228ce6f927e16293",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/postgres/src/transaction_builder.rs",
+      "imported_sha256": "707eaf579127f65af78119ea23f2162fce45455bfcb3c8d71d8f28103ba4ac89",
+      "source": "postgres/src/transaction_builder.rs",
+      "source_sha256": "707eaf579127f65af78119ea23f2162fce45455bfcb3c8d71d8f28103ba4ac89",
+      "repository": "sfackler/rust-postgres",
+      "commit": "e47a75e72af0a31c7e581f3ccf91e17063f3efc6"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/Cargo.toml",
+      "imported_sha256": "ccd32dd3473c560894486a1ef947495663776a6ac73cc5ccf058b6bb8d30b877",
+      "source": "tokio-postgres/Cargo.toml",
+      "source_sha256": "02bd134a85a0aa1cec2e5f8152ab94dc34f2345922a9ef0cb0ce51f63d8bfe90",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/LICENSE-APACHE",
+      "imported_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "source": "tokio-postgres/LICENSE-APACHE",
+      "source_sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/LICENSE-MIT",
+      "imported_sha256": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f",
+      "source": "tokio-postgres/LICENSE-MIT",
+      "source_sha256": "4d033ae2577fa5055e26ed7e4aa3b885522f20570d18366bbc0178e0ddc19e0f",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/README.md",
+      "imported_sha256": "e4e7c2898f072a85c14db07fc4ee2d32cc5916215e7ed1b180653173ae389a0c",
+      "source": "tokio-postgres/README.md",
+      "source_sha256": "e4e7c2898f072a85c14db07fc4ee2d32cc5916215e7ed1b180653173ae389a0c",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/binary_copy.rs",
+      "imported_sha256": "ac29f50281c1285640e7887352911958eaf9e0872ad2eb1b1fcfa49d2a949e28",
+      "source": "tokio-postgres/src/binary_copy.rs",
+      "source_sha256": "ac29f50281c1285640e7887352911958eaf9e0872ad2eb1b1fcfa49d2a949e28",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/bind.rs",
+      "imported_sha256": "9ba6d6ad5929bbee776cce58519fc34676a851104ddc2954e08203a0c572442e",
+      "source": "tokio-postgres/src/bind.rs",
+      "source_sha256": "9ba6d6ad5929bbee776cce58519fc34676a851104ddc2954e08203a0c572442e",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/cancel_query.rs",
+      "imported_sha256": "acb4b26aaa846b3f6095d2b5e531c8ab542548acb04c449077de1b8ee1028ec8",
+      "source": "tokio-postgres/src/cancel_query.rs",
+      "source_sha256": "acb4b26aaa846b3f6095d2b5e531c8ab542548acb04c449077de1b8ee1028ec8",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/cancel_query_raw.rs",
+      "imported_sha256": "e84be160e7785a9dc6672de482e25d34c1008a8340ca0c7017daa59611e8a782",
+      "source": "tokio-postgres/src/cancel_query_raw.rs",
+      "source_sha256": "e84be160e7785a9dc6672de482e25d34c1008a8340ca0c7017daa59611e8a782",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/cancel_token.rs",
+      "imported_sha256": "ed5b966eaea244ddcd01583dd20164dacb63fcc9b781dbb2847ebeeea72f5400",
+      "source": "tokio-postgres/src/cancel_token.rs",
+      "source_sha256": "ed5b966eaea244ddcd01583dd20164dacb63fcc9b781dbb2847ebeeea72f5400",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/client.rs",
+      "imported_sha256": "4349cc33ceefdcc882cda6f408eb851ad63b6ee7dd636c0066fe3810e3869a7a",
+      "source": "tokio-postgres/src/client.rs",
+      "source_sha256": "f2f8cf1f87c5787cdc1b6cb3f862381954d8f7cd84b98c9b4070ce8d4ae16348",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/codec.rs",
+      "imported_sha256": "84419b83f836e3dfeecc4f48b338376e310266ba0c995f59f3abe6ef57450de6",
+      "source": "tokio-postgres/src/codec.rs",
+      "source_sha256": "84419b83f836e3dfeecc4f48b338376e310266ba0c995f59f3abe6ef57450de6",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/config.rs",
+      "imported_sha256": "d06bffc37f9aa290ca72961508dcbcfdcab6d05e76fbf52fe450a268a0043b89",
+      "source": "tokio-postgres/src/config.rs",
+      "source_sha256": "d06bffc37f9aa290ca72961508dcbcfdcab6d05e76fbf52fe450a268a0043b89",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/connect.rs",
+      "imported_sha256": "ac6506a445aa5f89a2567788fd04a98421ee028cd57c0d9c2aa9a604de92d322",
+      "source": "tokio-postgres/src/connect.rs",
+      "source_sha256": "ac6506a445aa5f89a2567788fd04a98421ee028cd57c0d9c2aa9a604de92d322",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/connect_raw.rs",
+      "imported_sha256": "2acee488ed3f4da7aac9cbbed0d584535080c3a8e1a11cfb68f4a6f9953c50a2",
+      "source": "tokio-postgres/src/connect_raw.rs",
+      "source_sha256": "2acee488ed3f4da7aac9cbbed0d584535080c3a8e1a11cfb68f4a6f9953c50a2",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/connect_socket.rs",
+      "imported_sha256": "9acb06f2f4a71c8b5e6e9d781fad6e09bfcc42730b7486903e274c3005e55efb",
+      "source": "tokio-postgres/src/connect_socket.rs",
+      "source_sha256": "9acb06f2f4a71c8b5e6e9d781fad6e09bfcc42730b7486903e274c3005e55efb",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/connect_tls.rs",
+      "imported_sha256": "d407bd286a40348570c887139eb149340f835ae96f624668c6b04a99ccc95b00",
+      "source": "tokio-postgres/src/connect_tls.rs",
+      "source_sha256": "d407bd286a40348570c887139eb149340f835ae96f624668c6b04a99ccc95b00",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/connection.rs",
+      "imported_sha256": "c7dd2c8259d306144ba60e0acabd210eada65cd88631aaa9e8e350620d880e4d",
+      "source": "tokio-postgres/src/connection.rs",
+      "source_sha256": "c7dd2c8259d306144ba60e0acabd210eada65cd88631aaa9e8e350620d880e4d",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/copy_in.rs",
+      "imported_sha256": "f0652721e158d800b843d38204c7faec88cbe869953161d4d4832150ecc2b9a9",
+      "source": "tokio-postgres/src/copy_in.rs",
+      "source_sha256": "f0652721e158d800b843d38204c7faec88cbe869953161d4d4832150ecc2b9a9",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/copy_out.rs",
+      "imported_sha256": "298ee2abd795f685bdb3d7073a4532d80d3fcdb2625babe7e8bbfd281d359bf2",
+      "source": "tokio-postgres/src/copy_out.rs",
+      "source_sha256": "298ee2abd795f685bdb3d7073a4532d80d3fcdb2625babe7e8bbfd281d359bf2",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/error/mod.rs",
+      "imported_sha256": "f06b3055ddee536e766ef0c580855f9422368465218519de22417d55f398d378",
+      "source": "tokio-postgres/src/error/mod.rs",
+      "source_sha256": "f06b3055ddee536e766ef0c580855f9422368465218519de22417d55f398d378",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/error/sqlstate.rs",
+      "imported_sha256": "8418c9d0ab27f9d80d94f261113ffba282a722b2c93aa9e6a3a77f1fa847057f",
+      "source": "tokio-postgres/src/error/sqlstate.rs",
+      "source_sha256": "8418c9d0ab27f9d80d94f261113ffba282a722b2c93aa9e6a3a77f1fa847057f",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/generic_client.rs",
+      "imported_sha256": "1f733c86857f08a6e4dfc124340d572e9212f70bb5204e9c426832ebc77dadc7",
+      "source": "tokio-postgres/src/generic_client.rs",
+      "source_sha256": "1f733c86857f08a6e4dfc124340d572e9212f70bb5204e9c426832ebc77dadc7",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/keepalive.rs",
+      "imported_sha256": "f7def5d0362d178d9a9b644200404a907187269f7b9e83c6b4b93018497bc298",
+      "source": "tokio-postgres/src/keepalive.rs",
+      "source_sha256": "f7def5d0362d178d9a9b644200404a907187269f7b9e83c6b4b93018497bc298",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/lib.rs",
+      "imported_sha256": "adee98d0271bf2427700499383f1ca0725495f30fe1a89e7b09115af9f6568c1",
+      "source": "tokio-postgres/src/lib.rs",
+      "source_sha256": "adee98d0271bf2427700499383f1ca0725495f30fe1a89e7b09115af9f6568c1",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/maybe_tls_stream.rs",
+      "imported_sha256": "d3a324ba2fbb9c8a1853a36ebb5102f140e41b2d0a7320ffdee3a7a631b83cb3",
+      "source": "tokio-postgres/src/maybe_tls_stream.rs",
+      "source_sha256": "d3a324ba2fbb9c8a1853a36ebb5102f140e41b2d0a7320ffdee3a7a631b83cb3",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/portal.rs",
+      "imported_sha256": "db23661d8cfa9d4054bd6ff1780404ceae29be28b86c8fb8f189ca800394cfff",
+      "source": "tokio-postgres/src/portal.rs",
+      "source_sha256": "db23661d8cfa9d4054bd6ff1780404ceae29be28b86c8fb8f189ca800394cfff",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/prepare.rs",
+      "imported_sha256": "f143d9ff55a1e52da02fb47026ec7badaa4fb3305de90bd87479aae18526e2fa",
+      "source": "tokio-postgres/src/prepare.rs",
+      "source_sha256": "f143d9ff55a1e52da02fb47026ec7badaa4fb3305de90bd87479aae18526e2fa",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/query.rs",
+      "imported_sha256": "e07b36a7bfcb7df4b18081ed2aebf14fc31a80a47d63e23c8e55893503a394ef",
+      "source": "tokio-postgres/src/query.rs",
+      "source_sha256": "35ff925212ad24c95f9455e9be7bc1e692db15b7a523445987d83816b072bd0a",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/row.rs",
+      "imported_sha256": "699579818c8b23e47d5257d99a4244ade57b3b80f58ef00a200594218c7a021d",
+      "source": "tokio-postgres/src/row.rs",
+      "source_sha256": "699579818c8b23e47d5257d99a4244ade57b3b80f58ef00a200594218c7a021d",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/simple_query.rs",
+      "imported_sha256": "9d64246d0ab386fd909b096730eb3f763145cf628bbb6c6a274e42ab7cd9111a",
+      "source": "tokio-postgres/src/simple_query.rs",
+      "source_sha256": "9d64246d0ab386fd909b096730eb3f763145cf628bbb6c6a274e42ab7cd9111a",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/socket.rs",
+      "imported_sha256": "1bd0fbfde1fbb086a81b91ee8b334a312364116a3b45dbb32c015fe4a5f76827",
+      "source": "tokio-postgres/src/socket.rs",
+      "source_sha256": "1bd0fbfde1fbb086a81b91ee8b334a312364116a3b45dbb32c015fe4a5f76827",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/statement.rs",
+      "imported_sha256": "fe832bf51b576b931c7cb33b25826f7a3b5bc8c8f77cbe4c5ed948d3daff33f6",
+      "source": "tokio-postgres/src/statement.rs",
+      "source_sha256": "fe832bf51b576b931c7cb33b25826f7a3b5bc8c8f77cbe4c5ed948d3daff33f6",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/tls.rs",
+      "imported_sha256": "43369e9b11cf26b59c04c17cc4238c1ca53340b9f0b639e5c65288f4349981a4",
+      "source": "tokio-postgres/src/tls.rs",
+      "source_sha256": "43369e9b11cf26b59c04c17cc4238c1ca53340b9f0b639e5c65288f4349981a4",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/to_statement.rs",
+      "imported_sha256": "41961c2d7608a8199693be35d0598597925f24ed9ba802f032c20f96f52838f7",
+      "source": "tokio-postgres/src/to_statement.rs",
+      "source_sha256": "41961c2d7608a8199693be35d0598597925f24ed9ba802f032c20f96f52838f7",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/transaction.rs",
+      "imported_sha256": "a2c0261a3ca426e9046d73b2b330720918f4d4a6010d0a143707f17f0333d62e",
+      "source": "tokio-postgres/src/transaction.rs",
+      "source_sha256": "a2c0261a3ca426e9046d73b2b330720918f4d4a6010d0a143707f17f0333d62e",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/transaction_builder.rs",
+      "imported_sha256": "c9767f9593c86e4432ba3f7551345e1673490b8b51a98ed6c5edead444d0028b",
+      "source": "tokio-postgres/src/transaction_builder.rs",
+      "source_sha256": "c9767f9593c86e4432ba3f7551345e1673490b8b51a98ed6c5edead444d0028b",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
+    },
+    {
+      "target": "rust/vendor/tokio-postgres/src/types.rs",
+      "imported_sha256": "86688c4b5f9811b43854d8302c30080489eb147a63dd3e6189ca61259ed75aa7",
+      "source": "tokio-postgres/src/types.rs",
+      "source_sha256": "86688c4b5f9811b43854d8302c30080489eb147a63dd3e6189ca61259ed75aa7",
+      "repository": "sfackler/rust-postgres",
+      "commit": "f1cb6ec0d5766b136cbd68f3010d64142a5daa66"
     }
   ]
 }

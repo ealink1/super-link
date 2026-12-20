@@ -1,7 +1,6 @@
 //! Hard budgets shared by every reader and writer.
 //!
-//! Values mirror the Go implementation. Changing one changes the behaviour of
-//! both the importer and the exporter, so they live in a single place.
+//! Separate import and streaming export limits keep both paths bounded.
 
 /// Largest file accepted by the import path.
 pub const MAX_IMPORT_BYTES: u64 = 64 << 20;
@@ -18,7 +17,9 @@ pub const MAX_FIELD_BYTES: usize = 1 << 20;
 
 /// Largest export produced by the encoder.
 pub const MAX_EXPORT_BYTES: u64 = 8 << 30;
-/// Largest number of rows accepted by the encoder.
+/// CSV is streamed without retaining previous rows. The byte limit still applies.
+pub const MAX_CSV_ROWS: u64 = 10_000_000;
+/// Default row ceiling for the other formats.
 pub const MAX_EXPORT_ROWS: u64 = 5_000_000;
 /// Largest number of export columns.
 pub const MAX_EXPORT_COLUMNS: usize = 16_384;

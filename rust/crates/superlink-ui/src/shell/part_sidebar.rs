@@ -2,12 +2,17 @@ use super::*;
 
 impl SuperLinkApp {
     /// 连接侧栏：标题与工具行、对象类型过滤行、分组树。
-    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(
+        &self,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         let mut column = div()
             .flex()
             .flex_col()
-            .w(px(self.sidebar_width))
+            .w(px(width))
             .flex_shrink_0()
             .min_h(px(0.))
             .h_full()
@@ -18,142 +23,131 @@ impl SuperLinkApp {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(34.0))
+                    .h(px(36.))
+                    .px_2()
                     .gap_1()
                     .flex_shrink_0()
-                    .pl(px(6.))
-                    .pr_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(theme.text)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("连接"),
+                    )
                     .child(self.sidebar_icon_button(
-                        "conn-search",
-                        "superlink/search.svg",
-                        self.search_open,
-                        cx,
-                        Self::toggle_search,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "conn-locate",
-                        "superlink/locate.svg",
+                        "global-new-connection",
+                        "shell/plus.svg",
                         false,
                         cx,
-                        Self::locate_connection,
+                        Self::new_connection_action,
                     ))
+                    .when(!self.profiles.is_empty(), |row| {
+                        row.child(self.sidebar_icon_button(
+                            "conn-locate",
+                            "superlink/locate.svg",
+                            false,
+                            cx,
+                            Self::locate_connection,
+                        ))
+                        .child(self.sidebar_icon_button(
+                            "refresh-connections",
+                            "superlink/refresh.svg",
+                            false,
+                            cx,
+                            Self::refresh_connections,
+                        ))
+                    })
                     .child(self.sidebar_icon_button(
-                        "refresh-connections",
-                        "superlink/refresh.svg",
+                        "global-groups",
+                        "superlink/all-objects.svg",
                         false,
                         cx,
-                        Self::refresh_connections,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "connection-menu",
-                        "superlink/connection-menu.svg",
-                        false,
-                        cx,
-                        Self::open_connection_menu,
+                        Self::open_groups_action,
                     )),
-            )
+            );
+        if self.profiles.is_empty() {
+            return column.child(div().p_2().child(self.header_action(
+                "empty-connect",
+                "superlink/link.svg",
+                "新建连接",
+                cx,
+                Self::new_connection_action,
+            )));
+        }
+        use gpui::Focusable as _;
+        let focused = self.sql_search.read(cx).focus_handle(cx).is_focused(window);
+        column = column
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .px(px(6.))
-                    .h(px(34.))
-                    .mb_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .flex_shrink_0()
-                    .child(self.sidebar_icon_button(
-                        "filter-all",
-                        "superlink/all-objects.svg",
-                        self.filter_kind.is_empty(),
-                        cx,
-                        Self::filter_all,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "filter-table",
-                        "superlink/table.svg",
-                        self.filter_kind == "table",
-                        cx,
-                        Self::filter_tables,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "filter-view",
-                        "superlink/view.svg",
-                        self.filter_kind == "view",
-                        cx,
-                        Self::filter_views,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "filter-function",
-                        "superlink/function.svg",
-                        self.filter_kind == "function",
-                        cx,
-                        Self::filter_functions,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "saved-queries-icon",
-                        "superlink/sql-doc.svg",
-                        self.saved_open_indicator(cx),
-                        cx,
-                        Self::saved_queries_action,
-                    ))
-                    .child(self.sidebar_icon_button(
-                        "execution-history",
-                        "superlink/history.svg",
-                        false,
-                        cx,
-                        Self::history_action,
-                    )),
-            );
-
-        if self.search_open {
-            column = column.child(
-                div()
-                    .flex()
-                    .items_center()
                     .gap_1()
                     .mx_2()
-                    .mb_2()
+                    .mt_2()
                     .px_2()
-                    .h(px(crate::theme::CONTROL_MIN))
+                    .flex_shrink_0()
+                    .h(px(30.))
                     .rounded_md()
                     .border_1()
-                    .border_color(theme.border)
+                    .border_color(if focused { theme.accent } else { theme.border })
                     .bg(theme.surface)
-                    .child(icons::icon("shell/search.svg", 13.0, theme.muted))
-                    .child(self.sql_search.clone()),
-            );
-        }
-
-        if self.profiles.is_empty() {
-            column = column.child(
+                    .child(icons::icon("shell/search.svg", 14., theme.muted))
+                    .child(div().flex_1().min_w(px(0.)).child(self.sql_search.clone()))
+                    .when(!self.sql_search.read(cx).text().is_empty(), |row| {
+                        row.child(self.sidebar_icon_button(
+                            "clear-search",
+                            "shell/x.svg",
+                            false,
+                            cx,
+                            Self::clear_search,
+                        ))
+                    }),
+            )
+            .child(
                 div()
-                    .mx_2()
-                    .my_2()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                    .child(
-                        div()
-                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
-                            .text_color(theme.text)
-                            .child("创建第一个连接"),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.muted)
-                            .child("点击上方「新建连接」，连接数据库并开始查询。"),
+                    .flex_shrink_0()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .children(
+                        [
+                            ("", "全部"),
+                            ("table", "表"),
+                            ("view", "视图"),
+                            ("function", "函数"),
+                        ]
+                        .into_iter()
+                        .map(|(kind, label)| {
+                            let active = self.filter_kind == kind;
+                            div()
+                                .id(label)
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .h(px(26.))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(if active {
+                                    theme.accent_soft
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .text_size(crate::ui_typography::size(12.))
+                                .text_color(if active { theme.accent } else { theme.muted })
+                                .hover(move |s| s.bg(theme.accent.opacity(0.12)))
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.filter_kind = kind.into();
+                                    cx.notify();
+                                }))
+                        }),
                     ),
             );
-        }
-
         let mut tree = div()
             .id("sql-object-tree")
             .flex()
@@ -170,6 +164,15 @@ impl SuperLinkApp {
                 && !profile.name.to_lowercase().contains(&needle)
                 && !profile.sql_dialect().to_lowercase().contains(&needle)
                 && !profile.group.to_lowercase().contains(&needle)
+                && !self
+                    .conn_dbs
+                    .get(&index)
+                    .and_then(|v| v.as_ref())
+                    .is_some_and(|names| {
+                        names
+                            .iter()
+                            .any(|name| name.to_lowercase().contains(&needle))
+                    })
                 && !self.db_tables.iter().any(|((conn, _), tables)| {
                     *conn == index
                         && tables.as_ref().is_some_and(|tables| {
@@ -188,15 +191,24 @@ impl SuperLinkApp {
             };
             groups.entry(key).or_default().push((index, profile));
         }
-        for name in &self.declared_groups {
-            groups.entry(name.clone()).or_default();
-        }
-        if groups.is_empty() {
-            groups.entry("未分组".to_string()).or_default();
+        if needle.is_empty() {
+            for name in &self.declared_groups {
+                groups.entry(name.clone()).or_default();
+            }
+            if groups.is_empty() {
+                groups.entry("未分组".to_string()).or_default();
+            }
+        } else if groups.is_empty() {
+            tree = tree.child(
+                div()
+                    .p_3()
+                    .text_color(theme.muted)
+                    .child("没有匹配的连接或已加载对象"),
+            );
         }
 
         for (group, entries) in groups {
-            let collapsed = self.collapsed_groups.contains(&group);
+            let collapsed = needle.is_empty() && self.collapsed_groups.contains(&group);
             let group_key = group.clone();
             let fold_group = group.clone();
             tree = tree.child(
@@ -206,7 +218,7 @@ impl SuperLinkApp {
                     .items_center()
                     .gap(px(tree_style::GAP))
                     .mx(px(4.))
-                    .h(px(tree_style::ROW))
+                    .h(px(tree_style::row()))
                     .flex_shrink_0()
                     .pl(px(4.))
                     .rounded_md()
@@ -262,16 +274,18 @@ impl SuperLinkApp {
             for (index, profile) in entries {
                 let active = index == self.selected;
                 // 连接名没有长度上限，超长时截断，避免撑出侧栏。
-                let name = SharedString::from(crate::text::shorten(&profile.name, 16));
-                let expanded = self.expanded_conns.contains(&index);
+                let name = SharedString::from(profile.name.clone());
+                let expanded = self.expanded_conns.contains(&index)
+                    || (!needle.is_empty() && self.conn_dbs.contains_key(&index));
                 tree = tree.child(
                     div()
                         .id(("profile", index))
+                        .tooltip(theme.hint(profile.name.clone()))
                         .flex()
                         .items_center()
                         .gap(px(tree_style::GAP))
                         .mx(px(4.))
-                        .h(px(tree_style::ROW))
+                        .h(px(tree_style::row()))
                         .flex_shrink_0()
                         .pl(px(tree_style::INSET + tree_style::INDENT - 4.))
                         .pr_2()
@@ -294,7 +308,7 @@ impl SuperLinkApp {
                             style.bg(if active {
                                 theme.success.opacity(0.18)
                             } else {
-                                theme.border.opacity(0.22)
+                                theme.hover
                             })
                         })
                         .on_click(cx.listener(
@@ -371,6 +385,15 @@ impl SuperLinkApp {
                                 }))
                                 .child(name),
                         )
+                        .when(profile.environment == "prod", |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(theme.danger)
+                                    .text_size(crate::ui_typography::size(11.))
+                                    .child("生产"),
+                            )
+                        })
                         .children(
                             self.conn_dbs
                                 .get(&index)
@@ -401,84 +424,36 @@ impl SuperLinkApp {
                 .child(self.object_tree_scroll.render("sql-tree-scrollbar", theme)),
         );
 
-        column = column.child(
+        column.child(
             div()
-                .id("saved-queries")
                 .flex()
-                .items_center()
-                .gap_2()
-                .mx_2()
-                .my_1()
-                .h(px(28.0))
+                .flex_col()
                 .flex_shrink_0()
-                .px_2()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(move |style| style.bg(theme.hover))
-                .on_click(cx.listener(|this, _event, window, cx| {
-                    if !this.park_workbench(cx) {
-                        return;
-                    }
-                    this.workspace = Workspace::Sql;
-                    this.query_page
-                        .update(cx, |page, cx| page.open_saved(window, cx));
-                    cx.notify();
-                }))
-                .child(icons::icon("superlink/folder-open.svg", 14.0, theme.muted))
-                .child(
-                    div()
-                        .text_size(crate::ui_typography::size(crate::theme::TEXT_SIZE))
-                        .text_color(theme.muted)
-                        .text_size(crate::ui_typography::size(tree_style::FONT))
-                        .child("全部已存查询"),
-                ),
-        );
-
-        column
-    }
-    pub(super) fn global_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.theme;
-        // 顶部工具栏：图标与文字横排，高度贴近图标行
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .h(px(38.0))
-            .w_full()
-            .bg(theme.toolbar)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(self.header_action(
-                "global-new-query",
-                "superlink/new-query.svg",
-                "新建查询",
-                cx,
-                Self::new_query_action,
-            ))
-            .child(self.header_action(
-                "global-new-connection",
-                "superlink/link.svg",
-                "新建连接",
-                cx,
-                Self::new_connection_action,
-            ))
-            .child(self.header_action(
-                "global-groups",
-                "superlink/all-objects.svg",
-                "管理连接分组",
-                cx,
-                Self::open_groups_action,
-            ))
-            .child(div().w(px(1.0)).h(px(16.0)).mx_2().bg(theme.border))
-            .child(self.header_action(
-                "global-history",
-                "superlink/history.svg",
-                "执行历史",
-                cx,
-                Self::history_action,
-            ))
-            .into_any_element()
+                .border_t_1()
+                .border_color(theme.border)
+                .p_1()
+                .child(self.header_action(
+                    "db-monitor",
+                    "shell/monitor-trend.svg",
+                    "连接监控",
+                    cx,
+                    Self::open_monitor,
+                ))
+                .child(self.header_action(
+                    "saved-queries",
+                    "superlink/sql-doc.svg",
+                    "已保存查询",
+                    cx,
+                    Self::saved_queries_action,
+                ))
+                .child(self.header_action(
+                    "global-history",
+                    "superlink/history.svg",
+                    "执行历史",
+                    cx,
+                    Self::history_action,
+                )),
+        )
     }
 
     pub(super) fn workspace_tab(
@@ -496,7 +471,10 @@ impl SuperLinkApp {
             .text_color(if active { theme.text } else { theme.muted })
             .child(workspace.label());
         if active {
-            line = line.border_color(theme.accent);
+            line = line
+                .border_color(theme.accent)
+                .text_color(theme.accent)
+                .font_weight(FontWeight::SEMIBOLD);
         }
         div()
             .id(("workspace", workspace as usize))
@@ -506,6 +484,7 @@ impl SuperLinkApp {
             .w(px(MODE_TAB_WIDTH))
             .h_full()
             .cursor_pointer()
+            .hover(move |s| s.bg(theme.hover))
             .child(line)
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.notice = None;
@@ -532,11 +511,18 @@ impl SuperLinkApp {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(26.0))
+            .h(px(30.0))
+            .when(
+                id == "saved-queries" && self.saved_open_indicator(cx),
+                |s| s.bg(theme.accent_soft),
+            )
             .px_2()
             .rounded_md()
             .cursor_pointer()
             .hover(move |style| style.bg(theme.hover))
+            .tab_index(0)
+            .focus(move |s| s.bg(theme.accent_soft))
+            .on_key_down(Self::toolbar_key(handler, cx))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(icon, 14.0, theme.text))
             .child(
@@ -562,11 +548,20 @@ impl SuperLinkApp {
             .flex()
             .items_center()
             .justify_center()
+            .tooltip(theme.hint(match id {
+                "theme-toggle" => "切换主题",
+                "sidebar-toggle" if cfg!(target_os = "macos") => "切换连接侧栏  ⌘ ⇧ B",
+                "sidebar-toggle" => "切换连接侧栏  Ctrl Shift B",
+                _ => "偏好设置",
+            }))
             .w(px(32.0))
             .h(px(30.0))
             .rounded_md()
             .cursor_pointer()
             .hover(move |style| style.bg(theme.hover))
+            .tab_index(0)
+            .focus(move |s| s.bg(theme.accent_soft))
+            .on_key_down(Self::toolbar_key(handler, cx))
             .on_click(cx.listener(move |this, _event, window, cx| handler(this, window, cx)))
             .child(icons::icon(icon, 16.0, theme.muted))
     }
@@ -582,7 +577,16 @@ impl SuperLinkApp {
         self.designer = None;
     }
 
-    pub(super) fn new_query_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn new_query_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.query_page.read(cx).form_open(cx) {
+            self.notice = Some("请先保存或取消当前连接配置".into());
+            cx.notify();
+            return;
+        }
+        if self.profiles.is_empty() {
+            self.new_connection_action(window, cx);
+            return;
+        }
         self.notice = None;
         // 先摘掉覆盖层：若切换因未保存的变更被拒绝，也不能把用户留在旧页面上。
         self.leave_overlays();
@@ -591,11 +595,19 @@ impl SuperLinkApp {
         }
 
         self.workspace = Workspace::Sql;
-        self.query_page.update(cx, |page, cx| page.add_tab(cx));
+        self.query_page.update(cx, |page, cx| {
+            page.add_tab(cx);
+            page.focus_sql(window, cx)
+        });
         cx.notify();
     }
 
     pub(super) fn new_connection_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.query_page.read(cx).form_open(cx) {
+            self.notice = Some("请先保存或取消当前连接配置".into());
+            cx.notify();
+            return;
+        }
         self.notice = None;
         self.leave_overlays();
         // 表单在查询页里渲染；先收起对象预览、建表草稿和表数据页，否则弹层会被盖住。
@@ -614,6 +626,9 @@ impl SuperLinkApp {
     }
 
     pub(super) fn history_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.park_workbench(cx) {
+            return;
+        }
         self.notice = None;
         self.leave_overlays();
         self.workspace = Workspace::Sql;

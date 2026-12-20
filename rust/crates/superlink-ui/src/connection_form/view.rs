@@ -38,6 +38,8 @@ impl ConnectionForm {
                     .flex_col()
                     .w(px(640.0))
                     .h(px(520.0))
+                    .max_h(gpui::relative(0.94))
+                    .max_w(gpui::relative(0.96))
                     .rounded_lg()
                     .bg(theme.surface)
                     .border_1()

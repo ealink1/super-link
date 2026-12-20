@@ -1,72 +1,49 @@
 //! Coalesced, ordered autosave. The UI reads its snapshot and never waits for SQLite.
+use crate::autosave::Autosave;
 use crate::profiles::ServiceResult;
 use std::{
     collections::HashMap,
-    sync::{Arc, Condvar, Mutex, RwLock},
+    sync::{Arc, RwLock},
 };
 use superlink_domain::Draft;
 use superlink_infra::{Store, StoreError};
-#[derive(Default)]
-struct Pending {
-    items: HashMap<String, Option<Draft>>,
-    stopping: bool,
-    busy: bool,
-    error: Option<String>,
-}
+
 pub struct DraftService {
     cache: RwLock<HashMap<String, Draft>>,
-    pending: Arc<(Mutex<Pending>, Condvar)>,
-    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    writer: Autosave<Option<Draft>>,
 }
+
 impl DraftService {
     pub fn new(store: Arc<Store>) -> Self {
         let cache = RwLock::new(
             store
-                .drafts()
+                .open_drafts()
                 .unwrap_or_default()
                 .into_iter()
                 .map(|d| (d.id.clone(), d))
                 .collect(),
         );
-        let pending = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
-        let work = pending.clone();
-        let worker = std::thread::spawn(move || {
-            loop {
-                let (lock, ready) = &*work;
-                let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while pending.items.is_empty() && !pending.stopping {
-                    pending = ready.wait(pending).unwrap_or_else(|e| e.into_inner());
-                }
-                let items = std::mem::take(&mut pending.items);
-                pending.busy = true;
-                pending.error = None;
-                let stop = pending.stopping;
-                drop(pending);
-                for (id, draft) in items {
-                    let result = match draft {
-                        Some(draft) => store.save_draft(&draft).map(|_| ()),
-                        None => store.delete_draft(&id),
-                    };
-                    if let Err(error) = result {
-                        lock.lock().unwrap_or_else(|e| e.into_inner()).error =
-                            Some(error.to_string());
-                    }
-                }
-                {
-                    let mut pending = lock.lock().unwrap_or_else(|e| e.into_inner());
-                    pending.busy = false;
-                    ready.notify_all();
-                }
-                if stop {
-                    break;
-                }
+        let writer = Autosave::new(move |id, draft: &Option<Draft>| {
+            match draft {
+                Some(draft) => store.save_draft(draft).map(|_| ()),
+                None => store.delete_draft(id),
             }
+            .map_err(|error| error.to_string())
         });
-        Self {
-            cache,
-            pending,
-            worker: Mutex::new(Some(worker)),
-        }
+        Self { cache, writer }
+    }
+
+    pub fn for_profile(&self, profile_id: &str) -> Vec<Draft> {
+        let mut drafts = self
+            .cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|draft| draft.profile_id == profile_id && !draft.closed)
+            .cloned()
+            .collect::<Vec<_>>();
+        drafts.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        drafts
     }
     pub fn list(&self) -> ServiceResult<Vec<Draft>> {
         let mut drafts = self
@@ -85,61 +62,22 @@ impl DraftService {
         }
         let mut saved = draft.clone();
         saved.updated_at = Some(chrono::Utc::now());
-        self.cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(saved.id.clone(), saved.clone());
-        let (lock, ready) = &*self.pending;
-        lock.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .items
-            .insert(saved.id.clone(), Some(saved.clone()));
-        ready.notify_one();
+        let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        cache.insert(saved.id.clone(), saved.clone());
+        self.writer.enqueue(saved.id.clone(), Some(saved.clone()));
         Ok(saved)
     }
     pub fn delete(&self, id: &str) -> ServiceResult<()> {
-        self.cache
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
-        let (lock, ready) = &*self.pending;
-        lock.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .items
-            .insert(id.into(), None);
-        ready.notify_one();
+        let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        cache.remove(id);
+        self.writer.enqueue(id.into(), None);
         Ok(())
     }
     pub fn flush(&self) -> Result<(), String> {
-        let (lock, ready) = &*self.pending;
-        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while state.busy || !state.items.is_empty() {
-            state = ready.wait(state).unwrap_or_else(|e| e.into_inner());
-        }
-        if let Some(error) = state.error.clone() {
-            Err(error)
-        } else {
-            Ok(())
-        }
+        self.writer.flush()
     }
-
     pub fn persistence_error(&self) -> Option<String> {
-        self.pending
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .error
-            .clone()
-    }
-}
-impl Drop for DraftService {
-    fn drop(&mut self) {
-        let (lock, ready) = &*self.pending;
-        lock.lock().unwrap_or_else(|e| e.into_inner()).stopping = true;
-        ready.notify_one();
-        if let Some(worker) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = worker.join();
-        }
+        self.writer.error()
     }
 }
 #[cfg(test)]
@@ -185,5 +123,32 @@ mod tests {
         assert_eq!(drafts[0].text, "99");
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unrelated_success_does_not_hide_a_failed_draft_and_flush_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path().join("state.db")).unwrap());
+        let service = DraftService::new(store.clone());
+        let draft = Draft {
+            id: "first".into(),
+            profile_id: "missing".into(),
+            text: "SELECT 1".into(),
+            ..Default::default()
+        };
+        service.save(&draft).unwrap();
+        assert!(service.flush().is_err());
+        service.delete("unrelated").unwrap();
+        assert!(service.flush().is_err());
+        assert!(service.persistence_error().is_some());
+        store
+            .save_profile(&superlink_domain::Profile {
+                id: "missing".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        service.flush().unwrap();
+        assert!(service.persistence_error().is_none());
+        assert_eq!(store.drafts().unwrap()[0].text, draft.text);
     }
 }

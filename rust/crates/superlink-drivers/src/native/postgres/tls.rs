@@ -23,6 +23,7 @@ pub(super) fn ssl_mode(config: &ConnectionConfig) -> Result<SslMode, DriverError
     };
     // 兼容旧版 Go 配置里的 required / disabled / preferred 等写法。
     match raw.as_str() {
+        "allow" | "prefer" | "preferred" if config.use_ssl => Ok(SslMode::Require),
         "disable" | "disabled" | "allow" | "prefer" | "preferred" | "false" | "off" | "none" => {
             Ok(SslMode::Plain)
         }

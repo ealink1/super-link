@@ -300,3 +300,137 @@ fn rejects_legacy_workspace_with_unknown_schema() {
     assert!(!target.import_legacy(&legacy_path).unwrap());
     assert!(target.profiles().unwrap().is_empty());
 }
+
+#[test]
+fn empty_legacy_placeholder_does_not_hide_the_current_workspace() {
+    let (dir, current) = temp_store();
+    seed_profile(&current);
+    fs::File::create(dir.path().join("state.sqlite")).unwrap();
+    assert_eq!(workspace_path(dir.path()), current.path());
+}
+
+#[test]
+fn future_schema_is_refused_without_changing_journal_mode() {
+    let dir = TestDir::new();
+    let path = dir.path().join("state.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=99;")
+        .unwrap();
+    drop(db);
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::NewerSchema(99))
+    ));
+    assert!(fs::read(&path).unwrap() == before);
+}
+
+#[test]
+fn v1_import_and_in_place_upgrade_preserve_drafts_history_and_references() {
+    let dir = TestDir::new();
+    let old = dir.path().join("state.sqlite");
+    let legacy = Store::open(&old).unwrap();
+    let p = seed_profile(&legacy);
+    legacy
+        .save_draft(&Draft {
+            id: "d".into(),
+            profile_id: p.id.clone(),
+            text: "SELECT 42".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    legacy
+        .add_history(&History {
+            profile_id: p.id.clone(),
+            text: "SELECT 1".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    legacy
+        .set_setting("ui.appearance", &serde_json::json!("dark"))
+        .unwrap();
+    legacy.lock().execute_batch("DROP TABLE notebook; DROP TABLE shell_hosts; DROP TABLE saved_queries; PRAGMA user_version=1;").unwrap();
+    drop(legacy);
+    let target = Store::open(dir.path().join("state.db")).unwrap();
+    target
+        .set_setting("theme", &serde_json::json!("light"))
+        .unwrap();
+    assert!(target.import_legacy(&old).unwrap());
+    assert!(target.setting("theme").unwrap().unwrap() == "light");
+    assert!(!target.import_legacy(&old).unwrap());
+    for db in [
+        target,
+        Store::open(&old).unwrap(),
+        Store::open(&old).unwrap(),
+    ] {
+        let saved = db.profile(&p.id).unwrap();
+        assert!(saved.secret_ref == p.secret_ref && saved.revision == p.revision);
+        assert!(db.drafts().unwrap()[0].text == "SELECT 42");
+        assert_eq!(db.history(&p.id, 10).unwrap().len(), 1);
+        assert!(db.all_saved_queries().unwrap().is_empty());
+        assert!(db.notebook_ref().unwrap().is_none());
+    }
+}
+
+#[test]
+fn interrupted_schema_upgrade_does_not_advance_the_version() {
+    let dir = TestDir::new();
+    let path = dir.path().join("state.db");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE saved_queries(incompatible INTEGER);")
+        .unwrap();
+    drop(db);
+    assert!(Store::open(&path).is_err());
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(table_columns(&db, "main", "profiles").unwrap().is_empty());
+}
+
+#[test]
+fn incomplete_current_schema_is_not_treated_as_a_new_workspace() {
+    let (dir, store) = temp_store();
+    store.lock().execute_batch("DROP TABLE drafts").unwrap();
+    drop(store);
+    assert!(Store::open(dir.path().join("state.db")).is_err());
+}
+
+#[test]
+fn startup_keeps_large_tab_orders_and_excludes_closed_drafts_without_deleting_them() {
+    let (_dir, store) = temp_store();
+    let profile = seed_profile(&store);
+    let order: Vec<_> = (0..300).map(|i| format!("tab-{i}")).collect();
+    store
+        .lock()
+        .execute_batch(
+            "WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<6000)
+        INSERT INTO settings SELECT 'fixture.'||n,'true' FROM rows;",
+        )
+        .unwrap();
+    let key = format!("sql.tabOrder.{}", profile.id);
+    store.set_setting(&key, &serde_json::json!(order)).unwrap();
+    assert_eq!(
+        store.settings_snapshot().unwrap()[&key],
+        serde_json::json!(order)
+    );
+    {
+        let mut db = store.lock();
+        let tx = db.transaction().unwrap();
+        for i in 0..1200 {
+            let id = format!("tab-{i}");
+            let draft = serde_json::json!({"profileId":profile.id,"id":id,"closed":i>=300});
+            tx.execute(
+                "INSERT INTO drafts VALUES(?,?,?)",
+                params![id, profile.id, draft.to_string()],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let open = store.open_drafts().unwrap();
+    assert_eq!(open.into_iter().map(|d| d.id).collect::<Vec<_>>(), order);
+    assert_eq!(store.drafts().unwrap().len(), 1200);
+}

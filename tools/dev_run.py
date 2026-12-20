@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Build/restart the repository's application using the shared local workspace."""
+"""Build/restart the repository's application using an isolated development workspace by default."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import tempfile
+import tomllib
 import os
 from pathlib import Path
 import plistlib
@@ -10,7 +13,7 @@ import time
 import shutil
 import subprocess
 import json
-from release_platforms import digest, platform_drivers
+from release_platforms import DRIVERS, agent_build_args, agent_package, digest, platform_drivers
 
 ROOT = Path(__file__).resolve().parent.parent
 DEV = ROOT / 'bin' / 'dev'
@@ -53,6 +56,68 @@ def release_children(children):
             time.sleep(0.05)
 
 
+def probe_driver(path, kind, checksum):
+    probe = subprocess.run([str(path)], input='{"id":1,"method":"metadata"}\n',
+                           text=True, capture_output=True, check=True, timeout=15)
+    meta = json.loads(probe.stdout)['data']
+    if (meta.get('implementation') != 'rust' or meta.get('driverType') != kind
+            or meta.get('protocolSchema') != 'json-lines-v3-rust' or not meta.get('agentRevision')):
+        raise RuntimeError(f'{kind} development driver identity/protocol mismatch')
+    return dict(type=kind, sha256=checksum, revision=meta['agentRevision'],
+                protocol=meta['protocolSchema'], source='application-bundle')
+
+
+def prepare_drivers(agent, agents, sql_agent=None, service_agent=None):
+    system = {'Darwin': 'darwin', 'Windows': 'windows', 'Linux': 'linux'}[platform.system()]
+    arch = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[platform.machine().lower()]
+    kinds = platform_drivers(system, arch)
+    packages = {name: agent.with_name(name + agent.suffix) for name in map(agent_package, kinds)}
+    packages['superlink-driver-agent'] = agent
+    packages['superlink-sql-agent'] = sql_agent or agent
+    if service_agent:
+        packages['superlink-service-agent'] = service_agent
+    sources = set(packages.values())
+    checksums = {src: digest(src) for src in sources}
+    agents.mkdir(parents=True, exist_ok=True)
+    # Preserve working drivers while validating a new build. Probe even reused
+    # hard links because the filename selects the actual runtime driver.
+    with tempfile.TemporaryDirectory(dir=agents, prefix='.dev-') as directory:
+        stage = Path(directory)
+
+        def prepare(kind):
+            source = packages[agent_package(kind)]
+            checksum = checksums[source]
+            name = kind + '-driver-agent' + agent.suffix
+            current = agents / name
+            if not current.is_symlink() and current.is_file() and source.samefile(current):
+                return probe_driver(current, kind, checksum)
+            candidate = stage / name
+            try:
+                os.link(source, candidate)
+            except OSError:
+                shutil.copy2(source, candidate)
+            return probe_driver(candidate, kind, checksum)
+
+        # Many names are hard links to one executable. Avoid concurrent cold
+        # launches of the same image while keeping independent SDKs parallel.
+        groups = {}
+        for kind in kinds:
+            groups.setdefault(packages[agent_package(kind)], []).append(kind)
+
+        def probe_group(names):
+            return [(kind, prepare(kind)) for kind in names]
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            verified = dict(item for group in workers.map(probe_group, groups.values()) for item in group)
+        records = [verified[kind] for kind in kinds]
+        manifest = dict(schema=1, os=system, arch=arch, drivers=records)
+        for candidate in stage.iterdir():
+            candidate.replace(agents / candidate.name)
+        output = stage / 'bundle.json'
+        output.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        output.replace(agents / output.name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--no-build', action='store_true')
@@ -63,30 +128,10 @@ def main():
     args = parser.parse_args()
     if not args.no_build:
         subprocess.run(['cargo', 'build', '--locked', '--manifest-path', str(ROOT / 'rust/Cargo.toml'),
-                        '-p', 'superlink', '-p', 'superlink-driver-agent', '-j', '2'], cwd=ROOT, check=True)
+                        '-p', 'superlink', *agent_build_args(DRIVERS), '-j', '2'], cwd=ROOT, check=True)
         agent = ROOT / 'rust/target/debug' / ('superlink-driver-agent.exe' if os.name == 'nt' else 'superlink-driver-agent')
-        agent_digest = digest(agent)
-        agents = ROOT / 'bin/drivers'
-        agents.mkdir(parents=True, exist_ok=True)
-        system = {'Darwin': 'darwin', 'Windows': 'windows', 'Linux': 'linux'}[platform.system()]
-        arch = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[platform.machine().lower()]
-        records = []
-        for kind in platform_drivers(system, arch):
-            output = agents / (kind + '-driver-agent' + ('.exe' if os.name == 'nt' else ''))
-            if output.exists():
-                output.unlink()
-            try:
-                os.link(agent, output)
-            except OSError:
-                shutil.copy2(agent, output)
-            probe = subprocess.run([str(output)], input='{"id":1,"method":"metadata"}\n', text=True, capture_output=True, check=True, timeout=15)
-            metadata = json.loads(probe.stdout)['data']
-            if metadata.get('implementation') != 'rust' or metadata.get('driverType') != kind or metadata.get('protocolSchema') != 'json-lines-v3-rust':
-                raise RuntimeError('development driver identity/protocol mismatch')
-            records.append({'type': kind, 'sha256': agent_digest, 'revision': metadata['agentRevision'], 'protocol': metadata['protocolSchema'], 'source': 'application-bundle'})
-        system = {'Darwin': 'darwin', 'Windows': 'windows', 'Linux': 'linux'}[platform.system()]
-        arch = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'amd64', 'amd64': 'amd64'}[platform.machine().lower()]
-        (agents / 'bundle.json').write_text(json.dumps({'schema': 1, 'os': system, 'arch': arch, 'drivers': records}, indent=2) + '\n')
+        prepare_drivers(agent, ROOT / 'bin/drivers', agent.with_name('superlink-sql-agent' + agent.suffix),
+                        agent.with_name('superlink-service-agent' + agent.suffix))
     source = ROOT / 'rust/target/debug' / ('superlink.exe' if os.name == 'nt' else 'superlink')
     DEV.mkdir(parents=True, exist_ok=True)
     executable = source
@@ -97,7 +142,9 @@ def main():
         plist = {'CFBundleIdentifier': 'io.github.ealink1.superlink.development',
                  'CFBundleName': 'SuperLink', 'CFBundleDisplayName': 'SuperLink',
                  'CFBundleExecutable': 'superlink', 'CFBundlePackageType': 'APPL',
-                 'CFBundleShortVersionString': '0.2.16', 'NSHighResolutionCapable': True}
+                 'CFBundleShortVersionString': tomllib.loads(
+                     (ROOT / 'rust/Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'],
+                 'NSHighResolutionCapable': True}
         (bundle / 'Info.plist').write_bytes(plistlib.dumps(plist))
     pid_file = DEV / 'superlink.pid'
     if pid_file.exists():

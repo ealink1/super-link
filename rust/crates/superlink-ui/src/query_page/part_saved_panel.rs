@@ -458,6 +458,7 @@ impl QueryPage {
         cx: &mut Context<Self>,
     ) {
         self.select_profile(profile, cx);
+        self.ensure_blank_tab(cx);
         self.scope = database;
         self.sync_scope_input(cx);
         self.load_sql(sql, cx);
@@ -477,11 +478,11 @@ impl QueryPage {
 
     /// 从结构树点选表后回填查询。
     pub fn load_sql(&mut self, sql: String, cx: &mut Context<Self>) {
-        self.stop_query(cx);
+        self.ensure_blank_tab(cx);
         self.editor
             .update(cx, |editor, cx| editor.set_text(sql, cx));
         self.redacted_notice = None;
-        self.confirm_run = false;
+        self.review = None;
         self.status = "已回填表查询".into();
         cx.notify();
     }

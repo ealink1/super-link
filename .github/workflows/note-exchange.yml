@@ -1,0 +1,68 @@
+name: SuperLink Note portable backups
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/note-exchange.yml'
+      - 'rust/crates/superlink-notes/**'
+      - 'rust/crates/superlink-infra/src/state.rs'
+      - 'rust/Cargo.lock'
+      - 'rust/Cargo.toml'
+      - 'rust/crates/superlink-infra/Cargo.toml'
+      - 'rust/crates/superlink-domain/src/note.rs'
+      - 'rust/crates/superlink-infra/src/secrets.rs'
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+jobs:
+  produce:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CXXFLAGS: ${{ matrix.os == 'windows-2025' && '/std:c++17' || '' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify migration, authentication failures and rollback protection
+        run: cargo test --locked --manifest-path rust/Cargo.toml -p superlink-notes --lib
+      - name: Export and reopen a synthetic notebook
+        env:
+          SL_NOTE_EXPORT: ${{ runner.temp }}/${{ runner.os }}.slnotes
+        run: cargo test --locked --manifest-path rust/Cargo.toml -p superlink-notes --test note_exchange
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ runner.os }}
+          path: ${{ runner.temp }}/${{ runner.os }}.slnotes
+          if-no-files-found: error
+          retention-days: 1
+
+  restore:
+    needs: produce
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CXXFLAGS: ${{ matrix.os == 'windows-2025' && '/std:c++17' || '' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/exchange
+      - name: Restore all three archives under fresh keys and reopen
+        env:
+          SL_NOTE_IMPORT: ${{ runner.temp }}/exchange
+          SL_NOTE_COUNT: '3'
+        run: cargo test --locked --manifest-path rust/Cargo.toml -p superlink-notes --test note_exchange

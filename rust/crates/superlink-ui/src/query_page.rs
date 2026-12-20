@@ -28,7 +28,15 @@ use crate::theme::Theme;
 use superlink_sql::CompletionTable;
 
 mod controls;
+mod detached;
 mod execution;
+mod insights;
+mod manual;
+mod result_tools;
+mod tools;
+pub(crate) use execution::TaskInfo;
+mod run_mode;
+use run_mode::{Review, RunMode};
 mod exporting;
 mod grid;
 mod grid_rows;
@@ -49,7 +57,27 @@ pub(crate) const SCOPE_BUTTON_WIDTH: f32 = 150.0;
 pub(crate) const PROFILE_PILL_WIDTH: f32 = 150.0;
 const SAVED_WIDTH: f32 = 320.0;
 
+#[derive(Default)]
+struct TabView {
+    editor: crate::multiline_editor::EditorState,
+    page: usize,
+    column: usize,
+    widths: HashMap<usize, f32>,
+    horizontal: gpui::ScrollHandle,
+    vertical: gpui::UniformListScrollHandle,
+    row_details: bool,
+    inspected: Option<(usize, usize)>,
+    panel: ResultTab,
+    collapsed: bool,
+    height: Option<f32>,
+    status: Option<SharedString>,
+    redacted: Option<usize>,
+}
+
+#[derive(Default)]
 struct QueryTab {
+    advice: Vec<&'static str>,
+    view: TabView,
     id: String,
     title: String,
     text: String,
@@ -73,6 +101,7 @@ pub enum ResultTab {
     #[default]
     Result,
     Fields,
+    Insights,
     Ddl,
 }
 
@@ -83,15 +112,17 @@ impl ResultTab {
             ResultTab::Params => "参数",
             ResultTab::Result => "结果",
             ResultTab::Fields => "字段",
-            ResultTab::Ddl => "DDL",
+            ResultTab::Insights => "分析",
+            ResultTab::Ddl => "SQL",
         }
     }
 
-    pub const ALL: [ResultTab; 5] = [
+    pub const ALL: [ResultTab; 6] = [
         ResultTab::Log,
         ResultTab::Params,
         ResultTab::Result,
         ResultTab::Fields,
+        ResultTab::Insights,
         ResultTab::Ddl,
     ];
 }
@@ -100,12 +131,16 @@ pub struct QueryProfileChanged(pub String);
 impl gpui::EventEmitter<QueryProfileChanged> for QueryPage {}
 
 pub struct QueryPage {
+    transaction: Option<manual::Transaction>,
     protocol: protocols::ProtocolControls,
+    finished: std::collections::VecDeque<TaskInfo>,
     export_operation: Option<superlink_app::QueryCancel>,
     export_open: bool,
     other_results: Vec<ResultSet>,
     selected_result: usize,
-    operation: Option<superlink_app::QueryCancel>,
+    jobs: HashMap<String, execution::Job>,
+    review: Option<Review>,
+    result_vertical: gpui::UniformListScrollHandle,
     request_generation: u64,
     draft_generation: u64,
     library_generation: u64,
@@ -146,6 +181,7 @@ pub struct QueryPage {
     column_widths: HashMap<usize, f32>,
     column_drag: Option<(usize, gpui::Pixels, f32)>,
     result_horizontal: gpui::ScrollHandle,
+    row_details: bool,
     inspected: Option<(usize, usize)>,
     profiles: Arc<ProfileService>,
     queries: Arc<QueryService>,
@@ -153,6 +189,7 @@ pub struct QueryPage {
     history: Arc<HistoryService>,
     settings: Arc<SettingsService>,
     theme: Theme,
+    tools: tools::Tools,
     editor: Entity<SqlTextEditor>,
     profile: Option<Profile>,
     tab_cache: HashMap<String, (Vec<QueryTab>, usize)>,
@@ -172,8 +209,7 @@ pub struct QueryPage {
     recent_sql: HashMap<i64, String>,
     /// Some(count) while a redacted statement is loaded and needs literals.
     redacted_notice: Option<usize>,
-    /// Waiting for the user to confirm running a statement with placeholders.
-    confirm_run: bool,
+
     /// 新建 / 编辑连接表单。
     connection_form: Entity<ConnectionForm>,
     /// Saved query library panel.
@@ -220,12 +256,61 @@ pub(crate) fn cell_preview(value: &Value, limit: usize) -> String {
 }
 
 impl QueryPage {
+    pub(crate) fn end_drag(&mut self) {
+        self.column_drag = None;
+        self.resizing = None;
+    }
+
     /// 只有执行过查询才展示结果区；之前编辑区独占剩余高度。
     pub(super) fn has_result_output(&self) -> bool {
         self.last_sql.is_some()
             || self.result.is_some()
             || !self.other_results.is_empty()
             || self.error.is_some()
+    }
+
+    pub(crate) fn form_open(&self, cx: &App) -> bool {
+        self.connection_form.read(cx).is_open()
+    }
+    pub(crate) fn quick_connect(
+        &mut self,
+        kind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.connection_form.update(cx, |form, cx| {
+            form.open_picker(window, cx);
+            form.choose_kind(kind, window, cx);
+            if kind == "sqlite" {
+                form.pick_database_file(cx);
+            }
+        });
+        cx.notify();
+    }
+    pub(crate) fn status_details(&self, cx: &App) -> (String, String) {
+        let (row, col) = self.editor.read(cx).caret_position();
+        let location = self
+            .profile
+            .as_ref()
+            .map(|p| {
+                [p.name.as_str(), self.scope.as_str(), self.schema.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            })
+            .unwrap_or_default();
+        let jobs = if self.jobs.is_empty() {
+            String::new()
+        } else {
+            format!("{} 个查询执行中    ", self.jobs.len())
+        };
+        let message = if location.is_empty() {
+            self.status.to_string()
+        } else {
+            format!("{location}    ·    {}", self.status)
+        };
+        (message, format!("{jobs}第 {row} 行，第 {col} 列"))
     }
 
     pub(crate) fn draft_service(&self) -> Arc<DraftService> {
@@ -236,9 +321,7 @@ impl QueryPage {
         cx: &mut Context<Self>,
     ) -> Vec<superlink_app::QueryCancel> {
         let mut cancels = Vec::new();
-        if let Some(cancel) = self.operation.clone() {
-            cancels.push(cancel);
-        }
+        cancels.extend(self.jobs.drain().map(|(_, job)| job.cancel));
         if let Some(cancel) = self.export_operation.take() {
             cancels.push(cancel);
         }
@@ -266,12 +349,16 @@ impl Render for QueryPage {
             }))
             // 库搜索框里的 Esc / Enter / ↑↓ 交给候选列表处理，其余按键照常编辑。
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.scope_key_down(event, window, cx) {
+                if this.scope_key_down(event, window, cx) || this.tool_key(event, window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    if event.pressed_button != Some(gpui::MouseButton::Left) {
+                        this.end_drag();
+                        return;
+                    }
                     if let Some((column, origin, width)) = this.column_drag {
                         this.column_widths.insert(
                             column,
@@ -309,17 +396,24 @@ impl Render for QueryPage {
                     .flex_col()
                     .flex_1()
                     .child(self.toolbar(cx))
+                    .children(self.manual_bar(cx))
+                    .children(self.tools_bar(cx))
                     .child(self.limit_picker_panel(cx))
                     .child(self.run_menu(cx))
                     .children(self.profiles_open.then(|| self.profile_options(cx)))
                     .children(self.protocol_controls(cx))
                     // The confirmation replaces the notice: two stacked amber bars are noise.
                     .children(
-                        (!self.confirm_run)
+                        self.review
+                            .is_none()
                             .then(|| self.redacted_notice.map(|_| self.redacted_banner(cx)))
                             .flatten(),
                     )
-                    .children(self.confirm_run.then(|| self.confirm_bar(cx)))
+                    .children(
+                        self.review
+                            .as_ref()
+                            .map(|review| self.review_panel(review, cx)),
+                    )
                     .child(
                         div()
                             .flex()

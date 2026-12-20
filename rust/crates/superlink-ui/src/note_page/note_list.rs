@@ -3,7 +3,7 @@ use super::*;
 impl NotePage {
     pub(super) fn note_list(&self, group_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let visible = self.visible_notes();
+        let visible = self.visible_rows();
         let title = if self.view == NoteView::Trash {
             "回收站".to_string()
         } else {
@@ -14,25 +14,36 @@ impl NotePage {
         };
         let checked_count = visible
             .iter()
-            .filter(|note| self.checked.contains(&note.id))
+            .filter(|&&i| self.checked.contains(&self.notebook.notes[i].id))
             .count();
         let all_checked = !visible.is_empty() && checked_count == visible.len();
         let some_checked = checked_count > 0;
         let mut list = div()
-            .id("note-list")
             .flex()
             .flex_col()
-            .gap_1()
-            .px_3()
-            .py_3()
+            .px_2()
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.notes_scroll.handle);
-        for note in &visible {
-            list = list.child(self.note_row(note, cx));
+            .overflow_hidden();
+        let count = visible.len();
+        let ids = visible;
+        if !ids.is_empty() {
+            let handle = gpui::UniformListScrollHandle::new();
+            handle.0.borrow_mut().base_handle = self.notes_scroll.handle.clone();
+            list = list.child(
+                gpui::uniform_list(
+                    "note-list",
+                    ids.len(),
+                    cx.processor(move |p, r: std::ops::Range<usize>, _, cx| {
+                        r.filter_map(|i| p.notebook.notes.get(ids[i]).map(|n| p.note_row(n, cx)))
+                            .collect()
+                    }),
+                )
+                .track_scroll(handle)
+                .size_full(),
+            );
         }
-        if visible.is_empty() {
+        if count == 0 {
             list = list.child(
                 div()
                     .flex()
@@ -152,6 +163,56 @@ impl NotePage {
                             .child(div().flex_1().min_w(px(0.)).child(self.search.clone())),
                     ),
             )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .pb_2()
+                    .text_size(px(12.))
+                    .text_color(theme.muted)
+                    .child(
+                        div()
+                            .id("favorites")
+                            .cursor_pointer()
+                            .text_color(if self.desk.favorites {
+                                theme.accent
+                            } else {
+                                theme.muted
+                            })
+                            .child(if self.desk.favorites {
+                                "★ 已收藏"
+                            } else {
+                                "☆ 收藏"
+                            })
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.desk.favorites = !p.desk.favorites;
+                                p.refresh_filter(cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("filter-tag")
+                            .flex_1()
+                            .truncate()
+                            .cursor_pointer()
+                            .child(
+                                self.desk
+                                    .tag
+                                    .as_ref()
+                                    .map_or_else(|| "标签筛选".to_owned(), |s| format!("#{s} ×")),
+                            )
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                if p.desk.tag.take().is_some() {
+                                    p.refresh_filter(cx)
+                                } else {
+                                    p.desk.panel = Some(Panel::Tags);
+                                    cx.notify()
+                                }
+                            })),
+                    ),
+            )
             .child(self.note_group_filters(group_height, cx))
             .child(self.group_resize_handle(group_height, cx))
             .child(
@@ -219,7 +280,7 @@ impl NotePage {
                             .text_size(crate::ui_typography::size(10.5))
                             .font_weight(crate::ui_typography::weight(FontWeight::MEDIUM))
                             .text_color(theme.muted)
-                            .child(format!("{}", visible.len())),
+                            .child(count.to_string()),
                     )
                     .child(div().flex_1())
                     .child(
@@ -230,7 +291,17 @@ impl NotePage {
                             .text_size(crate::ui_typography::size(10.5))
                             .text_color(theme.muted)
                             .child(icons::icon("shell/clock.svg", 11., theme.muted))
-                            .child("最近更新"),
+                            .id("note-sort")
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(theme.accent))
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.desk.sort = (p.desk.sort + 1) % 4;
+                                p.notes_scroll.handle.set_offset(Default::default());
+                                cx.notify();
+                            }))
+                            .child(
+                                ["最近更新", "标题排序", "最近访问", "最早更新"][self.desk.sort],
+                            ),
                     ),
             )
             .child(
@@ -256,10 +327,31 @@ impl NotePage {
         } else {
             note.title.clone()
         };
+        let title = format!(
+            "{}{}{}",
+            if note.pinned { "↑ " } else { "" },
+            if note.starred { "★ " } else { "" },
+            title
+        );
+        let body = note
+            .deferred
+            .as_ref()
+            .map_or(note.body.as_str(), |d| &d.summary);
+        let summary = self
+            .query
+            .snippets
+            .get(&note.id)
+            .cloned()
+            .unwrap_or_else(|| snippet(body, &self.query.needle));
         let date = stamp(note);
         let checked = self.checked.contains(&note.id);
         div()
             .id(SharedString::from(format!("note-{}", note.id)))
+            .on_drag(Moving(note.id.clone()), move |_, _, _, cx| {
+                cx.new(|_| DragLabel(theme))
+            })
+            .h(px(72.))
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap_2()
@@ -311,7 +403,7 @@ impl NotePage {
                                         FontWeight::MEDIUM
                                     }))
                                     .text_color(theme.text)
-                                    .child(title),
+                                    .child(mark(&title, &self.query.needle, theme)),
                             )
                             .children((!date.is_empty()).then(|| {
                                 div()
@@ -321,6 +413,13 @@ impl NotePage {
                                     .text_color(theme.muted)
                                     .child(date)
                             })),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(theme.muted)
+                            .child(mark(&summary, &self.query.needle, theme)),
                     )
                     .child(
                         div()
@@ -339,7 +438,19 @@ impl NotePage {
                                     .text_size(crate::ui_typography::size(11.))
                                     .text_color(if active { theme.accent } else { theme.muted })
                                     .child(self.group_name(&note.group_id)),
-                            ),
+                            )
+                            .children((!note.tags.is_empty()).then(|| {
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(theme.accent)
+                                    .child(mark(
+                                        &format!("#{}", note.tags),
+                                        &self.query.needle,
+                                        theme,
+                                    ))
+                            })),
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select(&id, cx)))
@@ -368,5 +479,79 @@ impl NotePage {
             }))
             .children(checked.then(|| icons::icon("shell/check.svg", 11., theme.surface)))
             .into_any_element()
+    }
+}
+
+pub(super) struct Moving(pub String);
+struct DragLabel(Theme);
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded_md()
+            .p_2()
+            .bg(self.0.surface)
+            .text_color(self.0.accent)
+            .child("移到分组")
+    }
+}
+
+fn hit(text: &str, needle: &str) -> Option<std::ops::Range<usize>> {
+    if needle.is_empty() {
+        return None;
+    }
+    let start = text.to_lowercase().find(needle)?;
+    let mut consumed = 0;
+    let mut from = None;
+    for (i, c) in text.char_indices() {
+        let len = c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if consumed <= start && consumed + len > start {
+            from = Some(i);
+        }
+        consumed += len;
+        if consumed >= start + needle.len() {
+            return Some(from?..i + c.len_utf8());
+        }
+    }
+    None
+}
+pub(super) fn snippet(text: &str, needle: &str) -> String {
+    let start = hit(text, needle).map_or(0, |r| {
+        text[..r.start]
+            .char_indices()
+            .rev()
+            .nth(10)
+            .map_or(0, |(i, _)| i)
+    });
+    text[start..]
+        .trim_start()
+        .chars()
+        .take(84)
+        .collect::<String>()
+        .replace(['\r', '\n', '\t'], " ")
+}
+fn mark(text: &str, needle: &str, theme: Theme) -> gpui::StyledText {
+    gpui::StyledText::new(text.to_owned()).with_highlights(hit(text, needle).map(|r| {
+        (
+            r,
+            gpui::HighlightStyle {
+                color: Some(theme.accent),
+                background_color: Some(theme.accent_soft),
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            },
+        )
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn matching_snippets_use_valid_source_boundaries() {
+        let body = format!("{}İnput🙂简报", "长文".repeat(140));
+        let excerpt = snippet(&body, "🙂简");
+        let range = hit(&excerpt, "🙂简").unwrap();
+        assert_eq!(&excerpt[range], "🙂简");
+        assert!(excerpt.len() < 100);
     }
 }

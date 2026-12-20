@@ -140,6 +140,34 @@ mod tests {
                 .rows,
             vec![vec![json!("a")]]
         );
+        // A concurrent edit kept the same primary key. Neither the stale
+        // update nor a preceding valid update may survive.
+        let mut guarded = changes;
+        guarded.check_original = true;
+        guarded.rows[1] = superlink_sql::RowChange {
+            kind: "update".into(),
+            original: json!({"id":2,"v":"outdated"}).as_object().unwrap().clone(),
+            values: json!({"v":"replacement"}).as_object().unwrap().clone(),
+        };
+        assert!(
+            service
+                .apply_data_changes(&profile, &credentials, &guarded, &info, &QueryCancel::new())
+                .is_err()
+        );
+        assert_eq!(
+            service
+                .execute(&profile, &credentials, "SELECT v FROM t ORDER BY id", 10)
+                .unwrap()
+                .rows,
+            vec![vec![json!("a")], vec![json!("b")]]
+        );
+        guarded.rows[1].original.insert("v".into(), json!("b"));
+        assert_eq!(
+            service
+                .apply_data_changes(&profile, &credentials, &guarded, &info, &QueryCancel::new())
+                .unwrap(),
+            2
+        );
         let _ = std::fs::remove_file(path);
     }
 }

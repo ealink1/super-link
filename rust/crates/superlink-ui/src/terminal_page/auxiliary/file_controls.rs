@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{Div, Stateful};
 
-pub(super) fn button(
+pub(in crate::terminal_page) fn button(
     theme: Theme,
     id: &'static str,
     enabled: bool,
@@ -27,7 +27,7 @@ pub(super) fn button(
         .hover(move |d| if enabled { d.opacity(0.8) } else { d })
 }
 
-pub(super) fn input(editor: Entity<SqlEditor>, theme: Theme) -> Div {
+pub(in crate::terminal_page) fn input(editor: Entity<SqlEditor>, theme: Theme) -> Div {
     div()
         .flex()
         .items_center()

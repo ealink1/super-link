@@ -87,9 +87,10 @@ impl QueryPage {
                         div()
                             .id(("column-divider", index))
                             .absolute()
-                            .right(px(-2.5))
+                            .right(px(0.))
                             .top(px(0.))
-                            .w(px(5.))
+                            .w(px(8.))
+                            .hover(move |s| s.bg(theme.accent_soft))
                             .h_full()
                             .cursor(gpui::CursorStyle::ResizeLeftRight)
                             .on_mouse_down(
@@ -184,6 +185,7 @@ impl QueryPage {
                                     )
                                 }),
                             )
+                            .track_scroll(self.result_vertical.clone())
                             .flex_1()
                             .min_h(px(0.))
                             .w_full()
@@ -203,15 +205,36 @@ impl QueryPage {
                 div()
                     .flex()
                     .flex_col()
-                    .max_h(px(140.))
+                    .max_h(px(if self.row_details { 200. } else { 140. }))
                     .p_2()
                     .border_t_1()
                     .border_color(theme.border)
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_3()
-                            .child(format!("行 {} · {}", row + 1, result.columns[column].name))
+                            .child(div().max_w(px(180.)).truncate().child(format!(
+                                "行 {} · {}",
+                                row + 1,
+                                result.columns[column].name
+                            )))
+                            .child(
+                                div()
+                                    .id("query-row-details")
+                                    .cursor_pointer()
+                                    .text_color(theme.accent)
+                                    .child(if self.row_details {
+                                        "单元格"
+                                    } else {
+                                        "行详情"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.row_details = !this.row_details;
+                                        cx.notify()
+                                    })),
+                            )
+                            .child(self.cell_tools(row, column, cx))
                             .child(
                                 div()
                                     .id("copy-inspected-cell")
@@ -243,12 +266,25 @@ impl QueryPage {
                                     })),
                             ),
                     )
-                    .child(
+                    .child(if self.row_details {
+                        crate::row_details::fields(
+                            result.columns.len(),
+                            row,
+                            theme,
+                            |page| page.result.as_ref(),
+                            |page, r, c| {
+                                page.inspected = Some((r, c));
+                                page.row_details = false
+                            },
+                            cx,
+                        )
+                    } else {
                         div()
                             .id("cell-inspector-scroll")
                             .overflow_y_scroll()
-                            .child(crate::text::shorten(&cell_text(value), 16_384)),
-                    ),
+                            .child(crate::query_page::cell_preview(value, 16_384))
+                            .into_any_element()
+                    }),
             );
         }
         panel.into_any_element()

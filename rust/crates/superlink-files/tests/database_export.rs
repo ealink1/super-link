@@ -329,23 +329,25 @@ fn confirmed_replacement_publishes_only_a_complete_dump() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
-    let cancel = CancelFlag::new();
-    assert!(
-        database_export::save_configured(
-            &cancel,
-            &Fixture::new(false),
-            &profile(),
-            "demo",
-            &path,
-            options,
-            Some(&mut |p| {
-                if p.phase == "导出表数据" {
-                    cancel.cancel();
-                }
-            })
-        )
-        .is_err()
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    for phase in ["导出表数据", "写入文件并校验"] {
+        let cancel = CancelFlag::new();
+        assert!(
+            database_export::save_configured(
+                &cancel,
+                &Fixture::new(false),
+                &profile(),
+                "demo",
+                &path,
+                options,
+                Some(&mut |p| {
+                    if p.phase == phase {
+                        cancel.cancel();
+                    }
+                })
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

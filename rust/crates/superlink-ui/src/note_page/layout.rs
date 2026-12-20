@@ -3,6 +3,37 @@ use super::*;
 impl Render for NotePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        if self.closing {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.surface)
+                .text_color(theme.text)
+                .child("正在完成笔记保存…")
+                .into_any_element();
+        }
+        if let Some(view) = self.transfer_view(window, cx) {
+            return view;
+        }
+        if matches!(
+            self.desk.panel,
+            Some(Panel::Draft | Panel::Conflict | Panel::Restore | Panel::History)
+        ) {
+            if !self.delete_focus.is_focused(window) {
+                self.delete_focus.focus(window);
+            }
+            return self
+                .version_view(cx)
+                .track_focus(&self.delete_focus)
+                .into_any_element();
+        }
+        if self.desk.panel != Some(Panel::Tags) {
+            self.desk.remove_tag = None;
+        }
+        self.desk.compact = f32::from(window.viewport_size().width) < 980.;
+        let sidebar = !self.desk.focus && !self.desk.collapsed;
         let (sidebar_width, group_height) = self.pane_sizes(window);
         if self.groups_open && std::mem::take(&mut self.group_focus_pending) {
             self.group_editor.read(cx).focus_handle(cx).focus(window);
@@ -33,7 +64,7 @@ impl Render for NotePage {
                     }
                 }),
             )
-            .child(self.sidebar(sidebar_width, group_height, cx))
+            .children(sidebar.then(|| self.sidebar(sidebar_width, group_height, cx)))
             .child(
                 div()
                     .flex()
@@ -42,14 +73,28 @@ impl Render for NotePage {
                     .min_w(px(0.))
                     .min_h(px(0.))
                     .child(self.note_header(cx))
+                    .children(self.tools_panel(cx))
+                    .children(self.budget_warning().map(|msg| {
+                        div()
+                            .bg(theme.warning_bg)
+                            .text_color(theme.warning_text)
+                            .text_size(px(12.))
+                            .px_3()
+                            .py_1()
+                            .child(msg)
+                    }))
+                    .children(
+                        (self.desk.finding && self.current().is_some()).then(|| self.find_bar(cx)),
+                    )
                     .children(self.move_open.then(|| self.move_panel(cx)))
                     .child(self.content(cx)),
             )
-            .child(self.sidebar_resize_handle(sidebar_width, cx))
+            .children(sidebar.then(|| self.sidebar_resize_handle(sidebar_width, cx)))
             .children(self.groups_open.then(|| self.groups_panel(cx)))
             .children(self.delete_dialog(cx))
             .children(self.move_dialog(cx))
             .children(self.export_dialog(cx))
+            .into_any_element()
     }
 }
 
@@ -57,15 +102,24 @@ impl NotePage {
     fn note_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let error = self.error.is_some();
-        let clean = self.loaded && !error && !self.saving && !self.dirty;
+        let clean = self.loaded && !error && self.pending_save.is_none() && !self.dirty;
         let status = self
             .error
             .clone()
-            .or_else(|| self.notice.clone())
+            .or_else(|| {
+                if self.desk.search_job.is_some() {
+                    return Some("正在检索正文…".into());
+                }
+                if self.dirty {
+                    None
+                } else {
+                    self.notice.clone()
+                }
+            })
             .unwrap_or_else(|| {
                 if !self.loaded {
                     "正在读取本地笔记…".into()
-                } else if self.saving {
+                } else if self.pending_save.is_some() {
                     "正在保存…".into()
                 } else if self.dirty {
                     "有未保存修改".into()
@@ -77,7 +131,7 @@ impl NotePage {
             ("shell/file-code.svg", theme.danger)
         } else if clean {
             ("shell/check.svg", theme.success)
-        } else if self.loaded && (self.saving || self.dirty) {
+        } else if self.loaded && (self.pending_save.is_some() || self.dirty) {
             ("shell/pencil.svg", theme.warning_text)
         } else {
             ("shell/file-code.svg", theme.muted)
@@ -134,19 +188,62 @@ impl NotePage {
                 )
                 .into_any_element()
         };
-        let mut header = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .px_5()
-            .py_3()
-            .min_h(px(56.))
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.surface)
-            .child(left);
+        let mut header =
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .min_h(px(48.))
+                .flex_shrink_0()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+                .child(self.action(
+                    "side",
+                    if self.desk.focus {
+                        "退出专注"
+                    } else if self.desk.collapsed {
+                        "展开侧栏"
+                    } else {
+                        "收起侧栏"
+                    },
+                    |p, cx| {
+                        if p.desk.focus {
+                            p.desk.focus = false;
+                        } else {
+                            p.desk.collapsed = !p.desk.collapsed;
+                        }
+                        cx.notify()
+                    },
+                    cx,
+                ))
+                .child(left)
+                .children((!self.loaded && self.error.is_some()).then(|| {
+                    self.action("repair", "从加密备份还原", |p, cx| p.restore(false, cx), cx)
+                }))
+                .children(
+                    self.desk
+                        .conflict
+                        .then(|| self.action("resolve", "比较冲突", Self::compare, cx)),
+                )
+                .children((!self.desk.focus && self.loaded).then(|| {
+                    self.action(
+                        "tools",
+                        "更多",
+                        |p, cx| {
+                            p.desk.panel = if p.desk.panel.is_some() {
+                                None
+                            } else {
+                                Some(Panel::Tools)
+                            };
+                            cx.notify()
+                        },
+                        cx,
+                    )
+                }));
         if checked_count > 0 {
             header = header
                 .child(self.header_action(
@@ -176,53 +273,8 @@ impl NotePage {
                     cx,
                     |this, cx| this.request_batch_delete(cx),
                 ));
-        } else if self.current().is_some() {
-            // 所有操作都以勾选集合为目标，未勾选时只展示禁用态。
-            header = header
-                .child(self.header_action_disabled(
-                    "note-export-disabled",
-                    "导出",
-                    "superlink/export.svg",
-                ))
-                .child(self.header_action_disabled(
-                    "note-move-disabled",
-                    "移动到分组",
-                    "shell/folder.svg",
-                ))
-                .child(self.header_action_disabled(
-                    "note-delete-disabled",
-                    "删除",
-                    "shell/trash-2.svg",
-                ));
         }
         header.into_any_element()
-    }
-
-    fn header_action_disabled(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        icon: &'static str,
-    ) -> AnyElement {
-        let theme = self.theme;
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(px(32.))
-            .px_3()
-            .flex_shrink_0()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme.border.opacity(0.45))
-            .bg(theme.surface)
-            .opacity(0.45)
-            .text_size(crate::ui_typography::size(12.))
-            .text_color(theme.muted)
-            .child(icons::icon(icon, 13., theme.muted))
-            .child(label)
-            .into_any_element()
     }
 
     fn header_action(

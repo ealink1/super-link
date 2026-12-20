@@ -8,9 +8,9 @@ pub mod icons;
 pub mod multiline_editor;
 pub mod note_page;
 mod query_page;
+mod row_details;
 mod schema_designer;
 mod shell;
-mod shell_style;
 mod shell_workspace;
 mod sql_highlight;
 mod table_layout;
@@ -27,3 +27,5 @@ pub use query_page::QueryPage;
 pub use shell::{HealthHandshake, SuperLinkApp, arg_value, run};
 pub use terminal_page::TerminalPage;
 pub use theme::Theme;
+
+mod window_layout;

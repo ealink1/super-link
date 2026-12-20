@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 
+from freeze_trust import notarize, sign_windows
 from release_platforms import download_record, version_text, RELEASE_PLATFORMS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +40,7 @@ def macos_installer(bundle, dist, version, arch, temporary):
     target = dist / f'SuperLink-{version}-macos-{arch}.dmg'
     run(['hdiutil', 'create', '-ov', '-format', 'UDZO', '-volname',
          f'SuperLink {version}', '-srcfolder', source, target])
+    notarize(target)
     run(['hdiutil', 'verify', target])
     return [(target, 'dmg')]
 
@@ -57,8 +59,10 @@ def windows_installer(bundle, dist, version, arch, temporary):
          f'/DSourceDir={bundle}', f'/DOutputDirectory={dist}', f'/DIconFile={icon}',
          ROOT / 'packaging/windows.iss'])
     target = dist / f'SuperLink-{version}-windows-{arch}-setup.exe'
-    if not target.is_file() or target.read_bytes()[:2] != b'MZ':
-        raise RuntimeError('Windows installer was not generated')
+    with target.open('rb') as stream:
+        if stream.read(2) != b'MZ':
+            raise RuntimeError('Windows installer was not generated')
+    sign_windows(target)
     return [(target, 'setup')]
 
 

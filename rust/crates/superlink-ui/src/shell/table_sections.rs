@@ -30,7 +30,7 @@ impl SuperLinkApp {
                     .flex()
                     .items_center()
                     .gap(px(tree_style::GAP))
-                    .h(px(tree_style::ROW))
+                    .h(px(tree_style::row()))
                     .flex_shrink_0()
                     .pl(px(table_indent
                         + tree_style::INDENT
@@ -41,15 +41,15 @@ impl SuperLinkApp {
                     .cursor_pointer()
                     .rounded_md()
                     .bg(if selected {
-                        gpui::Hsla::from(gpui::rgb(0x17823b)).opacity(0.18)
+                        theme.accent.opacity(0.18)
                     } else {
                         gpui::transparent_black()
                     })
                     .hover(move |s| {
                         s.bg(if selected {
-                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.18)
+                            theme.accent.opacity(0.18)
                         } else {
-                            gpui::Hsla::from(gpui::rgb(0x188038)).opacity(0.10)
+                            theme.accent.opacity(0.10)
                         })
                     })
                     .child(icons::icon(section.icon(), tree_style::ICON, theme.muted))

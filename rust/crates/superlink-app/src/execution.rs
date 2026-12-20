@@ -1,16 +1,18 @@
 //! Complete query operation: validate first, bind values, reuse one connection,
 //! enforce deadlines and release cancellation registrations before returning.
+mod timer;
 use crate::execution_policy::{authorize, split_sql};
 use crate::query::{NativeFlags, NativeKind, native_target};
 use crate::{Credentials, QueryError, QueryService};
 use serde_json::Value;
-use std::sync::mpsc;
-use std::time::Duration;
+#[cfg(test)]
+use std::{sync::mpsc, time::Duration};
 use superlink_domain::{Execution, Family, Profile, ResultSet, resolve};
 use superlink_drivers::{
     DriverSession, NativeClickHouse, NativeElasticsearch, NativeMysql, NativePostgres,
     NativeSqlite, QueryCancel,
 };
+use timer::Timer;
 
 pub(crate) enum Connection {
     Sqlite(NativeSqlite),
@@ -29,6 +31,31 @@ impl Connection {
             _ => false,
         }
     }
+    pub(crate) fn query_bounded(
+        &mut self,
+        sql: &str,
+        args: &[Value],
+        limit: u32,
+        memory: &mut superlink_drivers::budget::ResultBudget,
+        cancel: &QueryCancel,
+    ) -> Result<ResultSet, QueryError> {
+        if let Self::Sqlite(driver) = self {
+            return Ok(driver.query_with_budget(sql, args, limit, memory)?);
+        }
+        let mut result = self.query(sql, args, limit)?;
+        check_cancel(cancel)?;
+        let allowed = result
+            .rows
+            .iter()
+            .take_while(|row| memory.accept(row))
+            .count();
+        if allowed < result.rows.len() {
+            result.rows.truncate(allowed);
+            result.truncated = true;
+        }
+        Ok(result)
+    }
+
     pub(crate) fn query(
         &mut self,
         sql: &str,
@@ -89,43 +116,32 @@ impl Connection {
 
 pub(crate) struct Operation {
     cancel: QueryCancel,
-    stop: Option<mpsc::Sender<()>>,
-    timer: Option<std::thread::JoinHandle<()>>,
+    timer: Option<Timer>,
 }
 
 impl Operation {
+    // A socket timeout can beat dispatch of the watchdog interrupt.
+    // Recheck the original budget before starting another blocking call.
+    pub(crate) fn check(&self) -> Result<&QueryCancel, QueryError> {
+        if self.timer.as_ref().is_some_and(Timer::expired) {
+            return Err(QueryError::Cancelled);
+        }
+        check_cancel(&self.cancel)?;
+        Ok(&self.cancel)
+    }
+
     pub(crate) fn new(cancel: &QueryCancel, seconds: u32) -> Self {
         cancel.begin();
-        let mut operation = Self {
+        Self {
             cancel: cancel.clone(),
-            stop: None,
-            timer: None,
-        };
-        if seconds > 0 {
-            let (sender, receiver) = mpsc::channel();
-            let cancel = cancel.clone();
-            operation.stop = Some(sender);
-            operation.timer = Some(std::thread::spawn(move || {
-                if matches!(
-                    receiver.recv_timeout(Duration::from_secs(seconds.into())),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    cancel.cancel();
-                }
-            }));
+            timer: (seconds > 0).then(|| Timer::start(cancel, seconds)),
         }
-        operation
     }
 }
 
 impl Drop for Operation {
     fn drop(&mut self) {
-        if let Some(sender) = self.stop.take() {
-            let _ = sender.send(());
-        }
-        if let Some(timer) = self.timer.take() {
-            let _ = timer.join();
-        }
+        drop(self.timer.take());
         self.cancel.clear();
         self.cancel.finish();
     }
@@ -138,6 +154,41 @@ impl QueryService {
         credentials: &Credentials,
         request: &Execution,
         cancel: &QueryCancel,
+    ) -> Result<Vec<ResultSet>, QueryError> {
+        self.execute_inner(profile, credentials, request, cancel, None)
+    }
+
+    /// Deliver owned prefixes for a single result-producing read. The final
+    /// ResultSet contains its metadata and only the unsent tail. Discard all
+    /// prefixes on error. Returning false stops the request without replay.
+    pub fn execute_progress(
+        &self,
+        profile: &Profile,
+        credentials: &Credentials,
+        request: &Execution,
+        cancel: &QueryCancel,
+        mut deliver: impl FnMut(ResultSet) -> bool,
+    ) -> Result<Vec<ResultSet>, QueryError> {
+        let mut send = |chunk| {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            if !deliver(chunk) {
+                cancel.cancel();
+                return false;
+            }
+            !cancel.is_cancelled()
+        };
+        self.execute_inner(profile, credentials, request, cancel, Some(&mut send))
+    }
+
+    fn execute_inner(
+        &self,
+        profile: &Profile,
+        credentials: &Credentials,
+        request: &Execution,
+        cancel: &QueryCancel,
+        deliver: Option<&mut dyn FnMut(ResultSet) -> bool>,
     ) -> Result<Vec<ResultSet>, QueryError> {
         if request.revision != 0 && request.revision != profile.revision {
             return Err(QueryError::Policy("连接配置已修改，请重新执行".into()));
@@ -155,19 +206,156 @@ impl QueryService {
         } else {
             vec![request.text.clone()]
         };
+        let batch = crate::batch::Batch::prepare(request, dialect, &statements)?;
         for sql in &statements {
             authorize(&current, sql, request.write, &request.action).map_err(QueryError::Policy)?;
         }
         if !request.args.is_empty() && statements.len() != 1 {
             return Err(QueryError::Policy("绑定参数时请选中一条语句执行".into()));
         }
-        let prepared: Vec<_> = statements
-            .iter()
-            .map(|sql| bind_named(sql, dialect, &request.parameters))
-            .collect::<Result<_, _>>()
-            .map_err(QueryError::Policy)?;
-        let _operation = Operation::new(cancel, current.config.query_timeout);
+        // Only SQL accepts placeholder binding. Redis keys and JSON commands
+        // can contain literal colons, including ones followed by identifiers.
+        let prepared = if sql_family {
+            statements
+                .iter()
+                .map(|sql| bind_named(sql, dialect, &request.parameters))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(QueryError::Policy)?
+        } else {
+            if !request.parameters.is_empty() || !request.args.is_empty() {
+                return Err(QueryError::Policy(
+                    "非 SQL 命令不支持绑定参数，请清空参数面板".into(),
+                ));
+            }
+            statements
+                .into_iter()
+                .map(|command| (command, Vec::new()))
+                .collect()
+        };
+        let operation = Operation::new(cancel, current.config.query_timeout);
         check_cancel(cancel)?;
+        let single = sql_family
+            && prepared.len() == 1
+            && matches!(batch, crate::batch::Batch::Normal)
+            && prepared[0].0.split_whitespace().next().is_some_and(|word| {
+                word.eq_ignore_ascii_case("select") || word.eq_ignore_ascii_case("with")
+            })
+            && (!request.write || !crate::execution_policy::is_write(&prepared[0].0));
+        let limit = request.max_rows.clamp(1, 100_000);
+        let mut budget = superlink_drivers::budget::ResultBudget::default();
+        if single && let Some(key) = self.reader_key(&current, credentials, &request.scope) {
+            let (sql, named) = &prepared[0];
+            let args = if request.args.is_empty() {
+                named
+            } else {
+                &request.args
+            };
+            return self.with_reader(key, cancel, |reader| {
+                let rows = match deliver {
+                    Some(send) => {
+                        superlink_drivers::budget::DisplayRows::new(&mut budget, Some(send))
+                    }
+                    None => superlink_drivers::budget::DisplayRows::new(&mut budget, None),
+                };
+                Ok(vec![reader.db.query_display(sql, args, limit, rows)?])
+            });
+        }
+        let poolable = single && crate::readers::server::eligible(&current, &prepared[0].0);
+        let key = if poolable {
+            self.server_key(&current, credentials, &request.scope)?
+        } else {
+            None
+        };
+        let combined = key.is_some()
+            && request.schema.is_empty()
+            && match current.config.kind.as_str() {
+                "mysql" | "mariadb" => !prepared[0].0.contains(';'),
+                "postgres" => {
+                    request.args.is_empty()
+                        && prepared[0].1.is_empty()
+                        && NativePostgres::can_combine_reader(&prepared[0].0)
+                }
+                _ => false,
+            };
+        let run = |connection: &mut Connection| {
+            check_cancel(cancel)?;
+            if !request.schema.is_empty()
+                && (current.config.kind == "postgres"
+                    || matches!(
+                        native_target(dialect, NativeFlags::from_env()),
+                        Some(NativeKind::Postgres)
+                    ))
+            {
+                let quoted = superlink_sql::quote_identifier(dialect, &request.schema)
+                    .map_err(|e| QueryError::Policy(e.to_string()))?;
+                connection.query(&format!("SET search_path TO {quoted}"), &[], 1)?;
+            }
+            if single && let Some(send) = deliver {
+                let (sql, named) = &prepared[0];
+                let args = if request.args.is_empty() {
+                    named
+                } else {
+                    &request.args
+                };
+                let rows = superlink_drivers::budget::DisplayRows::new(&mut budget, Some(send));
+                let start = std::time::Instant::now();
+                let result = match connection {
+                    Connection::Sqlite(db) => Some(db.query_display(sql, args, limit, rows)),
+                    Connection::Postgres(db) => Some(db.query_display(sql, args, limit, rows)),
+                    Connection::Mysql(db) => Some(db.query_display(sql, args, limit, rows)),
+                    Connection::Agent(db)
+                        if matches!(db.kind(), "postgres" | "mysql" | "mariadb" | "sqlite") =>
+                    {
+                        Some(db.query_display(sql, args, limit, rows))
+                    }
+                    _ => None,
+                };
+                if let Some(result) = result {
+                    check_cancel(cancel)?;
+                    let mut result = result?;
+                    result.duration_ns = start.elapsed().as_nanos() as u64;
+                    return Ok(vec![result]);
+                }
+            }
+            batch.run(connection, |connection| {
+                let limit = request.max_rows.clamp(1, 100_000);
+                let mut results = Vec::new();
+                let mut remaining = limit;
+                let mut memory = superlink_drivers::budget::ResultBudget::default();
+                for (sql, named) in prepared {
+                    check_cancel(cancel)?;
+                    let args = if request.args.is_empty() {
+                        &named
+                    } else {
+                        &request.args
+                    };
+                    let start = std::time::Instant::now();
+                    let result =
+                        connection.query_bounded(&sql, args, remaining.max(1), &mut memory, cancel);
+                    check_cancel(cancel)?;
+                    let mut result = result?;
+                    result.duration_ns = start.elapsed().as_nanos() as u64;
+                    if remaining == 0 {
+                        result.rows.clear();
+                        result.truncated = true;
+                    }
+                    remaining = remaining.saturating_sub(result.rows.len() as u32);
+                    results.push(result);
+                }
+                check_cancel(cancel)?;
+                Ok(results)
+            })
+        };
+        if let Some(key) = key {
+            return self.with_server_reader(
+                key,
+                &current,
+                credentials,
+                &operation,
+                combined,
+                |r| run(&mut r.db),
+            );
+        }
         let mut connection = if current.config.kind == "elasticsearch"
             && !NativeElasticsearch::supports_request(&request.text)
         {
@@ -175,48 +363,7 @@ impl QueryService {
         } else {
             self.open_operation(&current, credentials, cancel)?
         };
-        check_cancel(cancel)?;
-        if !request.schema.is_empty()
-            && matches!(
-                native_target(dialect, NativeFlags::from_env()),
-                Some(NativeKind::Postgres)
-            )
-        {
-            let quoted = superlink_sql::quote_identifier(dialect, &request.schema)
-                .map_err(|e| QueryError::Policy(e.to_string()))?;
-            connection.query(&format!("SET search_path TO {quoted}"), &[], 1)?;
-        }
-        let limit = request.max_rows.clamp(1, 100_000);
-        let mut results = Vec::new();
-        let mut remaining = limit;
-        let mut memory = superlink_drivers::budget::ResultBudget::default();
-        for (sql, named) in prepared {
-            check_cancel(cancel)?;
-            let args = if request.args.is_empty() {
-                &named
-            } else {
-                &request.args
-            };
-            let result = connection.query(&sql, args, remaining.max(1));
-            check_cancel(cancel)?;
-            let mut result = result?;
-            if remaining == 0 {
-                result.rows.clear();
-                result.truncated = true;
-            }
-            let allowed = result
-                .rows
-                .iter()
-                .take_while(|row| memory.accept(row))
-                .count();
-            if allowed < result.rows.len() {
-                result.rows.truncate(allowed);
-                result.truncated = true;
-            }
-            remaining = remaining.saturating_sub(result.rows.len() as u32);
-            results.push(result);
-        }
-        Ok(results)
+        run(&mut connection)
     }
 
     pub(crate) fn open_agent_operation(
@@ -226,12 +373,15 @@ impl QueryService {
         cancel: &QueryCancel,
     ) -> Result<DriverSession, QueryError> {
         let kind = profile.config.kind.as_str();
-        let binary = self
-            .agent_path(kind)
-            .ok_or_else(|| QueryError::Unsupported(kind.into()))?;
+        let binary = self.required_agent(kind)?;
         let mut session = DriverSession::open_with_cancel(binary, kind, cancel)?;
-        session.set_cancellation(cancel);
-        session.connect(&credentials.apply(&profile.config))?;
+        let mut config = credentials.apply(&profile.config);
+        if kind == "duckdb" {
+            config.read_only |= profile.read_only;
+        }
+        let connected = session.connect(&config);
+        check_cancel(cancel)?;
+        connected?;
         if superlink_domain::resolve(&profile.config.kind).is_ok_and(|d| d.family == Family::Sql) {
             session.open_sql_session()?;
         }
@@ -245,16 +395,7 @@ impl QueryService {
     ) -> Result<Connection, QueryError> {
         let config = credentials.apply(&profile.config);
         let kind = profile.sql_dialect();
-        let target = if config.use_ssh
-            || config.use_proxy
-            || config.use_http_tunnel
-            || !config.dsn.is_empty()
-            || !config.uri.is_empty()
-        {
-            None
-        } else {
-            native_target(kind, NativeFlags::from_env())
-        };
+        let target = self.operation_target(&config, kind);
         Ok(match target {
             Some(NativeKind::Sqlite) => {
                 let driver = NativeSqlite::open(&config)?;
@@ -300,8 +441,13 @@ pub fn bind_named(
     dialect: &str,
     parameters: &serde_json::Map<String, Value>,
 ) -> Result<(String, Vec<Value>), String> {
+    // Only ':' can introduce a named parameter. Missing parameters must
+    // still be checked when the caller supplied an empty parameter map.
+    if !sql.contains(':') {
+        return Ok((sql.to_owned(), Vec::new()));
+    }
     let tokens = superlink_sql::tokenize(sql);
-    let mut out = String::new();
+    let mut out = String::with_capacity(sql.len());
     let mut args = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
@@ -346,6 +492,53 @@ pub fn bind_named(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn sqlite_statements_share_one_byte_budget_and_preserve_row_limits() {
+        let service = QueryService::new("/missing");
+        let profile = Profile {
+            config: superlink_domain::ConnectionConfig {
+                kind: "sqlite".into(),
+                database: ":memory:".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let run = |text: &str, max_rows| {
+            service
+                .execute_request(
+                    &profile,
+                    &Credentials::default(),
+                    &Execution {
+                        text: text.into(),
+                        max_rows,
+                        ..Default::default()
+                    },
+                    &QueryCancel::new(),
+                )
+                .unwrap()
+        };
+        // Each statement alone fits. Together their JSON rows exceed 32 MiB.
+        let statement = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20) SELECT printf('%.*c',1048576,'x') FROM n";
+        let sets = run(&format!("{statement};{statement}"), 100);
+        assert_eq!((sets[0].rows.len(), sets[1].rows.len()), (20, 11));
+        assert!(!sets[0].truncated && sets[1].truncated);
+        drop(sets);
+        let sets = run("SELECT 1;SELECT 2", 1);
+        assert_eq!(sets[0].rows.len(), 1);
+        assert!(sets[1].truncated && sets[1].rows.is_empty());
+        let sets = run("SELECT printf('%.*c',1048577,'x')", 1);
+        assert!(sets[0].truncated && sets[0].rows.is_empty());
+    }
+
+    #[test]
+    fn binding_without_a_colon_preserves_text_and_missing_names_still_fail() {
+        let sql = "SELECT '中文', $1, ?";
+        let (bound, args) = bind_named(sql, "sqlite", &Default::default()).unwrap();
+        assert_eq!(bound, sql);
+        assert!(args.is_empty());
+        assert!(bind_named("SELECT :missing", "sqlite", &Default::default()).is_err());
+    }
+
     #[test]
     fn dollar_quoted_literals_do_not_bind_or_trigger_writes() {
         let sql = "SELECT $body$:missing DELETE FROM t$body$, :id";
@@ -452,5 +645,76 @@ mod tests {
                 .is_err()
         );
         assert!(!path.exists());
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::time::Instant;
+    use superlink_domain::ConnectionConfig;
+
+    #[test]
+    #[ignore = "requires a built PostgreSQL driver"]
+    fn postgres_handshake_and_catalog_respect_short_timeouts() {
+        let root = std::env::var_os("SUPERLINK_TEST_DRIVERS_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bin/drivers")
+            });
+        let q = QueryService::new(root);
+        // Exclude the OS cold executable verification from the handshake test.
+        drop(
+            superlink_drivers::DriverSession::open(q.agent_path("postgres").unwrap(), "postgres")
+                .unwrap(),
+        );
+        for catalog in [false, true] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let p = Profile {
+                config: ConnectionConfig {
+                    kind: "postgres".into(),
+                    user: "fixture".into(),
+                    host: "127.0.0.1".into(),
+                    port: listener.local_addr().unwrap().port(),
+                    timeout: 5,
+                    query_timeout: 1,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            // Accept the TCP handshake but never complete database negotiation.
+            let (stop, wait) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                listener.set_nonblocking(true).unwrap();
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(5) {
+                    if let Ok((_stream, _)) = listener.accept() {
+                        let _ = wait.recv_timeout(Duration::from_secs(5));
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                false
+            });
+            let start = Instant::now();
+            if catalog {
+                assert!(matches!(
+                    q.databases(&p, &Credentials::default()),
+                    Err(QueryError::Cancelled)
+                ));
+            } else {
+                assert!(
+                    q.execute(&p, &Credentials::default(), "SELECT 1", 10)
+                        .is_err()
+                );
+            }
+            let _ = stop.send(());
+            assert!(server.join().unwrap());
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "handshake exceeded budget"
+            );
+        }
     }
 }
