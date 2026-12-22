@@ -65,3 +65,6 @@ Desktop.ini
 /.openidea/
 /参考/
 /rust/.idea/workspace.xml
+
+# 本地数据库备份
+/goh_backup.sql
