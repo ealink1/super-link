@@ -6,11 +6,50 @@ impl SuperLinkApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.database_export.open {
+        let ui = &self.database_export;
+        if !ui.open {
             return None;
         }
-        let draft = self.database_export.draft.as_ref()?;
-        let theme = self.theme;
+        if let Some(script) = &ui.script {
+            return Some(self.script_panel(script, cx));
+        }
+        let draft = ui.draft.as_ref()?;
+        let t = self.theme;
+        let title = if ui.show_history {
+            "最近导出"
+        } else if draft.table.is_some() {
+            "表导出工作台"
+        } else {
+            "数据库导出工作台"
+        };
+        let mut header = transfer_header(title, draft.profile.name.clone(), draft.target(), t);
+        let mut body = div().flex().flex_col().w_full().p_5().gap_4();
+        let scroll_id = if ui.show_history {
+            body = body.child(self.export_history(cx));
+            "export-history-scroll"
+        } else if ui.active.is_some() || ui.last.is_some() {
+            body = body.child(self.export_progress(cx));
+            "export-task-scroll"
+        } else {
+            header = header.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(t.accent_soft)
+                    .child(text(format_name(draft.format), 12., t.accent)),
+            );
+            body = body
+                .child(self.export_ready())
+                .child(self.export_config(cx));
+            if draft.table.is_none() || draft.mode != Mode::Structure {
+                body = body.child(self.selection_panel(cx));
+            }
+            if let Some(error) = &ui.error {
+                body = body.child(text(error.clone(), 13., t.danger));
+            }
+            "export-settings-scroll"
+        };
         Some(
             div()
                 .absolute()
@@ -23,131 +62,125 @@ impl SuperLinkApp {
                 .child(
                     div()
                         .id("export-workbench")
-                        .w(gpui::relative(0.94))
-                        .max_w(px(1080.))
-                        .h(gpui::relative(0.90))
-                        .max_h(px(780.))
-                        .min_h(px(0.))
+                        .w(gpui::relative(0.92))
+                        .max_w(px(652.))
+                        .max_h(gpui::relative(0.90))
                         .flex()
                         .flex_col()
-                        .rounded(px(FRAME_RADIUS))
+                        .rounded(px(12.))
                         .overflow_hidden()
                         .shadow_lg()
                         .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.canvas)
-                        .text_color(theme.text)
+                        .border_color(t.border)
+                        .bg(t.surface)
+                        .text_color(t.text)
                         .tab_group()
-                        .track_focus(self.database_export.focus.as_ref().expect("export focus"))
-                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        .track_focus(ui.focus.as_ref().expect("export focus"))
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, w, cx| {
                             match event.keystroke.key.as_str() {
-                                "escape" => this.close_export(window, cx),
-                                "tab" => {
-                                    if event.keystroke.modifiers.shift {
-                                        window.focus_prev();
-                                    } else {
-                                        window.focus_next();
-                                    }
+                                "escape" if this.database_export.show_history => {
+                                    this.database_export.show_history = false;
+                                    cx.notify();
                                 }
+                                "escape" => this.close_export(w, cx),
+                                "tab" if event.keystroke.modifiers.shift => w.focus_prev(),
+                                "tab" => w.focus_next(),
                                 _ => {}
                             }
                             cx.stop_propagation();
                         }))
+                        .child(header)
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_3()
-                                .px_5()
-                                .py_3()
-                                .flex_shrink_0()
-                                .bg(theme.surface)
-                                .rounded_t(px(INNER_FRAME_RADIUS))
-                                .border_b_1()
-                                .border_color(theme.border)
-                                .child(
-                                    div()
-                                        .size(px(36.))
-                                        .rounded(px(CONTROL_RADIUS))
-                                        .bg(theme.accent_soft)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icons::icon(
-                                            "shell/file-code.svg",
-                                            19.,
-                                            theme.accent,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(180.))
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .font_weight(crate::ui_typography::weight(
-                                                    FontWeight::SEMIBOLD,
-                                                ))
-                                                .child(text(
-                                                    if draft.table.is_some() {
-                                                        "表导出工作台"
-                                                    } else {
-                                                        "数据库导出工作台"
-                                                    },
-                                                    17.,
-                                                    theme.text,
-                                                )),
-                                        )
-                                        .child(text(
-                                            "配置导出内容，查看任务进度与最近记录。",
-                                            12.,
-                                            theme.muted,
-                                        )),
-                                )
-                                .child(self.export_action(
-                                    "export-close",
-                                    if self.database_export.active.is_some() {
-                                        "收起"
-                                    } else {
-                                        "关闭"
-                                    },
-                                    true,
-                                    |this, window, cx| this.close_export(window, cx),
-                                    cx,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
+                                .id(scroll_id)
                                 .min_h(px(0.))
-                                .child(self.export_config(cx))
-                                .child(
-                                    div()
-                                        .id("export-results-scroll")
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .min_h(px(0.))
-                                        .overflow_y_scroll()
-                                        .p_5()
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .min_w(px(0.))
-                                                .flex()
-                                                .flex_col()
-                                                .gap_4()
-                                                .child(self.export_progress(cx))
-                                                .child(self.export_history(cx)),
-                                        ),
-                                ),
-                        ),
+                                .overflow_y_scroll()
+                                .child(body),
+                        )
+                        .child(self.export_footer(cx)),
                 )
                 .into_any_element(),
         )
+    }
+
+    fn export_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = &self.database_export;
+        let t = self.theme;
+        let mut row = div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .px_5()
+            .py_3()
+            .border_t_1()
+            .border_color(t.border);
+        if ui.active.is_none() {
+            row = row.child(self.export_action(
+                "export-history",
+                if ui.show_history {
+                    "返回工作台"
+                } else {
+                    "最近导出"
+                },
+                !ui.busy(),
+                |this, _, cx| {
+                    this.database_export.show_history = !this.database_export.show_history;
+                    cx.notify();
+                },
+                cx,
+            ));
+        } else {
+            row = row.child(text("收起后任务会在后台继续。", 12., t.muted));
+        }
+        row = row.child(div().flex_1()).child(self.export_action(
+            "export-close",
+            if ui.active.is_some() {
+                "收起"
+            } else {
+                "关闭"
+            },
+            true,
+            |this, w, cx| this.close_export(w, cx),
+            cx,
+        ));
+        if let Some(task) = &ui.active {
+            row = row.child(self.export_action(
+                "export-cancel",
+                if task.cancelling {
+                    "正在取消…"
+                } else {
+                    "取消导出"
+                },
+                !task.cancelling,
+                |this, _, cx| this.cancel_database_export(cx),
+                cx,
+            ));
+        } else if !ui.show_history {
+            let label = if ui.choosing {
+                "正在选择…"
+            } else if ui.last.is_some() {
+                "返回导出设置"
+            } else {
+                "开始导出"
+            };
+            row = row.child(self.export_action(
+                "export-start",
+                label,
+                !ui.busy(),
+                |this, _, cx| {
+                    if this.database_export.last.is_some() {
+                        this.database_export.archive();
+                        cx.notify();
+                    } else {
+                        this.begin_database_export(cx);
+                    }
+                },
+                cx,
+            ));
+        }
+        row.into_any_element()
     }
 }

@@ -6,6 +6,13 @@ no Go source files, Go modules, Go compiler requirement or Go child process.
 SQLite and DuckDB use their bundled native database engines through Rust crates;
 OS frameworks and Cargo dependencies retain their own licenses.
 
+## 2026-12-22 数据库 SQL 导出与运行外部 SQL
+
+参照本地 GoNavi（3bc520b11，Apache-2.0）中 methods_file_export_*、
+methods_file_sql_exec_*、sql_split_stream 与导入导出工作台的行为，在 Rust 和 GPUI 中实现导出格式、
+对象及字段选择、批量导出和外部脚本预检执行。文件标识使用 SuperLink。复用 Cargo.lock 已有的
+flate2 进行流式 gzip 解压，沿用 encoding_rs 解码。未引入 Go 运行时或复制前端资产，保留原有授权声明。
+
 ## 2026-12-19 Note 保存、检索与预览
 
 本地修正加密笔记快照缺失提示、退出保存与版本同步、文档切换及批量导入导出。调整分组检索和 Markdown 预览缓存，继续使用工作区的 pulldown-cmark、GPUI、async-channel 与原子文件写入逻辑。未增加第三方依赖，未更改上游资源、授权声明和笔记存储格式。

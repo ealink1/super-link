@@ -35,8 +35,10 @@ impl SuperLinkApp {
             let mut report = |snapshot: &Progress| {
                 *progress.lock().unwrap_or_else(|e| e.into_inner()) = snapshot.clone()
             };
-            if let Some(table) = &draft.table {
-                queries.export_table_configured(
+            if draft.databases.is_some() {
+                batch::export_databases(&queries, &credentials, &draft, &path, &cancel, &mut report)
+            } else if let Some(table) = &draft.table {
+                queries.export_table_selected(
                     &credentials,
                     TableRequest {
                         profile: &draft.profile,
@@ -47,11 +49,12 @@ impl SuperLinkApp {
                         format: draft.format,
                         options: draft.options,
                     },
+                    &draft.selection,
                     &cancel,
                     Some(&mut report),
                 )
             } else {
-                queries.export_database_configured(
+                queries.export_selected(
                     &credentials,
                     Request {
                         profile: &draft.profile,
@@ -59,7 +62,7 @@ impl SuperLinkApp {
                         path: &path,
                         mode: draft.mode,
                     },
-                    draft.options,
+                    (draft.options, &draft.selection),
                     &cancel,
                     Some(&mut report),
                 )

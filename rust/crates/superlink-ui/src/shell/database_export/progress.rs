@@ -80,14 +80,14 @@ impl SuperLinkApp {
                             .flex_1()
                             .min_w(px(160.))
                             .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
-                            .child(text(format!("导出 {target}"), 17., theme.text)),
+                            .child(text(format!("导出 {target}"), 15., theme.text)),
                     )
                     .child(
                         div()
                             .px_3()
                             .py_1()
                             .rounded_full()
-                            .bg(theme.button)
+                            .bg(color.opacity(0.1))
                             .child(text(status, 12., color)),
                     ),
             )
@@ -122,7 +122,7 @@ impl SuperLinkApp {
                     .child(detail(
                         "导出范围",
                         if state.total > 0 || state.done {
-                            format!("{} 张表", state.total)
+                            format!("{} 个对象", state.total)
                         } else {
                             "尚未读取表统计".into()
                         },
@@ -141,11 +141,11 @@ impl SuperLinkApp {
             .child(text(
                 if active.is_some() || last.is_some() {
                     format!(
-                        "已完成 {}/{} 张表 · {} 行 · {:.1} MiB",
+                        "已完成 {}/{} 个对象 · 累计导出 {} 行 · {}",
                         state.completed_tables,
                         state.total,
                         state.rows,
-                        state.bytes as f64 / 1048576.
+                        size_label(state.bytes)
                     )
                 } else {
                     "尚未开始导出".into()
@@ -153,12 +153,17 @@ impl SuperLinkApp {
                 12.,
                 theme.muted,
             ));
-        if !state.table.is_empty() && active.is_some() {
-            body = body.child(text(
-                format!("当前表：{} · {} 行", state.table, state.table_rows),
-                12.,
-                theme.muted,
-            ));
+        if active.is_some() && !state.table.is_empty() {
+            body = body.child(text(current_object(&state), 12., theme.muted));
+            if state.table_rows.is_none()
+                && let Some((table, rows)) = &state.last_table
+            {
+                body = body.child(text(
+                    format!("最近完成 {table} · 已导出 {rows} 行"),
+                    12.,
+                    theme.muted,
+                ));
+            }
         }
         let task_format = active
             .map(|t| t.draft.format)
@@ -210,20 +215,7 @@ impl SuperLinkApp {
                     ))),
             );
         }
-        if let Some(task) = active {
-            body = body.child(div().flex().justify_end().child(self.export_action(
-                "export-cancel",
-                if task.cancelling {
-                    "正在取消…"
-                } else {
-                    "取消导出"
-                },
-                !task.cancelling,
-                |this, _, cx| this.cancel_database_export(cx),
-                cx,
-            )));
-        }
-        section("当前任务", body.into_any_element(), theme)
+        body.into_any_element()
     }
 }
 fn duration(seconds: u64) -> String {
@@ -233,4 +225,29 @@ fn duration(seconds: u64) -> String {
         seconds / 60 % 60,
         seconds % 60
     )
+}
+
+fn current_object(state: &Progress) -> String {
+    match state.table_rows {
+        Some(rows) => format!("当前对象 {} · 已导出 {rows} 行", state.table),
+        None => format!("当前对象 {}", state.table),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn current_object_only_displays_known_row_counts() {
+        let mut state = Progress {
+            table: "users".into(),
+            rows: 296,
+            ..Default::default()
+        };
+        assert_eq!(current_object(&state), "当前对象 users");
+        state.table_rows = Some(5);
+        assert_eq!(current_object(&state), "当前对象 users · 已导出 5 行");
+        state.table_rows = Some(0);
+        assert_eq!(current_object(&state), "当前对象 users · 已导出 0 行");
+    }
 }

@@ -202,6 +202,7 @@ impl SuperLinkApp {
                 self.monitor.cancel.take(),
                 self.drivers.cancel.take(),
                 self.updates.cancel.take(),
+                self.database_export.script_cancel(),
                 self.database_export
                     .active
                     .as_ref()

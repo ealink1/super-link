@@ -64,6 +64,7 @@ pub fn save_table(
     })?;
     state.bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     state.rows = rows as i64;
+    state.table_rows = Some(state.rows);
     state.done = true;
     state.completed_steps = 1;
     state.completed_tables = 1;

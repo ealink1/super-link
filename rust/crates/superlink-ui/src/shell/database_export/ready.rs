@@ -1,141 +1,104 @@
 use super::*;
 use widgets::*;
 
+impl Draft {
+    fn preview(&self) -> (String, String) {
+        if let Some(names) = &self.databases {
+            return (
+                format!("{} 个数据库", names.len()),
+                "选择保存目录，每个数据库生成一份 SQL 文件".into(),
+            );
+        }
+        let scope = if let Some(table) = &self.table {
+            if self.mode == Mode::Structure {
+                "仅表结构".into()
+            } else if let Some(fields) = self.selection.columns.get(table) {
+                format!("已选 {} 个字段", fields.len())
+            } else {
+                "全部字段".into()
+            }
+        } else if let Some(objects) = &self.selection.objects {
+            format!("已选 {} 个对象", objects.len())
+        } else {
+            "全部表和视图".into()
+        };
+        (self.filename(), format!("{scope} · 开始导出时选择保存位置"))
+    }
+}
+
 impl SuperLinkApp {
     pub(super) fn export_ready(&self) -> AnyElement {
-        let theme = self.theme;
-        let draft = self.database_export.draft.as_ref().expect("export draft");
-        let choosing = self.database_export.choosing;
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .size(px(48.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(CONTROL_RADIUS))
-                            .bg(theme.accent_soft)
-                            .child(icons::icon("shell/file-code.svg", 24., theme.accent)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
-                                    .child(text(draft.target(), 20., theme.text)),
-                            )
-                            .child(text(
-                                if draft.table.is_some() {
-                                    "仅导出当前选中的数据表"
-                                } else {
-                                    "导出当前数据库中的全部数据表"
-                                },
-                                12.,
-                                theme.muted,
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .p_4()
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(theme.canvas)
-                    .child(detail(
-                        "导出内容",
-                        if draft.format == Format::InsertSql {
-                            mode_name(draft.mode)
-                        } else {
-                            "表数据"
-                        },
-                        theme,
-                    ))
-                    .child(detail("输出格式", format_name(draft.format), theme)),
-            );
-        if draft.format == Format::InsertSql && draft.options.drop_existing {
-            body = body.child(text(
-                "已启用 DROP：导入时会删除目标端的同名表。",
-                12.,
-                theme.warning_text,
-            ));
-        }
-        body = body.child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icons::icon("shell/folder.svg", 15., theme.muted))
-                .child(text(
-                    if choosing {
-                        "正在选择输出文件…"
-                    } else {
-                        "点击左下方「开始导出」，选择文件保存位置。"
-                    },
-                    12.,
-                    theme.muted,
-                )),
-        );
+        let t = self.theme;
+        let draft = self.database_export.draft.as_ref().unwrap();
+        let (title, subtitle) = draft.preview();
+        let glyph = if draft.databases.is_some() {
+            "superlink/folder-open.svg"
+        } else if draft.format == Format::InsertSql {
+            "superlink/sql-doc.svg"
+        } else {
+            "superlink/table.svg"
+        };
         div()
             .w_full()
-            .min_w(px(0.))
             .flex()
-            .flex_col()
-            .gap_5()
-            .p_5()
-            .rounded(px(FRAME_RADIUS))
+            .items_center()
+            .gap_3()
+            .p_4()
+            .rounded(px(8.))
+            .bg(t.canvas)
             .border_1()
-            .border_color(theme.border.opacity(0.65))
-            .bg(theme.surface)
+            .border_color(t.border)
+            .child(icons::icon(glyph, 27., t.accent))
             .child(
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w(px(0.))
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(crate::ui_typography::weight(FontWeight::SEMIBOLD))
-                            .child(text("导出预览", 14., theme.text)),
-                    )
-                    .child(
-                        div()
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .bg(theme.accent_soft)
-                            .child(text(
-                                if choosing {
-                                    "选择文件"
-                                } else {
-                                    "待开始"
-                                },
-                                11.,
-                                theme.accent,
-                            )),
-                    ),
+                    .flex_col()
+                    .gap_1()
+                    .child(bold(title, 14., t))
+                    .child(text(subtitle, 12., t.muted)),
             )
-            .child(body)
+            .child(
+                div()
+                    .max_w(gpui::relative(0.36))
+                    .truncate()
+                    .text_size(crate::ui_typography::size(12.))
+                    .text_color(t.muted)
+                    .child(if draft.profile.config.host.is_empty() {
+                        "本地文件".to_string()
+                    } else {
+                        draft.profile.config.host.clone()
+                    }),
+            )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_tracks_scope_and_suggested_filename() {
+        let mut draft = Draft {
+            profile: Profile::default(),
+            database: "demo".into(),
+            table: None,
+            format: Format::InsertSql,
+            mode: Mode::StructureAndData,
+            options: Default::default(),
+            selection: Default::default(),
+            databases: None,
+        };
+        assert_eq!(draft.preview().0, "demo_backup.sql");
+        draft.selection.objects = Some(["orders".into()].into());
+        draft.mode = Mode::Structure;
+        let (title, summary) = draft.preview();
+        assert_eq!(title, "orders_schema.sql");
+        assert!(summary.contains("已选 1 个对象"));
+        draft.selection = Default::default();
+        draft.databases = Some(["demo".into(), "sales".into()].into());
+        assert_eq!(draft.preview().0, "2 个数据库");
     }
 }

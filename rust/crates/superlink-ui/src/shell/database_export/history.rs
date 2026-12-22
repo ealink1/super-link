@@ -4,9 +4,11 @@ use widgets::*;
 impl SuperLinkApp {
     pub(super) fn export_history(&self, _cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
-        let history = &self.database_export.history;
+        let ui = &self.database_export;
+        let history = ui.last.iter().chain(ui.history.iter());
+        let count = history.clone().count();
         let mut body = div().w_full().min_w(px(0.)).flex().flex_col().gap_3();
-        if history.is_empty() {
+        if count == 0 {
             body = body.child(
                 div()
                     .w_full()
@@ -33,7 +35,7 @@ impl SuperLinkApp {
                             .gap_1()
                             .child(text("还没有导出记录", 13., theme.text))
                             .child(text(
-                                "开始下一次导出后，上一项任务的摘要会保留在这里。",
+                                "完成导出后，可以在这里查看结果和保存路径。",
                                 12.,
                                 theme.muted,
                             )),
@@ -41,7 +43,7 @@ impl SuperLinkApp {
             );
         } else {
             body = body.child(text(
-                format!("本次运行 · 最近 {} 条", history.len()),
+                format!("本次运行 · 最近 {} 条", count),
                 12.,
                 theme.muted,
             ));
@@ -93,7 +95,7 @@ impl SuperLinkApp {
                     ))
                     .child(text(
                         format!(
-                            "{} 张表 · {} 行",
+                            "{} 个对象 · {} 行",
                             record.progress.completed_tables, record.progress.rows
                         ),
                         12.,
@@ -111,6 +113,6 @@ impl SuperLinkApp {
                     ),
             );
         }
-        section("最近任务", body.into_any_element(), theme)
+        body.into_any_element()
     }
 }

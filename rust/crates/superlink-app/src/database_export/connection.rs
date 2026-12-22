@@ -99,7 +99,7 @@ impl Connection {
                 let (result, column) = match self {
                     Self::Sqlite(driver) => (
                         driver.query(
-                            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                            "SELECT sql FROM sqlite_master WHERE type IN ('table','view') AND name=?1",
                             &[json!(table)],
                             1,
                         )?,

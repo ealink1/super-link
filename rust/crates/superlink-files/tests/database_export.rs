@@ -9,6 +9,8 @@ use superlink_files::{CancelFlag, Cell, FileError, NeverCancelled};
 
 struct Fixture {
     fail: bool,
+    extra_rows: Vec<Cell>,
+    empty_table: bool,
     request: RefCell<Execution>,
 }
 
@@ -16,6 +18,8 @@ impl Fixture {
     fn new(fail: bool) -> Self {
         Self {
             fail,
+            extra_rows: vec![],
+            empty_table: false,
             request: RefCell::new(Execution::default()),
         }
     }
@@ -36,7 +40,7 @@ impl ExportSource for Fixture {
             },
             Object {
                 name: "summary".to_string(),
-                kind: "view".to_string(),
+                kind: if self.empty_table { "table" } else { "index" }.into(),
                 ..Object::default()
             },
         ])
@@ -47,11 +51,13 @@ impl ExportSource for Fixture {
         _cancel: &dyn superlink_files::Cancellation,
         _profile: &str,
         _scope: &str,
-        _lookup: &str,
+        lookup: &str,
     ) -> superlink_files::Result<TableInfo> {
         let backtick = char::from(96);
         Ok(TableInfo {
-            ddl: format!("CREATE TABLE {backtick}items{backtick} ({backtick}name{backtick} TEXT)"),
+            ddl: format!(
+                "CREATE TABLE {backtick}{lookup}{backtick} ({backtick}name{backtick} TEXT)"
+            ),
             columns: vec![ColumnDefinition {
                 name: "name".to_string(),
                 ..ColumnDefinition::default()
@@ -69,7 +75,13 @@ impl ExportSource for Fixture {
     ) -> superlink_files::Result<()> {
         *self.request.borrow_mut() = execution.clone();
         consumer.set_columns(&["name".to_string()])?;
+        if execution.text.ends_with("`summary`") {
+            return Ok(());
+        }
         consumer.consume_row_values(&[Cell::Text("O'Reilly".to_string())])?;
+        for value in &self.extra_rows {
+            consumer.consume_row_values(std::slice::from_ref(value))?;
+        }
         if self.fail {
             return Err(FileError::invalid("transport failed"));
         }
@@ -105,7 +117,7 @@ fn database_export_writes_structure_and_streams_rows() {
         format!("USE {backtick}demo{backtick};"),
         "CREATE TABLE".to_string(),
         format!("INSERT INTO {backtick}demo{backtick}.{backtick}items{backtick}"),
-        "FOREIGN_KEY_CHECKS=@SUPERLINK_OLD_FK".to_string(),
+        "FOREIGN_KEY_CHECKS=1".to_string(),
     ] {
         assert!(text.contains(&expected), "missing {expected} in dump");
     }
@@ -349,5 +361,131 @@ fn confirmed_replacement_publishes_only_a_complete_dump() {
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn mysql_dump_groups_drops_and_keeps_data_with_each_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.sql");
+    let mut source = Fixture::new(false);
+    source.empty_table = true;
+    source.extra_rows = vec![
+        Cell::Text("中文".into()),
+        Cell::Null,
+        Cell::Text("a\\b".into()),
+    ];
+    database_export::save_configured(
+        &NeverCancelled,
+        &source,
+        &profile(),
+        "demo",
+        &path,
+        database_export::Options {
+            include_data: true,
+            include_database_context: true,
+            drop_existing: true,
+            overwrite: false,
+        },
+        None,
+    )
+    .unwrap();
+    let sql = fs::read_to_string(path).unwrap();
+    let mut lines = sql.lines();
+    assert_eq!(lines.next(), Some("-- SuperLink SQL Export"));
+    chrono::NaiveDateTime::parse_from_str(lines.next().unwrap(), "-- Time: %Y-%m-%d %H:%M:%S")
+        .unwrap();
+    assert_eq!(lines.next(), Some("-- Database: demo"));
+    assert!(sql.contains("CREATE DATABASE IF NOT EXISTS `demo`;\n\nUSE `demo`;"));
+    assert!(sql.ends_with(
+        r#"SET FOREIGN_KEY_CHECKS=0;
+
+
+-- Drop existing objects before recreation
+DROP TABLE IF EXISTS `demo`.`summary`;
+DROP TABLE IF EXISTS `demo`.`items`;
+
+
+-- ----------------------------
+-- Table: demo.items
+-- ----------------------------
+
+CREATE TABLE `items` (`name` TEXT);
+
+INSERT INTO `demo`.`items` (`name`) VALUES ('O''Reilly'),
+('中文'),
+(NULL),
+('a\\b');
+
+-- ----------------------------
+-- Table: demo.summary
+-- ----------------------------
+
+CREATE TABLE `summary` (`name` TEXT);
+
+-- (0 rows)
+
+SET FOREIGN_KEY_CHECKS=1;
+"#
+    ));
+}
+
+#[test]
+fn mysql_insert_batches_split_at_row_and_byte_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("demo.sql");
+    let mut source = Fixture::new(false);
+    source.extra_rows = vec![Cell::Null; 199];
+    source
+        .extra_rows
+        .extend(vec![Cell::Text("x".repeat(150_000)); 2]);
+    database_export::save(&NeverCancelled, &source, &profile(), "demo", &path).unwrap();
+    let sql = fs::read_to_string(path).unwrap();
+    assert_eq!(sql.matches("INSERT INTO").count(), 3);
+    assert_eq!(sql.matches("),\n(").count(), 199);
+    assert_eq!(sql.matches(");\nINSERT INTO").count(), 2);
+}
+
+#[test]
+fn progress_distinguishes_pending_from_empty_and_keeps_the_previous_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = Fixture::new(false);
+    source.empty_table = true;
+    source.extra_rows = vec![Cell::Null; 4];
+    for include_data in [true, false] {
+        let mut updates = Vec::new();
+        database_export::save_with_progress(
+            &NeverCancelled,
+            &source,
+            &profile(),
+            "demo",
+            dir.path().join(format!("{include_data}.sql")),
+            include_data,
+            Some(&mut |p| updates.push(p.clone())),
+        )
+        .unwrap();
+        if !include_data {
+            assert!(
+                updates
+                    .iter()
+                    .all(|p| p.table_rows.is_none() && p.last_table.is_none())
+            );
+            continue;
+        }
+        let first = updates.iter().find(|p| p.table == "items").unwrap();
+        assert_eq!(first.table_rows, None);
+        let second = updates
+            .iter()
+            .filter(|p| p.table == "summary")
+            .collect::<Vec<_>>();
+        assert_eq!(second[0].table_rows, None);
+        assert_eq!(second[0].last_table, Some(("items".into(), 5)));
+        assert_eq!(second.last().unwrap().table_rows, Some(0));
+        assert!(second.iter().all(|p| p.rows == 5));
+        assert!(
+            updates
+                .iter()
+                .all(|p| p.table_rows != Some(0) || p.completed_tables == 2)
+        );
     }
 }

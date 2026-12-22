@@ -18,6 +18,16 @@ impl QueryService {
         cancel: &QueryCancel,
         notify: Option<&mut dyn FnMut(&Progress)>,
     ) -> Result<ExportSummary, String> {
+        self.export_table_selected(credentials, request, &Selection::default(), cancel, notify)
+    }
+    pub fn export_table_selected(
+        &self,
+        credentials: &Credentials,
+        request: TableRequest<'_>,
+        selection: &Selection,
+        cancel: &QueryCancel,
+        notify: Option<&mut dyn FnMut(&Progress)>,
+    ) -> Result<ExportSummary, String> {
         if !supported(request.profile)
             || request.scope.trim().is_empty()
             || request.table.trim().is_empty()
@@ -60,11 +70,14 @@ impl QueryService {
                 profile: request.profile,
                 scope: request.scope,
                 binary: RefCell::new(HashSet::new()),
+                temporal: Default::default(),
                 only_table: Some(request.table),
+                selection,
+                mode: request.mode,
             };
             if request.format == Format::InsertSql {
                 let options = Options {
-                    include_data: request.mode == Mode::StructureAndData,
+                    include_data: request.mode != Mode::Structure,
                     ..request.options
                 };
                 database_export::save_configured(

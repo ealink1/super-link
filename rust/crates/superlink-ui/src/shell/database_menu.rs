@@ -17,7 +17,7 @@ impl SuperLinkApp {
             database,
             position: gpui::point(
                 position.x.min((bounds.width - px(196.)).max(px(0.))),
-                position.y.min((bounds.height - px(300.)).max(px(0.))),
+                position.y.min((bounds.height - px(338.)).max(px(0.))),
             ),
         });
         // 与其它浮层互斥，避免叠在一起。
@@ -100,6 +100,10 @@ impl SuperLinkApp {
             );
             for (id, mode) in [
                 (
+                    "export-only-data",
+                    superlink_app::database_export::Mode::Data,
+                ),
+                (
                     "export-structure",
                     superlink_app::database_export::Mode::Structure,
                 ),
@@ -120,6 +124,8 @@ impl SuperLinkApp {
                         .text_color(theme.text)
                         .child(if mode == superlink_app::database_export::Mode::Structure {
                             "导出表结构"
+                        } else if mode == superlink_app::database_export::Mode::Data {
+                            "仅导出数据"
                         } else {
                             "导出结构和数据"
                         })
@@ -132,6 +138,25 @@ impl SuperLinkApp {
                         })),
                 );
             }
+            panel = panel.child(
+                div()
+                    .id("run-external-sql")
+                    .mt_1()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .h(px(34.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(theme.accent_soft))
+                    .child("导入 · 运行外部 SQL")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.database_menu = None;
+                        this.open_script(conn, database.clone(), window, cx);
+                    })),
+            );
         }
         Some(panel.into_any_element())
     }

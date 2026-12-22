@@ -15,6 +15,8 @@ pub use superlink_files::database_export::{
 };
 
 mod connection;
+mod script;
+pub use script::{ScriptOptions, ScriptPlan, ScriptProgress, ScriptRequest};
 mod table;
 #[cfg(test)]
 mod table_tests;
@@ -25,16 +27,24 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Structure,
+    Data,
     StructureAndData,
 }
 
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Data => "仅数据",
             Self::Structure => "仅结构",
             Self::StructureAndData => "数据和结构",
         }
     }
+}
+
+#[derive(Clone, Default)]
+pub struct Selection {
+    pub objects: Option<HashSet<String>>,
+    pub columns: std::collections::HashMap<String, HashSet<String>>,
 }
 
 pub struct Request<'a> {
@@ -70,11 +80,31 @@ impl QueryService {
         &self,
         credentials: &Credentials,
         request: Request<'_>,
-        mut options: Options,
+        options: Options,
         cancel: &QueryCancel,
         notify: Option<&mut dyn FnMut(&Progress)>,
     ) -> Result<ExportSummary, String> {
-        options.include_data = request.mode == Mode::StructureAndData;
+        self.export_selected(
+            credentials,
+            request,
+            (options, &Selection::default()),
+            cancel,
+            notify,
+        )
+    }
+
+    pub fn export_selected(
+        &self,
+        credentials: &Credentials,
+        request: Request<'_>,
+        (mut options, selection): (Options, &Selection),
+        cancel: &QueryCancel,
+        notify: Option<&mut dyn FnMut(&Progress)>,
+    ) -> Result<ExportSummary, String> {
+        options.include_data = request.mode != Mode::Structure;
+        if request.mode == Mode::Data {
+            options.drop_existing = false;
+        }
         let profile = request.profile;
         if !supported(profile) {
             return Err("此数据源不支持 SQL 数据库导出".into());
@@ -103,7 +133,10 @@ impl QueryService {
                 profile,
                 scope: request.scope,
                 binary: RefCell::new(HashSet::new()),
+                temporal: Default::default(),
                 only_table: None,
+                selection,
+                mode: request.mode,
             };
             database_export::save_configured(
                 &Cancel(cancel),
@@ -136,7 +169,10 @@ struct Source<'a> {
     profile: &'a Profile,
     scope: &'a str,
     binary: RefCell<HashSet<String>>,
+    temporal: RefCell<HashSet<String>>,
     only_table: Option<&'a str>,
+    selection: &'a Selection,
+    mode: Mode,
 }
 
 fn driver_error(error: superlink_drivers::DriverError) -> FileError {
@@ -178,6 +214,9 @@ impl Source<'_> {
 }
 
 impl ExportSource for Source<'_> {
+    fn include_schema(&self) -> bool {
+        self.mode != Mode::Data
+    }
     fn objects(
         &self,
         cancel: &dyn Cancellation,
@@ -210,25 +249,85 @@ impl ExportSource for Source<'_> {
                 .or(Some(entry))
                 .and_then(Value::as_str)
                 .ok_or_else(|| FileError::invalid("表名响应无效"))?;
-            if let Some(kind) = entry.get("kind").and_then(Value::as_str) {
-                if matches!(kind, "" | "object") {
-                    return Err(FileError::invalid("当前驱动未提供导出所需的表类型"));
-                }
-                if !kind.eq_ignore_ascii_case("table") {
-                    continue;
+            if self
+                .selection
+                .objects
+                .as_ref()
+                .is_some_and(|set| !set.contains(name))
+            {
+                continue;
+            }
+            let view = if let Some(kind) = entry.get("kind").and_then(Value::as_str) {
+                match kind.to_ascii_lowercase().as_str() {
+                    "table" => false,
+                    "view" => true,
+                    "" | "object" => {
+                        return Err(FileError::invalid("当前驱动未提供导出所需的表类型"));
+                    }
+                    _ => continue,
                 }
             } else {
                 let ddl = self.catalog(cancel, "getCreateStatement", name)?;
-                let ddl = ddl
-                    .as_str()
-                    .ok_or_else(|| FileError::invalid("建表结构响应无效"))?;
-                if is_view(ddl) {
-                    continue;
-                }
+                is_view(
+                    ddl.as_str()
+                        .ok_or_else(|| FileError::invalid("表名响应无效"))?,
+                )
+            };
+            let mut item = object(self.profile.sql_dialect(), scope, name)?;
+            if view {
+                item.kind = "view".into();
             }
-            objects.push(object(self.profile.sql_dialect(), scope, name)?);
+            objects.push(item);
+        }
+        if self
+            .selection
+            .objects
+            .as_ref()
+            .is_some_and(|set| set.is_empty() || set.len() != objects.len())
+        {
+            return Err(FileError::invalid("请选择有效的表或视图，目录可能已变更"));
         }
         Ok(objects)
+    }
+
+    fn view_ddl(
+        &self,
+        cancel: &dyn Cancellation,
+        _: &str,
+        _: &str,
+        lookup: &str,
+    ) -> superlink_files::Result<String> {
+        superlink_files::cancel::check(cancel)?;
+        if matches!(
+            self.profile.sql_dialect(),
+            "postgres" | "kingbase" | "highgo" | "vastbase" | "opengauss" | "gaussdb"
+        ) {
+            let object = object(self.profile.sql_dialect(), self.scope, lookup)?;
+            let name = superlink_files::dialect::object_name(self.profile.sql_dialect(), &object)?;
+            let mut session = self.session.borrow_mut();
+            if let connection::Connection::Agent(driver) = &mut *session {
+                let result = driver
+                    .query(
+                        "SELECT pg_get_viewdef($1::regclass, true)",
+                        &[Value::String(name.clone())],
+                        1,
+                    )
+                    .map_err(driver_error)?;
+                if let Some(sql) = result
+                    .rows
+                    .first()
+                    .and_then(|row| row.first())
+                    .and_then(Value::as_str)
+                {
+                    return Ok(format!("CREATE VIEW {name} AS {sql}"));
+                }
+            }
+        }
+        let ddl = self.catalog(cancel, "getCreateStatement", lookup)?;
+        ddl.as_str()
+            .filter(|sql| is_view(sql))
+            .map(str::to_owned)
+            .ok_or_else(|| FileError::invalid(format!("驱动未返回视图 {lookup} 的定义")))
     }
 
     fn table_info(
@@ -238,11 +337,20 @@ impl ExportSource for Source<'_> {
         _: &str,
         lookup: &str,
     ) -> superlink_files::Result<TableInfo> {
-        let ddl = self.catalog(cancel, "getCreateStatement", lookup)?;
-        let ddl = ddl
-            .as_str()
-            .ok_or_else(|| FileError::invalid("建表结构响应无效"))?
-            .to_owned();
+        let ddl = if self.mode == Mode::Data {
+            String::new()
+        } else {
+            self.catalog(cancel, "getCreateStatement", lookup)?
+                .as_str()
+                .ok_or_else(|| FileError::invalid("建表结构响应无效"))?
+                .to_owned()
+        };
+        if self.mode == Mode::Structure || is_view(&ddl) {
+            return Ok(TableInfo {
+                ddl,
+                ..Default::default()
+            });
+        }
         let columns = self.catalog(cancel, "getColumns", lookup)?;
         let columns = columns
             .as_array()
@@ -250,9 +358,44 @@ impl ExportSource for Source<'_> {
         if columns.len() > 4096 {
             return Err(FileError::invalid("导出表列数超过 4096"));
         }
+        let selected = self.selection.columns.get(lookup).or_else(|| {
+            let parts = superlink_sql::identifier::parse_catalog_path(lookup).ok()?;
+            (parts.len() == 2)
+                .then(|| self.selection.columns.get(&parts.join(".")))
+                .flatten()
+        });
+        let columns = columns
+            .iter()
+            .filter(|c| selected.is_none_or(|set| set.contains(&text(c, "name"))))
+            .collect::<Vec<_>>();
+        if selected.is_some_and(|set| set.is_empty() || set.len() != columns.len()) {
+            return Err(FileError::invalid("所选字段已变化，请重新选择"));
+        }
+        *self.temporal.borrow_mut() = columns
+            .iter()
+            .filter(|c| {
+                matches!(
+                    text(c, "type")
+                        .split(['(', ' '])
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "datetime" | "datetime2" | "timestamp" | "timestamptz"
+                )
+            })
+            .map(|c| text(c, "name"))
+            .collect();
         *self.binary.borrow_mut() = columns
             .iter()
-            .filter(|c| binary_type(&text(c, "type")))
+            .filter(|c| {
+                binary_type(&text(c, "type"))
+                    || (matches!(self.profile.sql_dialect(), "mysql" | "mariadb")
+                        && text(c, "type")
+                            .split('(')
+                            .next()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("bit")))
+            })
             .map(|c| text(c, "name"))
             .collect();
         Ok(TableInfo {
@@ -280,6 +423,7 @@ impl ExportSource for Source<'_> {
         superlink_files::cancel::check(cancel)?;
         let mut columns_set = false;
         let binary = self.binary.borrow();
+        let temporal = self.temporal.borrow();
         self.session
             .borrow_mut()
             .stream_query(&execution.text, |columns, rows| {
@@ -304,7 +448,21 @@ impl ExportSource for Source<'_> {
                                     .map(Cell::Bytes)
                                     .map_err(|_| "二进制列编码无效".to_owned())
                             } else {
-                                Ok(Cell::from(value.clone()))
+                                let mut cell = Cell::from(value.clone());
+                                if temporal.contains(name)
+                                    && let Cell::Text(s) = &mut cell
+                                {
+                                    if s.len() >= 19 && s.as_bytes()[10] == b'T' {
+                                        s.replace_range(10..11, " ");
+                                    }
+                                    if s.len() == 10
+                                        && s.as_bytes()[4] == b'-'
+                                        && s.as_bytes()[7] == b'-'
+                                    {
+                                        s.push_str(" 00:00:00");
+                                    }
+                                }
+                                Ok(cell)
                             }
                         })
                         .collect::<Result<Vec<_>, String>>()?;

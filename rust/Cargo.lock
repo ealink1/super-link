@@ -8058,6 +8058,7 @@ dependencies = [
  "chrono",
  "csv",
  "encoding_rs",
+ "flate2",
  "hex",
  "rust_xlsxwriter",
  "serde",

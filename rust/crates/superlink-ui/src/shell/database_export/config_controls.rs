@@ -8,6 +8,7 @@ impl SuperLinkApp {
         checked: bool,
         enabled: bool,
         label: &'static str,
+        hint: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
@@ -22,29 +23,39 @@ impl SuperLinkApp {
             .flex()
             .items_center()
             .gap_2()
-            .cursor_pointer()
-            .opacity(if enabled { 1. } else { 0.5 })
-            .child(
-                div()
-                    .size(px(17.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(if checked { theme.accent } else { theme.border })
-                    .bg(if checked { theme.accent } else { theme.surface })
-                    .children(checked.then(|| icons::icon("shell/check.svg", 13., theme.surface))),
-            )
+            .opacity(if enabled { 1. } else { 0.6 })
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(text(label, 12., theme.text)),
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(text(label, 13., theme.text))
+                    .child(text(hint, 12., theme.muted)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .w(px(35.))
+                    .h(px(20.))
+                    .px(px(3.))
+                    .rounded_full()
+                    .bg(if checked {
+                        theme.accent
+                    } else {
+                        theme.muted.opacity(0.45)
+                    })
+                    .when(checked, |s| s.justify_end())
+                    .child(div().size(px(14.)).rounded_full().bg(gpui::white())),
             )
             .when(enabled, |s| {
-                s.tab_index(0).focus(move |s| s.bg(theme.accent_soft))
+                s.cursor_pointer()
+                    .tab_index(0)
+                    .rounded_md()
+                    .focus(move |s| s.bg(theme.accent_soft))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if enabled {
@@ -65,7 +76,13 @@ impl SuperLinkApp {
             && let Some(draft) = self.database_export.draft.as_mut()
         {
             draft.mode = mode;
-            if mode == Mode::Structure {
+            if mode == Mode::Structure && draft.table.is_none() {
+                self.database_export.picker.return_to_objects();
+            }
+            if mode == Mode::Data {
+                draft.options.drop_existing = false;
+            }
+            if mode != Mode::StructureAndData {
                 if draft.format != Format::InsertSql {
                     draft.options.include_database_context =
                         default_sql_options(&draft.profile).include_database_context;

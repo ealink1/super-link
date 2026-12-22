@@ -1,8 +1,7 @@
 //! Streaming database structure and data dump.
 //!
-//! The exporter walks the tables of one database scope, writes every table
-//! definition, then streams the rows of each table through the INSERT SQL
-//! encoder. Rows never accumulate in memory and the destination file is only
+//! The exporter streams table definitions and rows for a single database.
+//! Rows never accumulate in memory and the destination file is only
 //! published once the whole dump has been synced.
 
 use std::io::Write;
@@ -36,6 +35,11 @@ pub trait RowConsumer {
 
 /// Database access required by the exporter.
 pub trait ExportSource {
+    /// Data-only exports omit object creation and deletion.
+    fn include_schema(&self) -> bool {
+        true
+    }
+
     /// Lists the objects of one scope.
     fn objects(
         &self,
@@ -43,6 +47,16 @@ pub trait ExportSource {
         profile_id: &str,
         scope: &str,
     ) -> Result<Vec<Object>>;
+    /// Fetch the original view definition, never a synthesized table.
+    fn view_ddl(
+        &self,
+        cancel: &dyn Cancellation,
+        profile: &str,
+        scope: &str,
+        lookup: &str,
+    ) -> Result<String> {
+        Ok(self.table_info(cancel, profile, scope, lookup)?.ddl)
+    }
     /// Returns the metadata of one table, addressed by its lookup name.
     fn table_info(
         &self,
@@ -78,8 +92,10 @@ pub struct Progress {
     pub completed_steps: usize,
     /// Rows written across every table.
     pub rows: i64,
-    /// Rows written for the current table.
-    pub table_rows: i64,
+    /// Unknown until the first row is written or an empty stream finishes.
+    pub table_rows: Option<i64>,
+    /// Last completed data stream, retained across fast table transitions.
+    pub last_table: Option<(String, i64)>,
     /// Bytes written to the destination so far.
     pub bytes: u64,
     /// Set once the destination file has been published.
@@ -102,7 +118,7 @@ impl Progress {
 /// What one dump produced.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExportSummary {
-    /// Tables whose structure was written.
+    /// Number of tables and views processed.
     pub tables: usize,
     /// Rows written across every table.
     pub rows: i64,
@@ -218,14 +234,20 @@ pub fn save_configured(
     if objects.len() > MAX_DATABASE_OBJECTS {
         return Err(FileError::invalid("数据库对象超过 10000 个"));
     }
-    state.total = objects
-        .iter()
-        .filter(|object| object.kind == "table")
-        .count();
-    state.total_steps = state.total;
-    if include_data {
-        state.total_steps *= 2;
-    }
+    let mut objects = objects;
+    objects.retain(|o| matches!(o.kind.as_str(), "table" | "view"));
+    // Create views after base tables, drop them first.
+    objects.sort_by(|a, b| (&a.kind, &a.schema, &a.name).cmp(&(&b.kind, &b.schema, &b.name)));
+    objects.dedup_by(|a, b| {
+        a.name == b.name && a.schema == b.schema && a.kind == b.kind && a.scope == b.scope
+    });
+    state.total = objects.len();
+    state.total_steps = state.total
+        + if include_data {
+            objects.iter().filter(|o| o.kind == "table").count()
+        } else {
+            0
+        };
 
     let directory = crate::atomic::parent_directory(path)?;
     let mut temp = AtomicTemp::create(&directory, ".superlink-database-")?;
@@ -234,7 +256,7 @@ pub fn save_configured(
         write_dump_body(
             &job,
             &mut output,
-            &objects,
+            &mut objects,
             include_data,
             &mut state,
             notify,
@@ -243,6 +265,7 @@ pub fn save_configured(
     check(cancel)?;
     state.phase = "写入文件并校验".to_string();
     state.table.clear();
+    state.table_rows = None;
     state_report(&state, notify);
     temp.commit_checked(path, options.overwrite, cancel)?;
     state.phase = "完成".to_string();
@@ -254,115 +277,169 @@ pub fn save_configured(
 fn write_dump_body(
     job: &DumpJob<'_>,
     output: &mut QuotaWriter<&mut std::fs::File>,
-    objects: &[Object],
+    objects: &mut [Object],
     include_data: bool,
     state: &mut Progress,
     notify: &mut dyn FnMut(&Progress),
 ) -> Result<ExportSummary> {
     let dialect = job.dialect();
-    let mysql = matches!(normalize(dialect).as_str(), "mysql" | "mariadb");
+    let mysql = matches!(
+        normalize(dialect).as_str(),
+        "mysql" | "mariadb" | "goldendb" | "oceanbase" | "diros" | "starrocks"
+    );
     let mut summary = ExportSummary::default();
-    if job.options.include_database_context {
-        let database = quote_identifier(dialect, job.scope)?;
-        write_dump(
-            output,
-            format!("CREATE DATABASE IF NOT EXISTS {database};\nUSE {database};\n"),
-        )?;
-    }
-    if mysql {
-        write_dump(
-            output,
-            "SET @SUPERLINK_OLD_FK=@@FOREIGN_KEY_CHECKS;\nSET FOREIGN_KEY_CHECKS=0;\n".into(),
-        )?;
-    }
-
-    let mut tables: Vec<Object> = Vec::new();
-    for object in objects {
-        if object.kind != "table" {
-            continue;
-        }
-        let mut object = object.clone();
+    for object in objects.iter_mut() {
+        check(job.cancel)?;
         if object.scope.is_empty() {
             object.scope = job.scope.to_string();
         }
         if object.scope != job.scope {
             return Err(FileError::invalid("数据库对象范围不匹配"));
         }
+    }
+    write_preamble(job, output, objects, mysql)?;
+    for object in objects {
         check(job.cancel)?;
-        let name = object_name(dialect, &object)?;
-        let lookup = job.lookup(&object, &name);
-        state.phase = "导出表结构".to_string();
-        state.table = object.name.clone();
-        state.table_rows = 0;
-        state_report(state, notify);
-        let info = job
-            .source
-            .table_info(job.cancel, &job.profile.id, job.scope, &lookup)?;
-        let ddl = info.ddl.trim();
-        if ddl.is_empty() {
-            return Err(FileError::invalid(format!(
-                "表 {} 缺少建表结构",
-                object.name
-            )));
-        }
-        if job.options.drop_existing {
-            write_dump(
-                output,
-                format!(
-                    "DROP TABLE IF EXISTS {};\n",
-                    options::output_name(job, &object)?
-                ),
-            )?;
-        }
-        let ddl = if !job.options.include_database_context && supports_database_context(dialect) {
-            ddl::retarget(ddl, &options::output_name(job, &object)?)?
+        let view = object.kind == "view";
+        let lookup = job.lookup(object, &object_name(dialect, object)?);
+        state.phase = if view {
+            "导出视图"
         } else {
-            ddl.to_owned()
+            "读取表结构"
+        }
+        .into();
+        state.table = object.name.clone();
+        state.table_rows = None;
+        state_report(state, notify);
+        let schema = if object.schema.is_empty() {
+            job.scope
+        } else {
+            &object.schema
         };
-        write_dump(output, format!("{};\n\n", ddl.trim_end_matches(';')))?;
-        tables.push(object);
+        let label = format!("{schema}.{}", object.name).replace(char::is_control, " ");
+        let kind = if view { "View" } else { "Table" };
+        write_dump(
+            output,
+            format!(
+                "\n-- ----------------------------\n-- {kind}: {label}\n-- ----------------------------\n\n"
+            ),
+        )?;
+        let info = if view {
+            let ddl = if job.source.include_schema() {
+                job.source
+                    .view_ddl(job.cancel, &job.profile.id, job.scope, &lookup)?
+            } else {
+                String::new()
+            };
+            TableInfo {
+                ddl,
+                ..Default::default()
+            }
+        } else {
+            job.source
+                .table_info(job.cancel, &job.profile.id, job.scope, &lookup)?
+        };
+        if job.source.include_schema() {
+            let ddl = info.ddl.trim();
+            if ddl.is_empty() {
+                return Err(FileError::invalid(format!("对象 {} 缺少定义", object.name)));
+            }
+            let target;
+            let ddl = if !view
+                && !job.options.include_database_context
+                && supports_database_context(dialect)
+            {
+                target = ddl::retarget(ddl, &options::output_name(job, object)?)?;
+                &target
+            } else {
+                ddl
+            };
+            write_dump(output, format!("{};\n\n", ddl.trim_end_matches(';')))?;
+        }
         summary.tables += 1;
         state.completed_steps += 1;
-        if !include_data {
+        state.bytes = output.written();
+        if include_data && !view {
+            state_report(state, notify);
+            let rows = export_table_data(job, object, &info, output, state, notify)?;
+            summary.rows += rows;
+            if rows == 0 {
+                write_dump(output, "-- (0 rows)\n".into())?;
+            }
+        } else {
+            if include_data {
+                write_dump(
+                    output,
+                    "-- View data export skipped (INSERT for views is not emitted).\n".into(),
+                )?;
+            }
             state.completed_tables += 1;
         }
         state.bytes = output.written();
         state_report(state, notify);
     }
-
-    if include_data {
-        for object in &tables {
-            summary.rows += export_table_data(job, object, output, state, notify)?;
-        }
-    }
-
     if mysql {
-        write_dump(
-            output,
-            "SET FOREIGN_KEY_CHECKS=@SUPERLINK_OLD_FK;\n".to_string(),
-        )?;
+        write_dump(output, "\nSET FOREIGN_KEY_CHECKS=1;\n".into())?;
     }
     state.bytes = output.written();
     Ok(summary)
 }
 
+fn write_preamble(
+    job: &DumpJob<'_>,
+    output: &mut dyn Write,
+    objects: &[Object],
+    mysql: bool,
+) -> Result<()> {
+    let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let database = job.scope.replace(char::is_control, " ");
+    write_dump(
+        output,
+        format!("-- SuperLink SQL Export\n-- Time: {time}\n-- Database: {database}\n\n"),
+    )?;
+    if job.options.include_database_context {
+        let database = quote_identifier(job.dialect(), job.scope)?;
+        write_dump(
+            output,
+            format!("CREATE DATABASE IF NOT EXISTS {database};\n\nUSE {database};\n\n"),
+        )?;
+    }
+    if mysql {
+        write_dump(output, "SET FOREIGN_KEY_CHECKS=0;\n\n".into())?;
+    }
+    if job.source.include_schema() && job.options.drop_existing && !objects.is_empty() {
+        write_dump(
+            output,
+            "\n-- Drop existing objects before recreation\n".into(),
+        )?;
+        for object in objects.iter().rev() {
+            check(job.cancel)?;
+            let kind = if object.kind == "view" {
+                "VIEW"
+            } else {
+                "TABLE"
+            };
+            let name = options::output_name(job, object)?;
+            write_dump(output, format!("DROP {kind} IF EXISTS {name};\n"))?;
+        }
+        write_dump(output, "\n".into())?;
+    }
+    Ok(())
+}
+
 fn export_table_data(
     job: &DumpJob<'_>,
     object: &Object,
+    info: &TableInfo,
     output: &mut dyn Write,
     state: &mut Progress,
     notify: &mut dyn FnMut(&Progress),
 ) -> Result<i64> {
     state.phase = "导出表数据".to_string();
     state.table = object.name.clone();
-    state.table_rows = 0;
     state_report(state, notify);
     let dialect = job.dialect();
     let name = object_name(dialect, object)?;
-    let lookup = job.lookup(object, &name);
-    let info = job
-        .source
-        .table_info(job.cancel, &job.profile.id, job.scope, &lookup)?;
     let mut columns = Vec::new();
     for column in &info.columns {
         if !column.writable() {
@@ -380,6 +457,7 @@ fn export_table_data(
     options.dialect = dialect.to_string();
     options.table = options::output_name(job, object)?;
     let mut encoder = Encoder::new(output, job.cancel, options)?;
+    encoder.enable_sql_dump();
     let execution = Execution {
         revision: job.profile.revision,
         scope: job.scope.to_string(),
@@ -400,8 +478,10 @@ fn export_table_data(
     encoder.close();
     state.completed_steps += 1;
     state.completed_tables += 1;
-    state_report(state, notify);
-    Ok(encoder.count() as i64)
+    let rows = encoder.count() as i64;
+    state.table_rows = Some(rows);
+    state.last_table = Some((state.table.clone(), rows));
+    Ok(rows)
 }
 
 struct ProgressConsumer<'a> {
@@ -418,7 +498,7 @@ impl RowConsumer for ProgressConsumer<'_> {
 
     fn consume_row_values(&mut self, row: &[Cell]) -> Result<()> {
         self.row_consumer.consume_row_values(row)?;
-        self.state.table_rows += 1;
+        *self.state.table_rows.get_or_insert(0) += 1;
         self.state.rows += 1;
         if self.last.elapsed() >= Duration::from_millis(100) {
             self.last = Instant::now();

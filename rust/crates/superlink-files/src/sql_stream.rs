@@ -6,6 +6,7 @@
 
 use std::io::{self, BufRead, BufReader, Read};
 
+pub mod external;
 use sha2::{Digest, Sha256};
 
 use crate::cancel::{Cancellation, check};
@@ -89,7 +90,7 @@ where
         hasher: Some(&mut hasher),
         offset: 0,
     };
-    scan(cancel, source, dialect, use_statement)?;
+    scan(cancel, source, dialect, false, use_statement)?;
     Ok(hex::encode(hasher.finalize()))
 }
 
@@ -106,23 +107,35 @@ pub fn text_statements(
         hasher: None,
         offset: 0,
     };
-    scan(cancel, source, dialect, use_statement)
+    scan(cancel, source, dialect, false, use_statement)
 }
 
 fn scan<R: BufRead>(
     cancel: &dyn Cancellation,
     mut source: Source<'_, R>,
     dialect: &str,
+    external: bool,
     mut use_statement: impl FnMut(&str, u64) -> Result<()>,
 ) -> Result<()> {
     let options = options_for_dialect(dialect);
     let sqlserver = normalize_dialect(dialect) == "sqlserver";
+    let sqlite = external && normalize_dialect(dialect) == "sqlite";
+    let mut trigger_body = None;
     let mysql = options.hash_comments;
     let mut state = LexState::default();
     let mut previous = 0u8;
+    let mut delimiter = vec![b';'];
+    let mut directive = false;
+    let mut conditional = false;
+    let mut last_check = 0;
+    let mut line_start = 0;
 
     loop {
-        if source.offset & 4095 == 0 {
+        if state.statement.len() > 64 << 20 {
+            return Err(FileError::invalid("单条 SQL 超过 64 MiB"));
+        }
+        if source.offset == 0 || source.offset - last_check >= 4096 {
+            last_check = source.offset;
             check(cancel)?;
         }
         let Some(byte) = source.next_byte()? else {
@@ -132,10 +145,66 @@ fn scan<R: BufRead>(
         let next = look.first().copied();
         let second = look.get(1).copied();
 
+        if external && conditional {
+            state.statement.push(byte);
+            if byte == b'*' && next == Some(b'/') {
+                source.next_byte()?;
+                state.statement.push(b'/');
+                conditional = false;
+            }
+            continue;
+        }
         if state.consume(byte, next, &mut source)? {
             continue;
         }
 
+        if external && mysql {
+            if directive {
+                if byte == b'\n' || byte == b'\r' {
+                    delimiter = external::directive(&state.statement)?
+                        .ok_or_else(|| FileError::invalid("无效的 DELIMITER 指令"))?;
+                    state.statement.clear();
+                    directive = false;
+                } else {
+                    state.statement.push(byte);
+                }
+                continue;
+            }
+            if byte.is_ascii_whitespace()
+                && state.statement.len() >= 9
+                && state.statement[state.statement.len() - 9..].eq_ignore_ascii_case(b"delimiter")
+                && state
+                    .statement
+                    .trim_ascii()
+                    .eq_ignore_ascii_case(b"delimiter")
+            {
+                directive = true;
+                state.statement.push(byte);
+                continue;
+            }
+            if delimiter != b";"
+                && byte == *delimiter.last().unwrap()
+                && state.statement.ends_with(&delimiter[..delimiter.len() - 1])
+            {
+                state
+                    .statement
+                    .truncate(state.statement.len() + 1 - delimiter.len());
+                state.emit(source.offset, &mut use_statement)?;
+                continue;
+            }
+        }
+        if external && sqlserver && byte == b'\n' {
+            if state.statement[line_start..]
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"GO")
+            {
+                state.statement.truncate(line_start);
+                state.emit(source.offset, &mut use_statement)?;
+                line_start = 0;
+                continue;
+            }
+            line_start = state.statement.len() + 1;
+        }
         if byte == b'-' && next == Some(b'-') && (!mysql || second.is_none_or(|b| b <= b' ')) {
             source.next_byte()?;
             state.line_comment = true;
@@ -148,15 +217,39 @@ fn scan<R: BufRead>(
             continue;
         }
         if byte == b'/' && next == Some(b'*') {
-            if second == Some(b'!') {
+            source.next_byte()?;
+            let executable = source.reader.fill_buf()?.first() == Some(&b'!');
+            if external && mysql && executable {
+                conditional = true;
+                state.statement.extend_from_slice(b"/*");
+                continue;
+            }
+            if executable {
                 return Err(FileError::invalid(EXECUTABLE_COMMENT));
             }
-            source.next_byte()?;
             state.depth = 1;
             state.statement.push(b' ');
             continue;
         }
-        if byte == b';' {
+        if byte == b';' && delimiter == b";" {
+            if sqlite {
+                if let Some(start) = trigger_body {
+                    if !state.statement[start..]
+                        .trim_ascii()
+                        .eq_ignore_ascii_case(b"END")
+                    {
+                        state.statement.push(byte);
+                        trigger_body = Some(state.statement.len());
+                        continue;
+                    }
+                    trigger_body = None;
+                } else if external::sqlite_trigger(&state.statement) {
+                    state.statement.push(byte);
+                    trigger_body = Some(state.statement.len());
+                    continue;
+                }
+            }
+            line_start = 0;
             state.emit(source.offset, &mut use_statement)?;
             continue;
         }
@@ -172,12 +265,36 @@ fn scan<R: BufRead>(
         }
         if byte == b'$' && options.dollar_quotes {
             state.open_dollar(&mut source)?;
-            if !state.dollar.is_empty() {
-                continue;
-            }
+            previous = byte;
+            continue;
         }
         state.statement.push(byte);
         previous = byte;
+    }
+    if directive && external::directive(&state.statement)?.is_some() {
+        state.statement.clear();
+        directive = false;
+    }
+    if let Some(start) = trigger_body
+        && !state.statement[start..]
+            .trim_ascii()
+            .eq_ignore_ascii_case(b"END")
+    {
+        return Err(FileError::invalid("SQLite 触发器缺少 END"));
+    }
+    if conditional || directive {
+        return Err(FileError::invalid(UNCLOSED));
+    }
+    if delimiter != b";" && !state.statement.trim_ascii().is_empty() {
+        return Err(FileError::invalid("缺少 DELIMITER 结束标记"));
+    }
+    if external
+        && sqlserver
+        && state.statement[line_start..]
+            .trim_ascii()
+            .eq_ignore_ascii_case(b"GO")
+    {
+        state.statement.truncate(line_start);
     }
     state.finish(source.offset, &mut use_statement)
 }
@@ -208,7 +325,8 @@ impl<R: BufRead> Source<'_, R> {
 struct LexState {
     statement: Vec<u8>,
     quote: u8,
-    dollar: String,
+    dollar: Vec<u8>,
+    dollar_start: usize,
     depth: usize,
     line_comment: bool,
     escaped_quote: bool,
@@ -244,16 +362,8 @@ impl LexState {
         }
         if !self.dollar.is_empty() {
             self.statement.push(byte);
-            if byte == b'$' {
-                let tail = &self.dollar.as_bytes()[1..];
-                if source.reader.fill_buf()?.starts_with(tail) {
-                    for _ in 0..tail.len() {
-                        if let Some(consumed) = source.next_byte()? {
-                            self.statement.push(consumed);
-                        }
-                    }
-                    self.dollar.clear();
-                }
+            if byte == b'$' && self.statement[self.dollar_start..].ends_with(&self.dollar) {
+                self.dollar.clear();
             }
             return Ok(true);
         }
@@ -283,24 +393,27 @@ impl LexState {
     }
 
     fn open_dollar<R: BufRead>(&mut self, source: &mut Source<'_, R>) -> Result<()> {
-        let look = source.reader.fill_buf()?;
-        for (i, &byte) in look.iter().enumerate() {
+        let start = self.statement.len();
+        self.statement.push(b'$');
+        while let Some(byte) = source.reader.fill_buf()?.first().copied() {
             if byte == b'$' {
-                let tag = &look[..=i];
-                self.dollar.push('$');
-                // The tag characters above are all ASCII.
-                self.dollar.push_str(
-                    std::str::from_utf8(tag).map_err(|_| FileError::invalid(INVALID_TEXT))?,
-                );
-                self.statement.extend_from_slice(self.dollar.as_bytes());
-                for _ in 0..=i {
-                    source.next_byte()?;
-                }
+                source.next_byte()?;
+                self.statement.push(byte);
+                self.dollar.extend_from_slice(&self.statement[start..]);
+                self.dollar_start = self.statement.len();
                 break;
             }
-            if !(byte == b'_' || byte.is_ascii_alphabetic() || (i > 0 && byte.is_ascii_digit())) {
+            if !(byte == b'_'
+                || byte.is_ascii_alphabetic()
+                || (self.statement.len() > start + 1 && byte.is_ascii_digit()))
+            {
                 break;
             }
+            if self.statement.len() - start > 4096 {
+                return Err(FileError::invalid("SQL 美元引用标签过长"));
+            }
+            source.next_byte()?;
+            self.statement.push(byte);
         }
         Ok(())
     }

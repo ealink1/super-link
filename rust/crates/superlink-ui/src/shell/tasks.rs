@@ -2,7 +2,10 @@ use super::*;
 impl SuperLinkApp {
     pub(super) fn task_count(&self, cx: &App) -> usize {
         self.query_page.read(cx).task_count()
-            + usize::from(self.database_export.active.is_some())
+            + usize::from(
+                self.database_export.active.is_some()
+                    || self.database_export.script_cancel().is_some(),
+            )
             + usize::from(
                 self.workbench
                     .as_ref()
@@ -14,14 +17,27 @@ impl SuperLinkApp {
         let page = self.query_page.read(cx);
         let mut rows = Vec::new();
         let term = self.palette.search.read(cx).text().to_lowercase();
-        if self.database_export.active.is_some() && "数据库导出".contains(&term) {
+        let script = self.database_export.script_cancel().is_some();
+        if (self.database_export.active.is_some() || script)
+            && (if script {
+                "运行外部 SQL 导入"
+            } else {
+                "数据库导出"
+            })
+            .to_lowercase()
+            .contains(&term)
+        {
             rows.push(
                 div()
                     .id("view-export")
                     .p_3()
                     .cursor_pointer()
                     .text_color(theme.accent)
-                    .child("数据库导出  ·  查看进度与取消")
+                    .child(if script {
+                        "运行外部 SQL  ·  查看进度与取消"
+                    } else {
+                        "数据库导出  ·  查看进度与取消"
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.dismiss_palette(window, cx);
                         this.focus_export(window, cx)

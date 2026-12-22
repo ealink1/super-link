@@ -126,9 +126,9 @@ fn real_driver_dump_round_trips_beyond_display_limit_including_blob_and_generate
             )
             .unwrap();
         let sql = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(summary.tables, 2);
+        assert_eq!(summary.tables, 3);
         assert_eq!(summary.rows, if mode == Mode::Structure { 0 } else { 2049 });
-        assert!(!sql.contains("CREATE VIEW"));
+        assert!(sql.contains("CREATE VIEW summary"));
         assert!(!sql.contains("INSERT INTO \"summary\""));
         assert!(progress.last().unwrap().done);
         assert_eq!(progress.last().unwrap().fraction(), 1.0);

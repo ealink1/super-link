@@ -6,6 +6,7 @@
 
 pub mod budget;
 mod csv_sink;
+mod dump;
 mod text_formats;
 mod xlsx_sink;
 
@@ -135,6 +136,7 @@ pub struct Encoder<'a> {
     columns: Vec<String>,
     indices: Vec<usize>,
     insert_columns: Vec<String>,
+    batch: Option<dump::Batch>,
     count: u64,
     started: bool,
     finished: bool,
@@ -162,6 +164,7 @@ impl<'a> Encoder<'a> {
             columns: Vec::new(),
             indices: Vec::new(),
             insert_columns: Vec::new(),
+            batch: None,
             count: 0,
             started: false,
             finished: false,
@@ -256,6 +259,7 @@ impl<'a> Encoder<'a> {
                     .ok_or_else(|| FileError::invalid("XLSX export is not initialised"))?;
                 sink.finish(self.writer.inner_mut().as_mut())?;
             }
+            Format::InsertSql if self.batch.is_some() => self.finish_batch()?,
             Format::Markdown | Format::InsertSql => {}
         }
         self.writer
@@ -392,10 +396,13 @@ impl<'a> Encoder<'a> {
     }
 
     fn write_insert_row(&mut self, row: &[Cell]) -> Result<()> {
-        let mut values = Vec::with_capacity(row.len());
-        for cell in row {
-            values.push(sql_literal(&self.options.dialect, cell)?);
+        if self.batch.is_some() {
+            return self.write_dump_row(row);
         }
+        let values = row
+            .iter()
+            .map(|cell| sql_literal(&self.options.dialect, cell))
+            .collect::<Result<Vec<_>>>()?;
         let statement = format!(
             "INSERT INTO {} ({}) VALUES ({});\n",
             self.options.table,

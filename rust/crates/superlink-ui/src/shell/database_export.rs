@@ -2,12 +2,15 @@ use super::*;
 use std::sync::Mutex;
 use superlink_app::database_export::{Format, Mode, Options, Progress, Request, TableRequest};
 mod actions;
+mod batch;
 mod config;
 mod config_controls;
 mod history;
 mod model;
 mod progress;
 mod ready;
+mod script;
+mod selection;
 mod view;
 mod widgets;
 pub(super) use model::ExportUi;
@@ -16,15 +19,21 @@ use model::{Draft, Outcome, Record, Task, default_sql_options};
 fn filename(database: &str, mode: Mode) -> String {
     let stem: String = database
         .chars()
-        .filter(|c| !c.is_control() && !"/\\:*?\"<>|".contains(*c))
+        .filter(|c| !c.is_control())
+        .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .take(80)
         .collect();
     let stem = if stem.trim_matches([' ', '.']).is_empty() {
-        "数据库"
+        "export"
     } else {
         stem.trim_matches([' ', '.'])
     };
-    format!("{stem}-{}.sql", mode.label())
+    let suffix = match mode {
+        Mode::Structure => "schema",
+        Mode::Data => "data",
+        Mode::StructureAndData => "backup",
+    };
+    format!("{stem}_{suffix}.sql")
 }
 fn sql_path(mut path: std::path::PathBuf) -> std::path::PathBuf {
     if !path
@@ -55,7 +64,11 @@ impl SuperLinkApp {
                 return;
             };
             self.database_export.archive();
+            self.database_export.script = None;
+            self.database_export.picker = Default::default();
             self.database_export.draft = Some(Draft {
+                selection: Default::default(),
+                databases: None,
                 options: default_sql_options(&profile),
                 profile,
                 database,
@@ -86,12 +99,16 @@ impl SuperLinkApp {
                 return;
             };
             self.database_export.archive();
+            self.database_export.script = None;
+            self.database_export.picker = Default::default();
             let format = if mode == Mode::Structure {
                 Format::InsertSql
             } else {
                 Format::Xlsx
             };
             self.database_export.draft = Some(Draft {
+                selection: Default::default(),
+                databases: None,
                 options: if format == Format::InsertSql {
                     default_sql_options(&profile)
                 } else {
@@ -134,8 +151,37 @@ impl SuperLinkApp {
         let Some(draft) = self.database_export.draft.clone() else {
             return;
         };
+        if draft
+            .selection
+            .objects
+            .as_ref()
+            .is_some_and(|s| s.is_empty())
+            || (draft.mode != Mode::Structure
+                && draft.selection.columns.iter().any(|(name, cols)| {
+                    cols.is_empty()
+                        && draft
+                            .selection
+                            .objects
+                            .as_ref()
+                            .is_none_or(|s| s.contains(name))
+                }))
+        {
+            self.database_export.error = Some("请至少选择一个对象，并为所选表保留字段".into());
+            cx.notify();
+            return;
+        }
         self.database_export.choosing = true;
         self.database_export.error = None;
+        if let Some(names) = &draft.databases {
+            if names.is_empty() {
+                self.database_export.choosing = false;
+                self.database_export.error = Some("请至少选择一个数据库".into());
+                cx.notify();
+                return;
+            }
+            self.pick_export_directory(draft, cx);
+            return;
+        }
         let suggestion = superlink_app::data_root().join(draft.filename());
         self.prompt_export_path(draft, suggestion, cx);
         cx.notify();
@@ -190,11 +236,8 @@ mod tests {
     use super::*;
     #[test]
     fn dump_names_are_sql_files_without_path_components() {
-        assert_eq!(filename("goh", Mode::Structure), "goh-仅结构.sql");
-        assert_eq!(
-            filename("goh", Mode::StructureAndData),
-            "goh-数据和结构.sql"
-        );
+        assert_eq!(filename("goh", Mode::Structure), "goh_schema.sql");
+        assert_eq!(filename("goh", Mode::StructureAndData), "goh_backup.sql");
         let name = filename("../../db\\name\n", Mode::Structure);
         assert!(!name.contains(['/', '\\', '\n']));
         assert_eq!(std::path::Path::new(&name).components().count(), 1);
@@ -232,7 +275,9 @@ mod tests {
             });
             ui.archive();
         }
+        ui.show_history = true;
         ui.archive();
+        assert!(!ui.show_history);
         assert_eq!(ui.history.len(), 12);
         assert!(ui.last.is_none());
     }

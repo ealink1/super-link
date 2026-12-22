@@ -7,6 +7,8 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct Draft {
+    pub databases: Option<std::collections::BTreeSet<String>>,
+    pub selection: superlink_app::database_export::Selection,
     pub profile: Profile,
     pub database: String,
     pub table: Option<String>,
@@ -57,10 +59,13 @@ pub(in crate::shell) struct Task {
 
 #[derive(Default)]
 pub(in crate::shell) struct ExportUi {
+    pub(super) picker: selection::Picker,
+    pub(super) script: Option<script::ScriptUi>,
     pub(super) open: bool,
     pub(super) focus: Option<gpui::FocusHandle>,
     pub(super) return_focus: Option<gpui::FocusHandle>,
     pub(super) choosing: bool,
+    pub(super) show_history: bool,
     pub(super) draft: Option<Draft>,
     pub(in crate::shell) active: Option<Task>,
     pub(super) last: Option<Record>,
@@ -68,13 +73,20 @@ pub(in crate::shell) struct ExportUi {
     pub(super) error: Option<String>,
 }
 impl ExportUi {
+    pub(in crate::shell) fn script_cancel(&self) -> Option<superlink_app::QueryCancel> {
+        self.script.as_ref()?.cancel.clone()
+    }
     pub(in crate::shell) fn is_open(&self) -> bool {
         self.open
     }
     pub(in crate::shell) fn busy(&self) -> bool {
-        self.choosing || self.active.is_some()
+        self.choosing
+            || self.active.is_some()
+            || self.script_cancel().is_some()
+            || self.picker.loading
     }
     pub(super) fn archive(&mut self) {
+        self.show_history = false;
         if let Some(record) = self.last.take() {
             self.history.push_front(record);
         }
@@ -83,6 +95,9 @@ impl ExportUi {
 }
 impl Drop for ExportUi {
     fn drop(&mut self) {
+        if let Some(cancel) = self.script_cancel() {
+            std::thread::spawn(move || cancel.cancel());
+        }
         if let Some(task) = self.active.take() {
             std::thread::spawn(move || task.cancel.cancel());
         }
@@ -91,6 +106,17 @@ impl Drop for ExportUi {
 
 impl Draft {
     pub fn filename(&self) -> String {
+        if let Some(objects) = &self.selection.objects {
+            if objects.len() == 1 {
+                return filename(objects.iter().next().unwrap(), self.mode);
+            }
+            let name = filename(&self.database, self.mode);
+            return format!(
+                "{}_{}tables.sql",
+                name.trim_end_matches(".sql"),
+                objects.len()
+            );
+        }
         let mut path = std::path::PathBuf::from(filename(
             self.table.as_deref().unwrap_or(&self.database),
             self.mode,
@@ -113,6 +139,9 @@ impl Draft {
         path
     }
     pub fn target(&self) -> String {
+        if let Some(set) = &self.databases {
+            return format!("批量导出 · {} 个数据库", set.len());
+        }
         self.table
             .as_ref()
             .map(|t| format!("{}.{}", self.database, t))
