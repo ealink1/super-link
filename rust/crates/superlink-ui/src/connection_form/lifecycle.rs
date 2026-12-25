@@ -246,6 +246,7 @@ impl ConnectionForm {
     /// 表单页脚的「上一步」：回到数据源选择器。
     pub fn back_to_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_test(cx);
+        self.generation = self.generation.wrapping_add(1);
         self.picker.update(cx, |picker, cx| picker.show(window, cx));
         cx.notify();
     }

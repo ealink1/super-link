@@ -375,6 +375,7 @@ impl ConnectionForm {
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
+        let install = self.kind() != "custom" && !self.queries.supports(self.kind());
         let mut bar = div()
             .flex()
             .items_center()
@@ -390,13 +391,15 @@ impl ConnectionForm {
             .child(
                 self.button(
                     if self.testing() {
-                        "测试中…"
+                        "处理中…"
+                    } else if install {
+                        "安装驱动并测试"
                     } else {
                         "测试连接"
                     },
                     ButtonKind::Ghost,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.test(cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.test(install, cx))),
             )
             .child(div().flex_1())
             .child(
@@ -410,6 +413,18 @@ impl ConnectionForm {
             );
         }
         let mut messages = div().flex().flex_col().gap_1().px_4().pb_2();
+        let show_hint = install && self.error().is_none() && self.notice().is_none();
+        if show_hint {
+            let name = self.kind_descriptor().map_or(self.kind(), |d| d.name);
+            messages = messages.child(
+                div()
+                    .text_size(crate::ui_typography::size(TEXT_SIZE))
+                    .text_color(theme.muted)
+                    .child(format!(
+                        "{name} 需要单独安装驱动。点击「安装驱动并测试」将从官方发布下载并校验。"
+                    )),
+            );
+        }
         if let Some(error) = self.error() {
             messages = messages.child(
                 div()
@@ -432,10 +447,14 @@ impl ConnectionForm {
             .flex_shrink_0()
             .border_t_1()
             .border_color(theme.border)
-            .children((self.error().is_some() || self.notice().is_some()).then_some(messages))
+            .children(
+                (show_hint || self.error().is_some() || self.notice().is_some())
+                    .then_some(messages),
+            )
             .child(
                 bar.child(
                     self.button("保存", ButtonKind::Primary)
+                        .when(self.testing(), |s| s.opacity(0.5).cursor_default())
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 ),
             )

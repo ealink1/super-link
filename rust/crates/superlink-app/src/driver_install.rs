@@ -184,6 +184,92 @@ fn copy_verified(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn redis_profile(port: u16) -> superlink_domain::Profile {
+        superlink_domain::Profile {
+            config: superlink_domain::ConnectionConfig {
+                kind: "redis".into(),
+                host: "127.0.0.1".into(),
+                port,
+                timeout: 3,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn redis_missing_and_unverified_drivers_report_distinct_recovery_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = QueryService::new(dir.path());
+        let profile = redis_profile(6379);
+        let test = || {
+            service
+                .test_connection(&profile, &Default::default())
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(!service.supports("redis"));
+        assert!(test().contains("未安装 Redis 驱动"));
+        let file = format!("redis-driver-agent{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(dir.path().join(file), b"invalid").unwrap();
+        let manifest = json!({"schema":1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+            "drivers":[{"type":"redis","sha256":"0".repeat(64),"protocol":superlink_drivers::registry::PROTOCOL}]});
+        std::fs::write(dir.path().join("bundle.json"), manifest.to_string()).unwrap();
+        service.refresh_drivers().unwrap();
+        assert!(test().contains("校验未通过"));
+    }
+
+    #[test]
+    #[ignore = "requires the development Redis agent in bin/drivers"]
+    fn redis_install_then_test_and_expand_in_same_workspace() {
+        use std::io::{BufRead, BufReader};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let service = QueryService::new(dir.path());
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bin/drivers")
+            .join(format!(
+                "redis-driver-agent{}",
+                std::env::consts::EXE_SUFFIX
+            ));
+        let digest = hex::encode(Sha256::digest(std::fs::read(&source).unwrap()));
+        service
+            .install_local_driver(&source, "redis", &digest, None, &QueryCancel::new())
+            .unwrap();
+        assert!(service.supports("redis"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = redis_profile(listener.local_addr().unwrap().port());
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut input = BufReader::new(socket.try_clone().unwrap()).lines();
+                // Acknowledge CLIENT SETINFO before the driver's PING.
+                loop {
+                    let header = input.next().unwrap().unwrap();
+                    let count = header.strip_prefix('*').unwrap().parse::<usize>().unwrap();
+                    let mut args = Vec::new();
+                    for _ in 0..count {
+                        assert!(input.next().unwrap().unwrap().starts_with('$'));
+                        args.push(input.next().unwrap().unwrap());
+                    }
+                    if args[0].eq_ignore_ascii_case("PING") {
+                        socket.write_all(b"+PONG\r\n").unwrap();
+                        break;
+                    }
+                    assert!(args[0].eq_ignore_ascii_case("CLIENT"));
+                    socket.write_all(b"+OK\r\n").unwrap();
+                }
+            }
+        });
+        let credentials = crate::Credentials::default();
+        service.test_connection(&profile, &credentials).unwrap();
+        assert_eq!(service.databases(&profile, &credentials).unwrap(), ["0"]);
+        server.join().unwrap();
+    }
+
     #[test]
     fn installs_and_executes_the_verified_sqlite_agent_in_a_private_workspace() {
         let source =

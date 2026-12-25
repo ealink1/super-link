@@ -38,6 +38,9 @@ impl ConnectionForm {
     }
 
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        if self.testing {
+            return;
+        }
         let Some((profile, credentials)) = self.build_profile(cx) else {
             cx.notify();
             return;
@@ -87,8 +90,8 @@ impl ConnectionForm {
         }
     }
 
-    pub fn test(&mut self, cx: &mut Context<Self>) {
-        if self.testing {
+    pub(super) fn test(&mut self, install: bool, cx: &mut Context<Self>) {
+        if self.testing || self.saving {
             return;
         }
         let Some((profile, credentials)) = self.build_profile(cx) else {
@@ -99,12 +102,26 @@ impl ConnectionForm {
         let cancel = superlink_app::QueryCancel::new();
         self.test_cancel = Some(cancel.clone());
         let generation = self.generation;
-        self.notice = None;
+        self.notice = install.then(|| "正在下载并校验官方驱动，安装后将自动测试连接…".into());
         self.error = None;
         let queries = self.queries.clone();
         cx.spawn(async move |this, cx| {
             let task = cx.background_executor().spawn(async move {
-                queries.test_connection_with_cancel(&profile, &credentials, &cancel)
+                if install {
+                    let kind = &profile.config.kind;
+                    let result = superlink_app::updates::check_drivers(&cancel)
+                        .and_then(|release| release.ok_or_else(|| "尚无可用的驱动发布".to_string()))
+                        .and_then(|release| {
+                            queries.install_release_driver(&release, kind, &cancel)
+                        });
+                    result.map_err(|e| format!("驱动安装失败：{e}"))?;
+                }
+                if cancel.is_cancelled() {
+                    return Err("已取消连接测试".into());
+                }
+                queries
+                    .test_connection_with_cancel(&profile, &credentials, &cancel)
+                    .map_err(|e| format!("测试失败：{e}"))
             });
             let outcome = task.await;
             this.update(cx, |form, cx| {
@@ -113,9 +130,10 @@ impl ConnectionForm {
                 }
                 form.test_cancel = None;
                 form.testing = false;
+                form.notice = None;
                 match outcome {
                     Ok(ms) => form.notice = Some(format!("连接测试通过 · {ms} ms").into()),
-                    Err(err) => form.error = Some(format!("测试失败：{err}").into()),
+                    Err(err) => form.error = Some(err.into()),
                 }
                 cx.notify();
             })

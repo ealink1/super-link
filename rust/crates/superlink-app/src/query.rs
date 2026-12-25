@@ -17,7 +17,7 @@ pub enum QueryError {
     Cancelled,
     #[error(transparent)]
     Driver(#[from] DriverError),
-    #[error("该数据源尚未接入 Rust 驱动层：{0}")]
+    #[error("未安装 {0} 驱动，请在「设置 → 连接与驱动」中安装后重试")]
     Unsupported(String),
     #[error("连接配置无效")]
     InvalidProfile,
@@ -152,10 +152,19 @@ impl QueryService {
 
     pub(crate) fn required_agent(&self, kind: &str) -> Result<PathBuf, QueryError> {
         self.agent_path(kind).ok_or_else(|| {
-            if kind == "postgres" {
-                QueryError::Policy("PostgreSQL 驱动缺失或校验未通过，请检查驱动后重试".into())
+            let name = superlink_domain::resolve(kind).map_or(kind, |d| d.name);
+            if self
+                .installed
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|driver| driver.kind == kind)
+            {
+                QueryError::Policy(format!(
+                    "{name} 驱动文件缺失或校验未通过，请在「设置 → 连接与驱动」中重新安装"
+                ))
             } else {
-                QueryError::Unsupported(kind.into())
+                QueryError::Unsupported(name.into())
             }
         })
     }
