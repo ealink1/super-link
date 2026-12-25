@@ -71,6 +71,27 @@ impl ApplyReport {
         }
     }
 
+    /// Called by the helper after the health handshake and successful report write.
+    /// Never use a report path alone as authority to delete a directory.
+    pub fn remove_previous_bundle(&self, request: &ApplyRequest) -> Result<()> {
+        validate_paths(request)?;
+        if !self.success
+            || self.rolled_back
+            || self.version != request.version
+            || self.backup != request.backup
+        {
+            return Err(UpdateError::Request("unconfirmed update backup".into()));
+        }
+        let current = read_package(&request.target)?;
+        let previous = read_package(&request.backup)?;
+        if current.version != request.version
+            || !crate::is_newer(&current.version, &previous.version)
+        {
+            return Err(UpdateError::Request("unexpected package versions".into()));
+        }
+        fs::remove_dir_all(&request.backup).map_err(UpdateError::io("remove previous application"))
+    }
+
     /// Writes the report atomically with private permissions.
     pub fn write(&self, path: &Path) -> Result<()> {
         let parent = path
@@ -267,7 +288,7 @@ where
         return report;
     }
     report.success = true;
-    report.message = "Application replaced; the previous version is kept as a backup".into();
+    report.message = "Application replaced successfully".into();
     report
 }
 
