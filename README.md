@@ -1,24 +1,61 @@
 <p align="center">
-  <img src="assets/branding/superlink-rounded.png" width="100" alt="SuperLink 标志" />
+  <img src="assets/branding/superlink-rounded.png" width="78" alt="SuperLink 标志" />
 </p>
 
 <h1 align="center">SuperLink</h1>
 
 <p align="center"><strong>数据库、终端、笔记，一个原生工作台。</strong></p>
 
-<p align="center">简体中文 · <a href="README.en.md">English</a></p>
+<p align="center"><sub>Rust + GPUI · 无 Electron / WebView · Apache-2.0 · macOS / Windows</sub></p>
 
 <p align="center">
-  <a href="https://github.com/ealink1/super-link/releases">下载</a> ·
-  <a href="#功能亮点">功能</a> ·
-  <a href="#支持的数据源">数据源</a> ·
-  <a href="#开发与构建">开发文档</a> ·
-  <a href="#社区交流">QQ 交流群</a>
+  <a href="https://github.com/ealink1/super-link/releases/latest"><img src="https://img.shields.io/github/v/release/ealink1/super-link?style=flat-square&color=4ade80" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/Rust-1.89%2B-orange?style=flat-square" alt="Rust 1.89+" />
+  <img src="https://img.shields.io/badge/UI-GPUI-8b5cf6?style=flat-square" alt="GPUI" />
+  <a href="https://github.com/ealink1/super-link/releases"><img src="https://img.shields.io/github/downloads/ealink1/super-link/total?style=flat-square" alt="Downloads" /></a>
+  <a href="https://github.com/ealink1/super-link/stargazers"><img src="https://img.shields.io/github/stars/ealink1/super-link?style=flat-square" alt="Stars" /></a>
 </p>
+
+<p align="center">
+  <a href="#下载"><strong>⬇ 下载 SuperLink</strong></a> ·
+  <a href="https://ealink1.github.io/super-link/">官网</a> ·
+  <a href="README.en.md">English</a> ·
+  <a href="https://github.com/ealink1/super-link/discussions">Discussions</a> ·
+  <a href="#社区交流">QQ 群</a>
+</p>
+
+<p align="center">
+  <img src="assets/hero.gif" width="1200" alt="SuperLink 演示：SQL 工作区、Shell 终端、Note 笔记" />
+  <br />
+  <sub>界面示意 · <a href="https://ealink1.github.io/super-link/#workspaces">官网可交互体验</a></sub>
+</p>
+
+**Navicat + iTerm + Obsidian 的纯 Rust 原生替代**：把数据库管理、SSH 终端和 Markdown 笔记放进同一个窗口。基于 Rust + GPUI，无 Electron、无 WebView，Apache-2.0 开源。
 
 SuperLink 是一个使用 **Rust + GPUI** 构建的原生桌面工具，将数据库管理、SSH 终端和 Markdown 笔记整合到同一个应用中。查数据、连服务器、记排障过程，在 SQL、Shell、Note 三个工作区之间切换，让日常开发和运维更连贯。
 
 项目提供 37 类数据源入口，覆盖关系型数据库、缓存、文档与向量数据库，以及消息和配置服务。应用与驱动采用 Rust 实现，无需 Go 运行时或构建工具链；SQLite、DuckDB 使用各自的原生数据库引擎。
+
+### 为什么是 SuperLink？
+
+| 你现在的流程 | 用 SuperLink |
+| --- | --- |
+| Navicat 查数据库 | **SQL 工作区**：连接、SQL、结果、表设计、导入导出 |
+| iTerm 连服务器 | **Shell 工作区**：本地终端、SSH、SFTP、资源监控 |
+| Obsidian 记排障 | **Note 工作区**：Markdown、分屏预览、版本历史、加密备份 |
+| Electron / WebView 客户端 | **Rust + GPUI 原生界面**，无浏览器内核 |
+| 商业授权 | **Apache-2.0**，源码开放，可审核、可扩展、可商用 |
+
+- 只想要成熟的数据库管理：Navicat / DBeaver 仍然更全能。
+- 只想要 Navicat 式纯 Rust 数据库客户端：[RustGrid](https://github.com/yisier/rustgrid) 更聚焦。
+- 想要数据库 + SSH + 笔记，一个窗口：试试 SuperLink。
+
+<p align="center">
+  <img src="assets/screenshots/sql-workspace.png" width="1000" alt="SuperLink SQL 工作区实拍：浏览 SQLite 表数据" />
+  <br />
+  <sub>SQL 工作区实拍 · SQLite 示例库</sub>
+</p>
 
 ## 功能亮点
 
@@ -48,9 +85,21 @@ SuperLink 是一个使用 **Rust + GPUI** 构建的原生桌面工具，将数�
 
 OceanBase 的 Oracle 模式也有独立协议适配。完整实现路径、认证差异及联调边界见[驱动迁移清单](docs/plans/2026-11-02-pure-rust-drivers.md)。
 
-## 下载与使用
+## 下载
 
-前往 [GitHub Releases](https://github.com/ealink1/super-link/releases) 下载 SuperLink，按操作系统和处理器架构选择该版本提供的安装包。
+| macOS | Windows |
+| --- | --- |
+| [Apple Silicon](https://github.com/ealink1/super-link/releases/latest) · [Intel](https://github.com/ealink1/super-link/releases/latest) | [x64 安装包](https://github.com/ealink1/super-link/releases/latest) · [ARM64 安装包](https://github.com/ealink1/super-link/releases/latest) |
+
+到 [GitHub Releases](https://github.com/ealink1/super-link/releases/latest) 下载最新版本，每个版本附有 `SHA256SUMS.txt`。
+
+**macOS 一键安装**：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ealink1/super-link/main/scripts/install.sh | bash
+```
+
+脚本会查询最新版本、匹配你的芯片架构、校验 SHA-256 并安装到「应用程序」。
 
 当前发布目标为 **macOS 与 Windows**。本仓库已有 macOS 原生构建与运行验证；Windows 原生环境仍需补充验收。Linux 桌面版本暂未发布。
 
@@ -60,8 +109,11 @@ OceanBase 的 Oracle 模式也有独立协议适配。完整实现路径、认�
 
 欢迎交流使用体验、反馈问题和提出建议。
 
+- **GitHub Discussions：** 使用问答、功能建议和你的工作流分享。
 - **QQ 交流群：1135082583**，使用手机 QQ 扫描下方二维码加入。
 - **问题反馈与功能建议：**[GitHub Issues](https://github.com/ealink1/super-link/issues)。反馈问题时请附上系统、应用版本和复现步骤，并移除密码、令牌、连接串及业务数据。
+
+如果 SuperLink 对你有帮助，欢迎点个 **Star** ⭐，让更多需要它的人看到。
 
 <p align="center">
   <img src="assets/community/qq-group-1135082583.png" width="238" alt="SuperLink QQ 交流群二维码，群号 1135082583" />
