@@ -204,15 +204,17 @@ def exercise(base, installed, candidate, version, prior=None):
                 if proc.info['exe'] and Path(proc.info['exe']) == installed / EXE:
                     proc.kill()
                     proc.wait(timeout=15)
-        restored = installed if fail else backup
-        assert digest(restored / EXE) == original
-        if prior:
-            compare(restored, prior)
+        if fail:
+            assert digest(installed / EXE) == original
+            if prior:
+                compare(installed, prior)
+        else:
+            # After the health handshake the helper removes the old bundle.
+            assert not backup.exists(), 'successful upgrade left the old application backup'
+            compare(installed, candidate)
         if not MAC:
             assert (installed / 'unins000.exe').is_file() and (installed / 'unins000.dat').is_file()
             windows_registration(installed, previous if fail and prior else version)
-        if not fail:
-            compare(installed, candidate)
         if prior or not fail:
             launch(installed, root, previous if fail else version)
         check_state(updates / f'state-{token}.db', 2)
