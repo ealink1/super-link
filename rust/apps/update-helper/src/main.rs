@@ -234,6 +234,9 @@ fn run() -> Result<(), String> {
     if !report.success {
         return Err(report.message);
     }
+    if report.remove_previous_bundle(&request).is_err() {
+        eprintln!("SuperLink 更新成功，旧版本应用备份未能清理");
+    }
     #[cfg(windows)]
     if installer::record_version(&request.target, &request.version).is_err() {
         eprintln!("系统应用列表中的版本号未同步");

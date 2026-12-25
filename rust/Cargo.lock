@@ -7891,7 +7891,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superlink"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "embed-resource",
  "superlink-app",
@@ -7903,7 +7903,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-app"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7927,7 +7927,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-domain"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "chrono",
  "hex",
@@ -7940,7 +7940,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-driver-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7977,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-drivers"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -8008,7 +8008,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-duckdb-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "duckdb",
@@ -8021,7 +8021,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-extended-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -8052,7 +8052,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-files"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "calamine",
  "chrono",
@@ -8072,7 +8072,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-infra"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "aes-gcm 0.10.3",
  "chrono",
@@ -8089,7 +8089,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-notes"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -8110,7 +8110,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-oracle-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -8130,7 +8130,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-service-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8162,7 +8162,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-sql"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "serde",
  "serde_json",
@@ -8170,7 +8170,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-sql-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -8189,7 +8189,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-sqlserver-agent"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8213,7 +8213,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-terminal"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "portable-pty",
  "russh",
@@ -8227,7 +8227,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-tools"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8241,7 +8241,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-ui"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "async-channel 2.5.0",
  "chrono",
@@ -8266,7 +8266,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-update"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8287,7 +8287,7 @@ dependencies = [
 
 [[package]]
 name = "superlink-update-helper"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "rusqlite",
  "serde",

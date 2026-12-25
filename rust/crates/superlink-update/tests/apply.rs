@@ -82,6 +82,36 @@ fn apply_staged_replaces_the_application() {
 }
 
 #[test]
+fn cleanup_requires_matching_success_and_removes_only_this_backup() {
+    let temp = TempDir::new();
+    let target = package_path(&temp);
+    create_package(&target, "0.1.0", platform());
+    let other = temp.join("SuperLink.backup-other");
+    create_package(&other, "0.1.0", platform());
+    let stage = staged(&temp, &target, "abc", "0.2.0");
+    let request = request(&target, stage, "abc", "0.2.0");
+    let report = apply_staged_with(&request, |req| {
+        assert!(req.backup.join("superlink").exists());
+        Ok(())
+    });
+    let mut failed = report.clone();
+    failed.success = false;
+    assert!(failed.remove_previous_bundle(&request).is_err());
+    let mut rolled_back = report.clone();
+    rolled_back.rolled_back = true;
+    assert!(rolled_back.remove_previous_bundle(&request).is_err());
+    let mut wrong = request.clone();
+    wrong.backup = other.clone();
+    assert!(report.remove_previous_bundle(&wrong).is_err());
+    assert!(request.backup.exists());
+    report.write(&temp.join("last-update.json")).unwrap();
+    report.remove_previous_bundle(&request).unwrap();
+    assert!(!request.backup.exists());
+    assert!(target.join("superlink").exists());
+    assert!(other.join("superlink").exists());
+}
+
+#[test]
 fn incoming_helper_is_used_instead_of_the_installed_old_helper() {
     let temp = TempDir::new();
     let target = package_path(&temp);

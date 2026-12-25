@@ -152,7 +152,7 @@ os._exit(23)
             assert (root / 'launched').exists()
             assert (target / APP).read_bytes() == b'previous fixture'
         else:
-            assert (backup / APP).read_bytes() == b'previous fixture'
+            assert not backup.exists()
             check_state(updates / 'state-rc.db', 1)
     finally:
         # Simulate abrupt termination only for the unique temporary executable.
